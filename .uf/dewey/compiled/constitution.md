@@ -1,101 +1,142 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:37:24Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - shield-constitution-from-force-20260814T213259-jay-flowers
-  - constitution-alignment-20261012T000225-jay-flowers
-  - constitution-amendment-20261014T123136-jay-flowers
-  - constitution-alignment-20261015T234402-jay-flowers
-  - constitution-alignment-20261015T234407-jay-flowers
-  - constitution-check-20261015T234410-jay-flowers
-  - constitution-20261020T001445-jay-flowers
-  - constitution-alignment-20261022T180739-jay-flowers
-  - constitution-20261023T171911-jay-flowers
+  - assertion-depth-20261025T183508-jay-flowers
+  - bash-permissions-20261102T050952-jay-flowers
+  - constitution-alignment-20261102T024329-jay-flowers
+  - constitution-check-20261028T142736-jay-flowers
+  - constitution-governance-20261102T000209-jay-flowers
+  - constitution-governance-20261102T052138-jay-flowers
+  - convention-packs-20261031T213220-jay-flowers
+  - governance-drift-20261102T000211-jay-flowers
+  - openspec-20261019T134424-jay-flowers
+  - openspec-20261026T182018-jay-flowers
+  - openspec-20261028T142726-jay-flowers
+  - openspec-20261030T194932-jay-flowers
+  - openspec-20261031T135823-jay-flowers
+  - openspec-20261031T135828-jay-flowers
+  - openspec-20261031T213216-jay-flowers
+  - openspec-20261031T213223-jay-flowers
+  - openspec-integration-20261102T024331-jay-flowers
+  - permission-rules-20261102T050956-jay-flowers
+  - scaffold-ownership-20261102T040935-jay-flowers
+  - spec-conventions-20261102T200843-jay-flowers
+  - spec-governance-20261101T174940-jay-flowers
+  - spec-review-20261008T223721-jay-flowers
+  - spec-review-20261028T142730-jay-flowers
+  - spec-review-20261031T135830-jay-flowers
+  - spec-review-20261102T151743-jay-flowers
+  - spec-traceability-20261104T145213-jay-flowers
+  - spec-workflow-20261030T194924-jay-flowers
 topic: constitution
 ---
 
-# Constitution
+## assertion-depth-20261025T183508-jay-flowers
 
-## Current State (October 2026)
+Negative "not invoked" guards that compare recorded commands against the exact full invocation string silently false-pass whenever the invocation contract changes and the string is not re-synced. This bit the unbound-force scaffold suite twice: fix-specify-init-invocation's task 2.2 documented that a stale exact-match check "would no longer match the new call string, causing the guard to silently false-pass even if specify was incorrectly invoked", and fix-init-speckit-sentinel had to manually re-sync the same string again when --force was added to the specify invocation. Fix: match on a stable prefix or substring (strings.HasPrefix(call, "specify init") / strings.Contains(call, "openspec init") — the latter already in use in TestInitSubTools_OpenSpecSkipped) so "was not invoked" is decoupled from "was not invoked with today's exact args"; leave the exact arg contract to the positive assertions.
 
-### Version and Principles
+## bash-permissions-20261102T050952-jay-flowers
 
-- Org constitution is **v1.4.0**, amended 2026-10-14, with **six principles**: I Autonomous
-  Collaboration, II Composability First, III Observable Quality, IV Testability,
-  V Security by Default (added v1.3.0), VI Deterministic Execution (added v1.4.0).
-- Every OpenSpec proposal's Constitution Alignment section MUST assess all six principles;
-  the Compliance Review gate requires verification against "all active org principles".
-  Re-derive the assessment from the current constitution version on every amendment — never
-  from memory or a peer proposal's shape.
-- Verification recipe: grep the active `.specify/memory/constitution.md` for `^### [IVX]+\.`
-  headings to get the current principle count and names, then diff against the proposal's
-  Constitution Alignment headings before treating the gate as complete. Record the
-  constitution version next to the check so staleness is detectable later.
-- Principle VI PASS claims require concrete evidence, not assertions: ground each PASS in
-  the documented mitigation (identical enforcement command, checked-in values, absorbing
-  margins, CI as platform confirmation) rather than denial that a risk exists. Reviewers
-  should diff every PASS justification against the change's design risk register for
-  contradictory overclaims.
+OpenCode bash permission glob patterns treat the space before a wildcard as significant: "gh api * -f *" requires a literal space after the flag, so glued short-flag forms (gh api /repos/o/r/issues -ftitle=pwned) match no ask rule and fall through to the "gh api*": "allow" default — and gh switches to POST when request parameters are present, so the unmatched command is an unprompted mutation. The trailing-wildcard form ("-f*") covers glued, spaced, and "-f=" equals forms in a single rule because * matches spaces — the shipped refine-bash-permissions set already relies on this for "-X POST*" and "--input*". Structural lesson: when a permission rule set enumerates flag forms (spaced/glued/equals/case variants), apply the full form matrix to every flag class, not just method flags. The refine-bash-permissions set (unbound-force, fixes #531) covered glued forms for -X method flags and equals forms for --field/--raw-field, but left -f/-F data flags spaced-only — the exact gap reported in unbound-force issue #569.
 
-### Hero Alignment and Supremacy
+## constitution-alignment-20261102T024329-jay-flowers
 
-- Hero and site constitutions **extend** the org constitution; the org constitution
-  **prevails on cross-cutting concerns** (Hero Constitution Alignment rule, v1.4.0).
-- The website repo's constitution is now the scaffold-default org-style document
-  (Autonomous Collaboration, Composability First, Observable Quality, Testability, Security
-  by Default); the old website principles (Content Accuracy, Minimal Footprint, Visitor
-  Clarity) survive only in historical spec artifacts.
+Issue plans can carry stale constitution-principle counts into deliverables. Issue #713 (openspec 1.14.1 upgrade, filed 2026-10-13) agrees in Decision 2 to fix the unbound-force schema.yaml proposal instruction "all three org constitution principles" by writing FOUR — but the live org constitution (v1.4.0, amended 2026-10-14) defines SIX principles (I-VI, including V Security by Default and VI Deterministic Execution), and "four" matches only the hero constitutions (dewey/gaze/replicator each define four per sibling evidence). Implementing Decision 2 as written would replace one stale count with the next and recreate the defect in the forked schema. When triaging or implementing count-bearing fixes sourced from issues authored before or during a constitution amendment, re-verify the count against .specify/memory/constitution.md at implementation time and prefer count-free phrasing ("all org constitution principles") or runtime derivation from the constitution's Core Principles section. New carrier surface: an issue's "Agreed decisions" section feeding an openspec schema.yaml proposal instruction. Extends constitution-20261023T171911-jay-flowers and governance-drift-20261102T000211-jay-flowers (same pattern in Constitution Check sections and the constitution-check agent).
 
-### Amendment Path
+## constitution-check-20261028T142736-jay-flowers
 
-- Amendments are exempt from the spec-workflow prerequisite but retroactively documented;
-  they route through governance review, not ad-hoc edits.
-- `shield-constitution-from-force`: agent sessions must not weaken constitution MUST rules
-  under review pressure. The constitution file is protected from scaffold force-overwrites
-  via a dedicated `isNeverOverwrite` classification, separated from `isToolOwned`
-  (council-approved 2026-08-14; exact-string comparison is safe because `relPath` comes
-  from `fs.WalkDir` on `embed.FS`, a binary-controlled input).
-- Amendments adding a principle MUST sweep the constitution body AND README for hard-coded
-  counts and enumerations in the same change — the SYNC IMPACT REPORT covers only the
-  comment block. Grep ordinal count words ("four", "five", "six") and re-enumerate every
-  principle list.
+Constitution checks go stale by version. The Unbound Force org constitution v1.4.0 (amended 2026-10-14) carries six principles: I Autonomous Collaboration, II Composability First, III Observable Quality, IV Testability, V Security by Default, VI Deterministic Execution. Proposals whose Constitution Alignment section enumerates only I–IV were written from a pre-V/VI template and fail the Compliance Review gate, which MUST verify alignment with all active principles at each planning phase (observed in the derive-per-run-timeout spec review, 2026-10-28: both omitted assessments would have passed, but the gate record was incomplete). Enumerate principles from the current constitution file at authoring time, never from memory or a prior proposal's section.
 
-### Known Gaps
+## constitution-governance-20261102T000209-jay-flowers
 
-- `constitution-check.md:43/95` still enumerates "the four org principles" against the
-  six-principle v1.4.0 constitution (open per the 2026-10-25 audit).
-- Stale-template trap: proposals patterned on pre-amendment peers inherit a four-principle
-  (I-IV) assessment shape; the newest principle is often the one a change most directly
-  exercises.
+Issue #824 (and the validated compiled/constitution article) misattributes the four-principle enumeration to .opencode/commands/constitution-check.md — that path does not exist; the command file uf.constitution-check.md is a thin orchestrator with no principle list. The enumeration lives in .opencode/agents/constitution-check.md (line 43 "For each of the four org principles (I, II, III, IV)", line 95, line 99 "count, always 4", line 108 decision criteria "All four findings"), to which the command delegates; the cited line numbers 43/95 match the agent file exactly. A fix must also sync the tool-owned scaffold mirror at internal/scaffold/assets/opencode/agents/constitution-check.md per the drift-detection convention (embedded assets MUST match canonical sources). The durable fix per Principle VI / determinism pack DE-001 is deriving the principle list from the constitution document at check time instead of hardcoding a count — the hardcoded count is what let the template go stale through two amendments (V Security by Default in v1.3.0, VI Deterministic Execution in v1.4.0).
 
-## History
+## constitution-governance-20261102T052138-jay-flowers
 
-- **2026-08-14 — shield-constitution-from-force**: review council unanimous APPROVE
-  (5 Divisor agents; 1 MEDIUM auto-fixed, 2 LOW); Architect scored 9/10 for the
-  isToolOwned/isNeverOverwrite separation. Established the constitutional-shielding rule.
-- **v1.3.0 — Principle V added (Security by Default)**: four-principle assessments became
-  governance gaps; first found 2026-10-12 when templates and habits still assessed only
-  I-IV (e.g., finale-token-reduction, created 2026-10-12).
-- **2026-10-14 — v1.4.0 (1.3.1 → 1.4.0, Principle VI Deterministic Execution)**:
-  amendment-sweep requirement discovered — Hero Constitution Alignment said heroes "MAY
-  add principles beyond the five org principles" (stale once VI landed), and README.md
-  still enumerated four while the live constitution had five.
-- **2026-10-15 — drift cluster**: persist-unleash-summary, created one day post-amendment,
-  assessed only I-IV although its design substantively addressed VI via tool extraction.
-  Reliable pattern: a dedicated verification task enumerating I-VI
-  (unleash-direct-review-dispatch task 7.1) plus a proposal section covering all six.
-- **2026-10-20**: six-principle enumeration restated; Principle VI is often the strongest
-  PASS to cite (emitter/validator unification is exactly Deterministic Execution) —
-  omitting it forfeits the change's best alignment citation.
-- **2026-10-22 — evidence rule**: ts-plugin-coverage-gate's Principle VI PASS ("same-commit
-  coverage measurement is deterministic...") was contradicted by design.md's documented
-  cross-platform V8 coverage divergence (macOS local vs ubuntu-latest CI — the class that
-  forced a 0.5 epsilon in ci_crapload.yml) absorbed by a 1.18-point margin.
-- **2026-10-23 — persistent drift**: rebase-upstream-before-push, nine days post-amendment,
-  still assessed only I-IV while its design D2 cited the determinism gate as rationale for
-  in-tool fetch (contrast: seam-verification assessed V and VI explicitly). The
-  highest-risk window is the days just after an amendment.
-- **2026-10-25 audit**: website constitution confirmed replaced by the scaffold-default
-  org-style document; constitution-check.md's four-principle enumeration remains the
-  known open gap.
+Composability claims in unbound-force operate at two layers that are easy to conflate during triage: heroes (repo-level tools — Gaze, Dewey, Replicator, uf — each a separately installable binary) and personas (agent files deployed by `uf init` — Cobalt-Crush, Mx-F-coach, constitution-check). Constitution Principle II v1.4.0 guarantees independent installability for *heroes* ("Every hero MUST be independently installable"), which is satisfied by the separate binaries; the *agent*-level wording the composability audit in issue #559 quotes comes from VISION.md, and persona-level install granularity genuinely does not exist beyond the `--divisor` carve-out. When triaging or reviewing composability-gap claims, first identify which layer the quoted text targets before classifying a claim as overstated. Related drift hazard: long-lived issues cite line numbers and flag counts that go stale as the codebase evolves (#559 cited scaffold.go L478/L1422 — now L785/L1881 — and three `uf init` flags; there are now five, though `--stealth`/`--check` are not persona-selection flags). Re-verify substance, not coordinates.
+
+## convention-packs-20261031T213220-jay-flowers
+
+Landing a new convention pack under .opencode/uf/packs/ in unbound-force requires two test-registry updates beyond the pack file itself: (1) add the pack filename to knownNonEmbeddedFiles in internal/scaffold/scaffold_test.go (the embedded-asset drift allowlist — pack files are repo-local, not scaffold assets), and (2) skip governance-styled packs in TestValidateConventionPack_AllPacksValid in internal/schemas/packvalidator_test.go (the review-voice.md skip precedent). Plans that author a new pack should enumerate both file paths in the pack task per the exact-file-paths task discipline, or the changes land untraced in the diff.
+
+## governance-drift-20261102T000211-jay-flowers
+
+Fixing a hardcoded set enumeration in an instruction template requires sweeping the entire file for count-derived references, not just the cited lines. Verified during #824 triage: unbound-force's constitution-check agent (.opencode/agents/constitution-check.md) hardcodes the org-principle count in four places — the procedure loop (line 43 "For each of the four org principles (I, II, III, IV)"), the output-template repeat marker (line 95), the report summary field (line 99 "count, always 4"), and the ALIGNED decision criteria (line 108 "All four findings"). Patching only the two cited lines would leave the report template and verdict logic computing over a stale cardinality, so a governance verdict can return ALIGNED while silently omitting active principles (V Security by Default and VI Deterministic Execution at constitution v1.4.0). Prefer deriving the enumeration from the canonical document at run time ("for each principle in the org constitution's Core Principles section") per determinism pack DE-001, rather than replacing one stale count with the next.
+
+## openspec-20261019T134424-jay-flowers
+
+OpenSpec proposal templates ported across Unbound Force sibling repos must remap the Constitution Alignment section to the consuming repo's constitution. The gaze hero constitution (v1.3.0) has four principles (Accuracy, Minimal Assumptions, Actionable Output, Testability); the org constitution in unbound-force/unbound-force (v1.4.0) has six (Autonomous Collaboration, Composability First, Observable Quality, Testability, Security by Default, Deterministic Execution). PR #752's gaze-ai-report proposal copied the gaze principle set verbatim from gaze's reusable-gaze-ai-report change, producing a Constitution Check that assessed the wrong governing document even though the work itself complied with all six org principles. This repo's sibling proposals head the section "Assessed against the Unbound Force org constitution" — authors and reviewers should verify the principle names in any Constitution Alignment section match the constitution of the repo the spec lives in, especially when a change consumes artifacts authored in a sibling repo.
+
+## openspec-20261026T182018-jay-flowers
+
+In unbound-force/unbound-force, an OpenSpec delta's MODIFIED/REMOVED requirement headers must be validated against the PREDECESSOR change's delta file under openspec/changes/<prior-change>/specs/, not the main registry at openspec/specs/ — that registry holds only review-council, ci, and graphthulhu-distribution, so a capability lookup there false-negatives and most changes are implemented-but-unarchived. Verified on update-run-pipeline-plan (2026-10-26, code review): the delta's four target requirement names (Per-Item Pipeline Protocol, Gate Relay Protocol, Guardrails, Progress Tracking) match openspec/changes/run-plan-command/specs/run-plan-command.md exactly — the unarchived predecessor that established the capability — while openspec/specs/ has no run-plan-command entry. Additional trap: the same command surface can carry two capability names (run-plan-command from the original change vs run-pipeline-plan from command-prose-pilot); a delta must target the one whose requirement headers it actually modifies, and a reviewer should confirm which predecessor file holds those headers before judging delta alignment. Recipe: before approving a delta, grep each '### Requirement:' name against the sibling changes' spec files (glob openspec/changes/*/specs/**) and confirm the modified names exist verbatim in the predecessor that owns the capability.
+
+## openspec-20261028T142726-jay-flowers
+
+OpenSpec proposal Constitution Alignment sections must assess ALL principles in the active org constitution, not copy a sibling change's section. Since v1.4.0 (2026-10-14) the Unbound Force org constitution has six principles (I Direction, II Quality, III Prudence, IV Transparency, V Security by Default, VI Deterministic Execution); older changes carry four-principle assessments, so copying one silently omits V and VI. Verify the principle count in .specify/memory/constitution.md before writing or copying an alignment section.
+
+## openspec-20261030T194932-jay-flowers
+
+OpenSpec proposals in the unbound-force meta repository must enumerate all six active org constitution principles (I Autonomous Collaboration, II Composability First, III Observable Quality, IV Testability, V Security by Default, VI Deterministic Execution) in their Constitution Alignment section — not the four principles used by hero-repository constitutions. The meta repo is governed by the org constitution directly (v1.4.0 added Principles V and VI on 2026-10-14), and the Compliance Review gate MUST verify every active principle at each planning phase. Proposals patterned on the hero four-principle template silently skip V and VI even when the design substantively addresses them; the correct shape is visible in same-subsystem predecessors (fix-review-dispatch-recovery, fix-review-dispatch-correlation-release), and the implementation-time constitution-verification task must enumerate the same full set.
+
+## openspec-20261031T135823-jay-flowers
+
+In unbound-force's OpenSpec convention, a change's proposal.md Capabilities ledger must name exactly the capabilities carried by its delta specs (specs/<capability>/spec.md). A 'Modified Capabilities' entry is only valid when a baseline capability of that name already exists in openspec/specs/ AND a delta in the change targets it; when the baseline does not cover the area, the correct ledger is a single New capability whose name matches the delta directory, with Modified declared as none (precedent: persist-unleash-summary's 'the baseline specs do not yet cover...' wording). Verified 2026-10-31 reviewing reviewer-capabilities-init-survival, whose ledger declared New 'reviewer-registration-durability' + Modified 'file-ownership-model' against a single 'scaffold-ownership' delta with no matching baseline — the mismatch survives silently because no tooling validates the ledger against the delta.
+
+## openspec-20261031T135828-jay-flowers
+
+OpenSpec proposal.md Capabilities sections must name the same capabilities as the change's delta spec directories. In unbound-force, the convention is 1:1 — dewey-init-ownership's proposal names `init-force-reindex` and `setup-step-count` appear verbatim as that change's delta requirement headers. Naming capabilities in a proposal that never materialize as delta specs, or labeling a capability "Modified" when no prior spec establishes it (openspec/specs/ held only review-council, graphthulhu-distribution, and ci), creates phantom capability names: at archive time a capability dir unrelated to the proposal inventory materializes, and future changes grepping for the proposal's names find nothing. Verify proposal capability names against the delta specs/ directory and the openspec/specs/ corpus before the spec review gate.
+
+## openspec-20261031T213216-jay-flowers
+
+When a change introduces a new convention pack (or any new governance convention), audit the change's own artifacts against the conventions it introduces before completion — self-compliance gaps are the most common structural defects and are mechanically findable. On the model-matrix-delegation spec review (three OpenSpec deltas + tasks.md shipping the new meta-prompt pack, MP-001..MP-024): the three deltas complied with the pack's allocation-header and id-line rules to three different degrees (only the model-matrix delta fully exemplified MP-013/MP-014; the unleash delta had no reserved range and no id line on its MODIFIED requirement; the scaffold delta omitted sibling locations); tasks 2.5 and 4.3 carried [P] markers contradicting the strict reading of the pack's own MP-017 rule (b); task 2.5 lacked the exact file path MP-016 mandates; and the new pack was never registered in AGENTS.md's Convention Packs inventory because Phase 7 had no task slot for it. A fixed self-audit step — diff each shipped artifact against every MUST rule in the pack being introduced — catches all four defect classes before review.
+
+## openspec-20261031T213223-jay-flowers
+
+A change that authors a new convention pack must be audited against that pack's own MUST rules — self-application gaps are systematically missed because the rules and the artifacts they govern land in the same diff and no baseline comparison exists yet. On the model-matrix-delegation spec review (2026-10-31), the change shipped meta-prompt.md (MP-001 through MP-024) while its own artifacts missed three of its MUSTs: the unleash delta's numbering header omitted MP-014's reserved-range element, tasks.md lacked MP-018's per-phase run-the-suite checkpoints, and — the severe cousin — the MODIFIED delta restated predecessor prose while dropping 14 of 16 scenarios, which was caught only because a reviewer diffed the scenario set rather than the prose. Review procedure: when a diff both adds a rules artifact and adds or edits artifacts those rules govern, explicitly run the new rules against the sibling artifacts in the same diff before approving; for OpenSpec MODIFIED deltas specifically, always diff the scenario set against the requirement being replaced, not just the normative prose.
+
+## openspec-integration-20261102T024331-jay-flowers
+
+Hardcoded enumerable counts cascade into stale governance artifacts across generator eras: unbound-force's openspec schema.yaml instructs assessment against "all three org constitution principles" (schema.yaml:15-20), openspec/config.yaml's context block says "Four core principles" (listing I-IV only), while the live org constitution v1.4.0 has six principles — and issue #713 (filed 2026-10-13, one day before the 2026-10-14 Principle VI amendment; the constitution already had five principles at filing) then propagated the config.yaml count ("the constitution has FOUR principles") into its agreed decisions. Verified via grep of .specify/memory/constitution.md principle headings (lines 58/85/113/141/162/199) against schema.yaml and config.yaml. Pattern: generated instructions should not hardcode counts of enumerable sets (principles, workflows, files) when the source of truth is a readable file — instruct consumers to read the source, as schema.yaml already does ("Read the constitution from .specify/memory/constitution.md"), and re-verify counts at every regeneration or generator upgrade.
+
+## permission-rules-20261102T050956-jay-flowers
+
+opencode bash-permission globs are substring matches over the full command line: a spaced short-flag pattern like "gh api * -f *" requires a literal ' -f ' and does not cover glued forms such as 'gh api /repos/o/r -ftitle=x'. The glued form falls through to the broader 'gh api*' allow rule and — because gh auto-switches to POST whenever request fields are present — silently becomes an unattended mutation. unbound-force's refine-bash-permissions rule set (design.md D3) covered glued/equals variants for method flags (-XPOST*) and long data flags (--field=) but missed glued short data flags; the corrective pattern "gh api * -f*" subsumes both spaced and glued forms with no availability regression (worst case: an ask on flag-shaped input, which errs safe for a mutation gate). Rule of thumb for glob-based permission allowlists: for every flag a pattern gates, enumerate its spaced, glued, and '=' variants — treat the design's own -X/--field precedent as the coverage checklist.
+
+## scaffold-ownership-20261102T040935-jay-flowers
+
+unbound-force #585 (`uf init --force` skips `.specify/memory/constitution.md`): maintainer decision 2026-10-01 — the `isNeverOverwrite` protection for the constitution is intentional design, and the accepted remedy is the issue's Option B: keep the protection and reword the skip message so permanently protected governance files are distinguished from force-overwritable user-owned files (e.g., "protected (governance file, not overwritten)") instead of the shared "use --force to overwrite" hint; Options A (remove protection) and C (dedicated reset flag) were declined. The inaccurate "--force overwrites all files" claim ships on multiple surfaces the fix should sweep together: the CLI skip message, the `--force` flag help text ("Overwrite all existing files"), and the docs/architecture ownership-model note ("Use `--force` to overwrite all files regardless of ownership"); the website developer.md File Ownership Model documents only the two-class model (tool-owned/user-owned) and omits the never-overwrite constitution class entirely. Reconciliation caveat for implementers: `openspec/changes/fix-constitution-scaffold/specs/scaffold-constitution` FR-003 specifies the opposite semantics ("Constitution Is User-Owned"; force mode overwrites the constitution — Option A), while shipped code still evaluates `isNeverOverwrite` before the force branch (verified during #649 triage, 2026-11); the maintainer's in-issue comment is the direct decision record for this issue's remedy, and the change artifact must be reconciled (superseded or amended) before the message fix lands so spec and code do not diverge.
+
+## spec-conventions-20261102T200843-jay-flowers
+
+OpenSpec delta files that use only the native `### Requirement:` / `#### Scenario:` format pass `openspec validate` while still violating this repo's binding spec-writing overlay: every requirement body must open with `**ID: <CAP>-FR-NNN** This requirement MUST be satisfied.`, and the delta must open with a `` header comment plus a requirement-numbering allocation note (meta-prompt pack MP-002/MP-013/MP-014). Reviewers must grep spec deltas for the ID lines explicitly — openspec tooling does not catch the omission. Capability ranges are a shared registry: the `pre-flight` capability already reserves FR-001..004 in the unarchived ci-causality-soft-gate change, so new deltas targeting the same capability must reserve non-colliding ranges and document the overlap.
+
+## spec-governance-20261101T174940-jay-flowers
+
+When an OpenSpec delta claims same-name supersession with an archive-ordering constraint, verify the constraint is COMPLETE by grepping the requirement name across every unarchived change — not just the cited predecessor. An unnamed sibling delta carrying the same requirement name (especially another MODIFIED entry) would replace the corrected text at its own later archive, silently regressing the canonical spec; the ordering constraint must name every same-name delta or the supersession claim is incomplete. Verified on accept-variantless-parent-model (quick/accept-variantless-parent-model branch, 2026-11-01): grepping 'Requirement: Review Dispatch Artifact' across openspec/changes/ returned exactly two hits — the fanout ADDED (line 486) and this change's MODIFIED (line 116) — confirming the single-predecessor constraint; grepping 'Finalization Model Validation' returned the fallback's orphan MODIFIED only, with no ADDED anywhere, confirming the ADDED-reshape premise. This extends same-name matching: a name match against the cited target is necessary but not sufficient — the full predecessor set must also be enumerated.
+
+## spec-review-20261008T223721-jay-flowers
+
+The OpenSpec spec review auto-fix policy (LOW and MEDIUM findings auto-fixed, HIGH and CRITICAL block) works well in practice. During the fix-stale-base-ref change, 10 findings (5 MEDIUM, 5 LOW) were auto-fixed in a single pass, covering missing constitution alignment sections, incomplete impact documentation, and missing documentation gate tasks. The auto-fixes were verified by the code review council which found no issues introduced by the spec-level fixes. Key auto-fixes included adding Principle V (Security by Default) assessment to proposal.md and adding documentation gate task 3.3 to tasks.md.
+
+## spec-review-20261028T142730-jay-flowers
+
+Constitution Alignment sections in spec proposals go stale silently after org constitution amendments. The Unbound Force org constitution v1.4.0 (amended 2026-10-14) defines six active principles, but proposals patterned on older or hero-repo four-principle templates assess only I–IV. Observed in derive-per-run-timeout (created 2026-10-28, 14 days post-amendment): its Constitution Alignment section and its verification task both omitted V (Security by Default) and VI (Deterministic Execution), even though the repo's own prior change record (unleash-deterministic-tools D11, 2026-10-17) already cited Principle VI. When authoring or reviewing spec artifacts, verify the alignment section enumerates every currently active principle — and note that a change advancing a newly added principle (e.g., deterministic tool-layer functions replacing prose-mediated configuration copying) gains its strongest alignment argument by citing it.
+
+## spec-review-20261031T135830-jay-flowers
+
+Spec artifacts that cite exact line numbers and quote requirement text verbatim can be machine-verified at review time, making Guard intent-drift review cheap and high-confidence. The reviewer-capabilities-init-survival OpenSpec change cited scaffold.go:672-674 (tool-owned branch), scaffold.go:675-679 (project-owned matrix branch), scaffold_test.go:2800 (ownership table entry with exact comment text), scaffold_test.go:2312/1933-1974/3457-3458 (test references), index.ts:1897 (plugin remediation message, with MANIFEST_PATH confirmed at line 100), and Spec 005 FR-023 — every citation verified accurate against HEAD, and the embedded/deployed reviewer-capabilities.yaml byte-identity was confirmed via matching file hashes. Recommend exact line citations plus verbatim quotes as the standard for ownership/behavior-change proposals so reviewers verify rather than trust.
+
+## spec-review-20261102T151743-jay-flowers
+
+When reviewing an OpenSpec delta whose MODIFIED entries supersede a predecessor change's text, verify two chains before approving. First, the MP-014 numbering chain: the predecessor's 'reserved for future' range must be consumed exactly by the successor's allocation — host-fallback-provenance reserved RD-FR-038..048, and split-host-resolution-failure-classes allocates RD-FR-038 while re-reserving 039..048 — and a repo-wide grep for the allocated id must show no competing claim (verified clean for RD-FR-038 on 2026-11-02). Second, predecessor-text fidelity: read the predecessor delta and diff the restated requirement scenario-by-scenario to confirm the MODIFIED entry changes only the clauses the change intends (matching the header's 'narrows only X' claim), carries every other scenario forward verbatim, and ends with an accurate Previously paragraph. On split-host-resolution-failure-classes both chains held: all nine RD-FR-037 scenarios carried forward with only the failure clause narrowed, the Advisor Host-Model Fallback requirement inherited its unnumbered shape faithfully from advisor-host-model-fallback through host-fallback-provenance, and both Previously paragraphs accurately described the superseded contracts.
+
+## spec-traceability-20261104T145213-jay-flowers
+
+When an OpenSpec delta adds MUST prose or THEN/AND clauses mandating exact user-visible message content (error text, guidance phrasing), verify at authoring and review time that a test pins that content: grep the mandated distinctive token across the test suite — zero matches means the requirement has no enforcement path and will silently regress on refactor. Concrete case (PR 949, unbound-force/unbound-force): the build-review-prompts FR-011 delta mandated that the diff_not_found message quote the path and say to copy it exactly rather than retype it; production emitted the guidance (review-dispatch/index.ts diffPathFailure, shared by build_review_prompts and read_diff_chunk) but grep for "retype" across .opencode/test returned zero matches — build-review-prompts.test.ts asserted only the error code, and read-diff-chunk.test.ts asserted the code and path quoting but not the guidance. Corollary to meta-prompt pack MP-003: a scenario whose THEN-clause no test executes is a scenario that cannot fail.
+
+## spec-workflow-20261030T194924-jay-flowers
+
+Spec proposals authored after an org constitution amendment can carry a stale Constitution Alignment section. The forward-aggregate-correlation-id proposal (created 2026-10-30) assessed only the four pre-amendment principles (I-IV) while the org constitution v1.4.0 (amended 2026-10-14) carries six, omitting V Security by Default and VI Deterministic Execution — the latter directly material to a change that adds instruction prose to commands. The stale enumeration also propagated into tasks.md's constitution-verification task (5.4). Constitution Alignment sections and their verification tasks must be derived from the constitution file's current principle list at authoring time, never from a remembered or templated set.
+
