@@ -1,152 +1,42 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:30:53Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - command-authoring-20261015T020325-jay-flowers
-  - command-authoring-20261015T020327-jay-flowers
-  - command-contracts-20261015T150710-jay-flowers
-  - determinism-20261015T150715-jay-flowers
-  - deterministic-execution-20261015T150717-jay-flowers
-  - determinism-20261016T152653-jay-flowers
-  - determinism-20261016T202416-jay-flowers
-  - determinism-20261017T145239-jay-flowers
-  - determinism-20261017T181139-jay-flowers
-  - command-prose-20261017T234704-jay-flowers
-  - determinism-20261019T125101-jay-flowers
-  - determinism-20261019T153505-jay-flowers
-  - determinism-20261019T171724-jay-flowers
-  - determinism-20261020T172445-jay-flowers
-  - command-authoring-20261020T195908-jay-flowers
-  - determinism-20261022T200538-jay-flowers
-  - command-prose-20261022T224952-jay-flowers
-  - command-prose-20261022T225021-jay-flowers
-  - determinism-20261023T001732-jay-flowers
-  - command-templates-20261023T155952-jay-flowers
-  - command-design-20261023T162159-jay-flowers
-  - determinism-20261023T204408-jay-flowers
-  - determinism-20261023T204412-jay-flowers
-  - command-design-20261023T211834-jay-flowers
+  - command-design-20261030T010346-jay-flowers
+  - determinism-20261026T153203-jay-flowers
+  - determinism-20261028T202241-jay-flowers
+  - determinism-20261030T212232-jay-flowers
+  - determinism-20261101T225413-jay-flowers
+  - determinism-20261102T031652-jay-flowers
+  - managed-region-20261102T013535-jay-flowers
 topic: determinism
 ---
 
-# Determinism
+## command-design-20261030T010346-jay-flowers
 
-## Current State (October 2026)
+Derived tool output fields consumed for downstream branching must define degraded-value semantics at the consumption site. fetch_pr_review_context degrades base_repository to an empty string (plus a warning) when the PR url doesn't parse as a github.com-rooted url — GitHub Enterprise Server urls always degrade because the derivation regex hardcodes github.com. /uf.fix-ci's Phase 1.2 derives IS_FORK by comparing HEAD_REPOSITORY with BASE_REPOSITORY; on the degraded path every same-repo PR derives fork orientation (non-empty head vs. empty base), inverting Phase 1.3's remote resolution, and downstream fetch_failed_run_logs's repo schema rejects the empty value with a fail-closed STOP. The prior raw-gh implementation read gh's authoritative isCrossRepository field, which is host-agnostic. When a command consumes a derived field for branching, gate on the degradation sentinel (empty string / warning presence) exactly as the tool's own degraded paths do, or re-route around the degraded case explicitly.
 
-### The classification rule
+## determinism-20261026T153203-jay-flowers
 
-- The Determinism gate is an AGENTS.md behavioral rule: agents MUST classify work as
-deterministic or judgment-based BEFORE writing. Deterministic work (build/test/lint
-commands, transformations, verification) MUST run via the exact command or script;
-violations are CRITICAL.
-- Classification follows the nature of the work, never routing metadata. Twice-test:
-work is deterministic when a fixed repo procedure (skill or script) performs it
-end-to-end; tier and route names never decide. Documentation authorship and code fixing
-are judgment work (twice-test fails) — "deterministic docs" labels force misleading
-skill directives or vacuous skill_absent_reason entries (DE-008).
-- DE-001 boundary: parsing, existence checks, git choreography, output template
-rendering, enumeration loops are mechanical; decisions, evaluation, human interaction
-stay in prose. DE-005: a judgment-free fixed tool-call sequence is itself mechanical
-and MUST collapse into one intent-level tool.
+When a command-rewrite spec adds mechanical verification prose — paused-exit heading recognition, [BLOCKED: <variant>] annotation, disk-handoff artifact existence checks, gh pr view --json body containment checks with gh pr edit append — while declaring runtime/plugin code changes a Non-Goal, the increment-scoped Principle VI (determinism) trade-off must be documented explicitly. Claiming "no new procedural prose is added where an executable tool path exists" while the spec itself adds prose the plugin could render violates the constitution's conflict-resolution rule (trade-offs that weaken a principle must be acknowledged, not implicit). Correct pattern: state the trade-off in the Principle VI assessment and design, and record extraction of the prose into plugin tooling as a named follow-up change — or widen the current change's scope to include the tooling work.
 
-### Mechanical-prose extraction and DE-001 concessions
+## determinism-20261028T202241-jay-flowers
 
-- The determinism pack (v1.3.0) carries DE-001..DE-008 — MUST rules (DE-001, DE-003,
-DE-005, DE-007, DE-008) are CRITICAL findings, SHOULD rules (DE-002, DE-004, DE-006)
-guidance — governing new and modified instruction; existing prose migrates
-opportunistically, never retroactively.
-- Concessions are counted per procedure: docs-first changes engage DE-001 for every NEW
-procedural instruction; extraction or validation as command prose is an interim guard,
-not the mechanism of record, counted separately in Constitution Alignment with the
-removal issue bound to eliminating the prose itself (fix-triage-issue-dispatch-docs
-shipped an uncounted FR-003 concession).
-- New prose in MUST-rule domains compounds debt invisibly: a new workflow tier mirroring
-adjacent display prose is still new instruction, so opportunistic migration never fires
-— route new prescribed output through formatter tools or record the deferral.
-- Producer steps belong in the tool layer: fetch_pr_review_context fetches PR diffs via
-injection-safe Bun.spawn, persists with unlink-then-O_EXCL and 0o600/0o700 permissions,
-and returns diff_path/diff_bytes with structured error codes; the 2 MiB limit fails as
-prompt_size_exceeded. Shell choreography as command prose is a CRITICAL DE-001/DE-005
-violation with weaker safety — a raw `>` redirect truncates the target before gh
-failure is detected, leaving a zero-byte file a missing-only resume check passes — and
-gap-fixing bash blocks are CRITICAL even inside grandfathered commands; only policy
-(path immutability, report-and-STOP) stays prose per DE-006.
-- Prose bans and residual prose need explicit enforcement: copy-parity and tool tests
-pass even when both copies contain forbidden prose (only negative command-text clauses
-catch it), and surviving prose is fragile — verdicts need branches in every consuming
-step, count qualifiers ("exactly once") need per-attempt scoping in re-run loops, and
-cross-step delegated MUSTs need durable checkpoint anchors or die on session resume.
+A documented DE-001 deferral in a command port scales with the scaffold: when the deferred mechanical prose (argument validation, remote-URL matching, gh existence checks) ships as a tool-owned asset under internal/scaffold/assets/, it deploys to every uf init repo, so a revisit condition written only in design.md prose ('extraction is revisited when a second command needs the same seam') has no owner and no trigger surface. Extend the established correct pattern (learning/determinism-20261026T153203: record extraction as a named follow-up change) with the fleet dimension: for scaffolded command assets, the extraction follow-up must be a tracked issue, and the proposal's Principle VI Constitution Alignment should count each prose-procedure concession explicitly rather than reading as an unqualified PASS. Verified on port-uf-rebase-pr: fetch/rebase/abort/push are delegated to plugin tools, but validation/matching/gh-checks remain prose with only an unowned revisit condition guarding the debt.
 
-### One grammar per textual marker
+## determinism-20261030T212232-jay-flowers
 
-- CLARIFICATION_MARKER_PATTERN (uf-workflow/index.ts:2930) is the single shared grammar,
-matching all three forms — colon, bare-with-text, completely bare; AGENTS.md codifies
-it. Pluralized or unterminated marker-like text is ignored by design; well-formed
-markers extract as questions even in documentation, so prose avoids literal marker
-syntax.
-- Divergent grammars create silent bypass: a detector broader than its extractor leaves
-a bare marker blocking resume forever while extraction returns zero items ("No
-clarification needed"). Fail-safe detection must pair with a visible resolution path —
-every blocked item must trace to a surface that displays it. Divergence can originate
-in the spec delta (one marker referenced at different precisions, PR #745); spec review
-unifies or scopes bare forms.
-- Single-sourcing is an executable gate: a source-reading test (vi.importActual around
-a node:fs mock) asserts the duplicate constant absent, the escaped grammar literal
-exactly once, and the shared constant exactly once (unleash-clarify.test.ts).
+Determinism adjudication for guidance prose (Constitution Principle VI / DE-001): command text that routes agents to an existing executable tool satisfies the mandate when it states constraints (prohibitions, fallback paths) over judgment work like research direction — e.g., the sibling-references paragraph points at acquire_sibling_evidence, which internally performs the config discovery, verification, and pinning. It violates DE-001 when it re-implements a fixed procedure (existence check plus deterministic branch plus enumeration) that a single tool invocation already encapsulates. Test: if the surrounding work is judgment (what to research, what is relevant), the prose is a constraint layer; if the prose itself is the procedure with the same output every time, extract it to the tool.
 
-### Command-layer drift tests
+## determinism-20261101T225413-jay-flowers
 
-- Prose→tool migrations move the regression contract from instruction templates to tool
-invocations, but drift tests pin only what they assert (PR #745: the unpinned
-write_unleash_summary invocation could be deleted with the suite green). Pin per
-consuming step: invocation presence within the step's span, the named parameters
-defining the input contract, absence of the superseded tool name, and removed-ceremony
-counts (strings.Count(command, "CHECKPOINT: Call") == 2).
-- Scaffold mirrors are byte-identical and drift-enforced, so one command-text assertion
-covers canonical and embedded copies (identical git blob hashes prove byte-identity).
-Deltas governing multiple embeddings must verify every new MUST/MUST NOT in all copies
-— recurring failures are carry-over contradictions and mechanisms wired into one
-embedding only. Parents restating a child's gate verbatim back it with structural pin
-tests on shared fragments in both canonical assets (TestSpecReviewPerFindingGateContracts).
-- Prose-adding remediation re-runs every measurement it invalidates, updating citing
-artifacts in the same commit (PR #753: stale "+5 lines / one sentence" records after a
-+9-line hunk); prose-standard pilots require requirement-by-requirement conformance
-matrices — rg scans verify token rules but miss structural ones.
+A follow-up issue that binds a documented determinism concession to actionable work (per learning determinism-20261026T153203 and the compiled determinism knowledge: "the removal issue bound to eliminating the prose itself") is triage-validatable with three checks: (1) every enumerated checkbox is genuinely mechanical under DE-001 (parsing, existence checks, git choreography, output template rendering) rather than judgment; (2) the named target executable surface exists in the repository (for issue #842: the registered uf-workflow plugin plus the .opencode TypeScript test suite with its 94% coverage floor); (3) provenance is complete — originating change, PR, and governing pack rule all cited. Issue #842 — extracting /uf.run-pipeline-plan's paused-exit recognition, [BLOCKED:] annotation, disk-handoff verification, and Closes-linkage backstop — is the shipped example, closing the loop that the 2026-10-26 learning prescribed after PR #839 documented the Non-Goal trade-off.
 
-### Tool-contract split
+## determinism-20261102T031652-jay-flowers
 
-- Graduating a prose rule into a tool contract splits validation: the input schema owns
-structural cross-field rules (mutual exclusion, conditional presence) failing as
-generic INVALID_INPUT; execute() owns greppable failure codes with remediation text
-(SKILL_REFERENCE_REQUIRED, SKILL_NOT_FOUND). References resolve to canonical form
-before audit trails persist (resolved value, never raw input), and child spawns gate
-behind all validation — a rejected call costs one round-trip and zero child sessions
-(delegation-skill-enforcement D2/D3/D5; DE-008 fail-closed).
-- Same-named inputs differ across tools: plan_review_dispatch takes changed_files as
-{path, additions, deletions} objects; dispatch_review_runs takes a pre-formatted string
-plus required diff_path. Templates verify each input against that tool's zod schema
-(issue #763: first-call validation failures from a carried-forward description);
-instructed tool calls are checked against plugin source, never session-surfaced schemas.
+When triaging or reviewing proposals to extract deterministic lookup tables from command prose into tools, check the consuming boundary before endorsing a standalone agent-callable lookup tool. The determinism pack (DE-005/DE-006, codified from the Router Pattern per #758/#716) names verdict mapping and severity sorting as lookup-table branching that is mechanical orchestration: it must execute inside intent-level tools as constants or pure functions, and a standalone lookup the agent calls and then acts on re-introduces the orchestration hop the Router Pattern removes. A standalone lookup tool is justified only when a consumer survives outside the consuming tool's path; shared mapping constants belong in .opencode/lib/ as a single source of truth alongside existing projections (e.g., consolidate_dispatch's canonicalDecision) rather than as a second table. Case: unbound-force #671 (standalone map_verdict) vs the re-scoped #664 (post_github_review internal constant).
 
-## History
+## managed-region-20261102T013535-jay-flowers
 
-- Oct 15: the deterministic-instruction migration diverged on consumption notation —
-increment 1 (uf.finale §3) rendered the output shape inline with arrow form; increment
-2 (uf.address-feedback Phase 4.2) named the consumed field in prose. Review proposed
-standardizing the arrow template. The ruling fixed shape, not form: DE-002 requires
-only one or two output-shape examples near decision points [SHOULD], mandating no
-notation; arrow notation remains a uf.finale-family convention (9 sites), while
-uf.unleash and uf.review-council use fenced-block forms.
-- Oct 16-19: marker grammar convergence. A round-2 council (run 16a15ccc) found the
-resume probe prefix-matching "[NEEDS CLARIFICATION" while the extractor required the
-colon form; PR #745 traced the divergence to the spec delta itself. PR #753
-(clarification-marker-superset) landed the fix: one CLARIFICATION_MARKER_PATTERN
-extracting all three forms, the extractor broadened so fail-safety stays paired with
-visibility. AGENTS.md codified the shared grammar; the single-sourcing test shipped Oct 19.
-- Oct 16: producer tools landed (issue #716, commit 2531531) — fetch_pr_review_context
-and capture_review_diff in review-dispatch/index.ts (6045+, registered 6484-6485),
-with golden tests. By Oct 23, reviews treated them as the compliant precedent: extend
-the tool (e.g. a persistent per-PR destination option under validateDiffPath's
-project-root allowlist) rather than prescribe shell choreography as prose, closing the
-producer gap that address-feedback-diff-path-input had left.
+Marker/terminator-delimited managed regions in user-editable files (gitignore, exclude files, generated config headers) must specify line-equality normalization and delimiter inertness in their contracts. Two concrete requirements: (1) Substring marker detection (e.g. strings.Contains) tolerates CRLF line endings, but strict line equality does not — on a CRLF-normalized file the marker line carries a trailing \r, fails equality, and the tool takes the append path, permanently accumulating duplicate managed blocks because the CRLF original never matches. Specify trailing-\r trimming or LF normalization for delimiter comparison. (2) Any sentinel/terminator line placed in a user-consumed format like .git/info/exclude must be a comment line — a non-comment sentinel acts as a live ignore pattern and gets counted by line-parsing consumers (e.g. stealthExcludedPaths parsing all non-comment lines). Case: the gitignoreBlock managed region in internal/scaffold/scaffold.go used substring detection, and its replacement spec's "first line equal to the marker" contract left the normalization unspecified, admitting two implementations with observably different CRLF behavior.
+
