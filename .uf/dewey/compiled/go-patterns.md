@@ -1,104 +1,47 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:38:43Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - go-patterns-1
-  - stdin-prompt-1
-  - go-patterns-20260510T173314-jay-flowers
-  - go-patterns-20260510T173319-jay-flowers
-  - dry-refactoring-20261012T235618-jay-flowers
-  - dry-extraction-20261015T161942-jay-flowers
+  - bug-patterns-20261102T043506-jay-flowers
+  - bug-patterns-20261102T043508-jay-flowers
+  - bug-patterns-20261102T043510-jay-flowers
+  - bug-patterns-20261102T043512-jay-flowers
+  - cobra-20261102T043504-jay-flowers
+  - go-patterns-20261102T000955-jay-flowers
+  - issue-triage-20261102T000956-jay-flowers
+  - issue-triage-20261102T000959-jay-flowers
 topic: go-patterns
 ---
 
-# Go Patterns
+## bug-patterns-20261102T043506-jay-flowers
 
-## Current State (October 2026)
+Cobra prints the full command usage block after any error returned from a command's RunE unless SilenceUsage is set to true on the root or executing command. Diagnostic commands that intentionally exit non-zero on environment check failures therefore imply an invocation error that never occurred. Verified in unbound-force issue #577: `uf doctor` (internal/doctor/doctor.go returns `fmt.Errorf("%d check(s) failed", ...)`, wired through RunE in cmd/unbound-force/main.go) printed "Error: 1 check(s) failed" followed by the doctor usage and flag list because the root command sets only Use/Short/Version — a repo-wide grep found no SilenceUsage/SilenceErrors anywhere. Fix pattern: set SilenceUsage: true at the root so every subcommand treats runtime failures uniformly; --help output is unaffected, but flag-parse errors also stop printing usage unless re-enabled via FlagErrorFunc. Regression test: drive the root command against a failing check and assert stderr contains no "Usage:" while the returned error stays non-nil.
 
-### Input handling
+## bug-patterns-20261102T043508-jay-flowers
 
-- Interactive stdin prompts use `bufio.NewScanner(stdin)` with
-  `scanner.Scan()` / `scanner.Text()`, never `fmt.Fscanln`. Fscanln is
-  token-scanning, not line-oriented: on macOS (iTerm2) Enter can emit
-  a bare CR (0x0D) Fscanln never recognizes, blocking indefinitely
-  (stdin-prompt-1). ScanLines handles LF, CRLF, and bare CR; Text()
-  strips the terminator; pair with strings.TrimSpace. Scan()
-  returning false on piped EOF makes cancellation trivial
-  (cmd/unbound-force/sandbox.go:276-285, D14); Scanner accepts any
-  io.Reader, so tests inject strings.NewReader.
-- KNOWN REMAINING VIOLATION: internal/sandbox/sandbox.go:793 (Extract
-  patch-apply confirmation prompt) still calls fmt.Fscanln(opts.Stdin,
-  ...). The convention-pack Fscanln ban was never adopted; no lint
-  enforcement exists, so the call site is tracked by audit only.
+Cobra CLI triage signature: a bug report pairing "Error: &lt;message&gt;" with full command usage output, for a correctly invoked command, almost always means a runtime error returned from RunE with SilenceUsage unset on the root command — Cobra prints usage for every returned error unless silenced. Fix pattern: set SilenceUsage on the root command, keep usage output on the flag-parse/argument-error path, and lock the behavior in with a regression test asserting stderr on an injected runtime failure contains the error but not "Usage:", while --help and invalid-flag invocations still print usage. Verified on unbound-force issue #577 (uf doctor, v0.17.0): the website troubleshooting docs direct users to run uf doctor in broken environments, so the misleading usage output lands exactly on the audience doctor serves. Applies to every Unbound Force Go CLI (uf, gaze, dewey, replicator), all built on spf13/cobra.
 
-### Injectability (function params, exec, constants/platform)
+## bug-patterns-20261102T043510-jay-flowers
 
-- Testability seams are plain function-typed fields, not wrapper
-  interfaces: `refreshFn func() error` drives gateway token refresh
-  (internal/gateway/refresh.go:32); exec injection is an UNNAMED func
-  type `func(string, ...string) ([]byte, error)` (provider.go:181).
-- runtime.GOOS is not overridable, so platform seams inject around
-  it: `Options.GOOS string` falling back to runtime.GOOS when empty
-  (doctor.go:73-88, setup.go), or `Platform *PlatformConfig`
-  overriding auto-detection (sandbox.go:140); DetectPlatform
-  (detect.go:13,36) takes injectable ExecCmd/ReadFile so tests
-  simulate macOS on Linux CI.
-- Verify partially-successful subprocesses by status, not stderr
-  string-matching (messages drift across versions/locales): after
-  `devpod up` fails, check `devpod status` JSON state; if the status
-  command itself fails, propagate the original error
-  (go-patterns-20260510).
+Cobra CLI bug pattern (verified during triage of unbound-force issue #577): when a command's RunE returns a runtime error and neither the root command nor the subcommand sets SilenceUsage, Cobra prints "Error: ..." followed by the full command usage — implying the user misinvoked the command when the failure is actually a runtime/diagnostic one (e.g., a failed environment check in `uf doctor`). Root cause confirmed in cmd/unbound-force/main.go: the root cobra.Command sets only Use/Short/Version, and doctor.Run's error propagates through RunE to root.Execute(). Fix subtlety worth checking at review time: setting SilenceUsage statically on the root command also suppresses usage for flag-parse errors; the pattern that suppresses usage only for runtime failures is setting cmd.SilenceUsage = true dynamically inside RunE (after flag parsing succeeds). A compliant regression test asserts stderr contains no "Usage:" on runtime failure while `--help` and invalid-flag paths retain usage/help output. All Unbound Force hero CLIs (uf, gaze, dewey, replicator) are Cobra-based — when a similar "usage printed after runtime failure" report appears, check the root command for the missing SilenceUsage and prefer the dynamic in-RunE form.
 
-### Options structs and constructors
+## bug-patterns-20261102T043512-jay-flowers
 
-- Options structs use optional pointer/empty-means-absent fields:
-  `ScanInput{SourceStats *SourceStats}` (dewey sanitize.go:85,107,182).
-  New Options fields break existing test struct literals — default-stub
-  them at construction (setup.go:133-134 stubs ResolveRelease).
-- Constructor migration `*T` -> `(*T, error)` is mechanical when
-  callers already return `(T, error)` (newVertexProvider,
-  provider.go:185-188); the compiler enumerates call sites as type
-  errors. Test pattern: `prov, err := newFoo()` + t.Fatalf; name it
-  provErr when the test needs err separately. Add tests for BOTH the
-  new error path and the preserved success path (go-patterns-1).
+Cobra prints the full command usage block after any RunE runtime error unless SilenceUsage is set (default false). For diagnostic/health-check CLIs such as `uf doctor`, where exit code 1 signals environmental findings (e.g., "1 check(s) failed" from internal/doctor Run) rather than an invocation error, this default conflates environment failures with syntax errors and buries the actual failed check below usage text in long reports. Verified in unbound-force issue #577: cmd/unbound-force/main.go defines the root command without SilenceUsage, and internal/doctor/doctor.go returns "%d check(s) failed" as a RunE error, triggering usage output. The standard fix pattern: set SilenceUsage at RunE entry (after flag parsing) or on the root command, keeping usage for --help and flag-parse errors; regression tests should assert stderr lacks "Usage:" on the runtime-failure path while invalid-flag paths retain it.
 
-### Error wrapping
+## cobra-20261102T043504-jay-flowers
 
-- `fmt.Errorf("context: %w", err)` is pack CS-006 MUST
-  (.opencode/uf/packs/go.md:17); context MUST name the failed
-  operation. ~180 `%w` wraps across internal/ + cmd/ (audit count 179).
+Cobra prints the full command usage after any RunE error unless SilenceUsage is set on the command or root, so runtime failures render as if the user mistyped the invocation (unbound-force#577: `uf doctor` exits 1 on failed environment checks, then prints "Error: N check(s) failed" followed by Usage). Verified in code: the root command in cmd/unbound-force/main.go set only Use/Short/Version with zero SilenceUsage occurrences repo-wide, while internal/doctor.Run returned the failure-count error through RunE to root.Execute(). Fix pitfall: setting SilenceUsage statically on the root also suppresses usage for unknown flags and in-RunE flag-value validation (e.g., doctor's --format check), violating the requirement that invalid syntax retain usage. Prefer setting cmd.SilenceUsage = true inside RunE after flag validation, with regression tests asserting runtime failures print no "Usage:" while --help and invalid-flag paths keep it.
 
-### DRY extraction discipline
+## go-patterns-20261102T000955-jay-flowers
 
-- Extract at the third verbatim copy.
-- After extraction ALL consumers — including tool wrappers — must
-  delegate to the shared helper: uf-workflow kept a 50-line inlined
-  normalizeModelName beside the extracted lib function until the
-  architect reviewer caught it in iteration 2; fixed with a 3-line
-  delegation (dry-refactoring-20261012).
-- Before freezing a shared helper's return type, enumerate each
-  consumer's output contract value-by-value: tasks MUST specify the
-  mapping preserving legacy output shape and tests must assert
-  previously-unasserted values — a four-valued classifyBranch
-  passthrough would have silently changed uf-finale main-branch
-  output from "other" to "main" while tests stayed green
-  (dry-extraction-20261015). Reviewer check: diff the helper's
-  return type vs the consumer's emitted shape; grep tests per field.
+When a pattern-migration change replaces a banned construct at one call site, sibling call sites can survive in other files of the same package. In unbound-force, the sandbox-ide-flag change (design D14) replaced fmt.Fscanln with bufio.Scanner in the Destroy confirmation (cmd/unbound-force/sandbox.go:276-291) but the Extract patch-apply confirmation at internal/sandbox/sandbox.go:793 kept fmt.Fscanln; the straggler surfaced only via the 2026-10-25 knowledge-base audit and the go-patterns compiled article's "KNOWN REMAINING VIOLATION" marker (issue #822). At fix time, run a repo-wide grep for the banned construct instead of fixing only the in-scope call site — the grep is cheap, and without it the migration depends on later audits to catch stragglers.
 
-## History
+## issue-triage-20261102T000956-jay-flowers
 
-- 2026-04-27: constructor `*T` -> `(*T, error)` codified (go-patterns-1).
-- 2026-05-07/10: Fscanln bare-CR hang diagnosed (stdin-prompt-1),
-  then reiterated as "fundamentally broken". Fixed only in
-  cmd/unbound-force/sandbox.go:276-285 (D14); the Extract prompt at
-  internal/sandbox/sandbox.go:793 predates the fix and remains the
-  sole live call site. The drafted convention-pack Fscanln ban was
-  never adopted — the pattern is convention, not enforcement.
-- 2026-05-10: status-based devpod verification recorded.
-- 2026-10-12/15: TypeScript DRY lessons (normalizeModelName
-  delegation; branchType output contract) generalized into Go.
-- Signature drift: older learning prose cites shapes that never
-  existed or no longer do — ExecCommandFunc was never a real type;
-  dewey's resolveAuthor now returns string only (learning.go:126).
-  Trust Oct 2026 audit signatures over learning prose.
+When triaging convention-violation issues sourced from knowledge-base audits, verify "last remaining violation" claims with a repo-wide grep but distinguish live call sites from comment mentions. In unbound-force, grepping for Fscanln returns two matches: internal/sandbox/sandbox.go:793 (the executable violation) and cmd/unbound-force/sandbox.go:277 (a comment inside the fixed D14 exemplar that names fmt.Fscanln while explaining why it is banned). Counting string matches instead of call sites would misreport the violation count and could wrongly challenge the issue's "last remaining" claim. Read each grep hit's line context before confirming or rejecting such claims.
+
+## issue-triage-20261102T000959-jay-flowers
+
+Pattern-migration design decisions scoped to a single call site silently leave sibling call sites un-fixed in other layers. In unbound-force, design decision D14 (sandbox-ide-flag change) replaced fmt.Fscanln with bufio.Scanner for the destroy confirmation in cmd/unbound-force/sandbox.go only; the Extract confirmation at internal/sandbox/sandbox.go:793 survived the fix because task 6.4 named exactly one function. The violation persisted for months and was caught only by a knowledge-base audit (compiled go-patterns, 2026-10-25), since no lint rule enforces the Fscanln ban. Cheap mitigation when landing any "replace X with Y" decision: grep the banned symbol repo-wide in the same change and either fix or explicitly ticket every remaining call site.
+
