@@ -1,269 +1,182 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:27:09Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - opsxoptional-profile-models-20261004T191022-jay-flowers
-  - opsxoptional-profile-models-20261004T191027-jay-flowers
-  - opsxoptional-profile-models-20261004T191028-jay-flowers
-  - opsxoptional-profile-models-20261004T191031-jay-flowers
-  - review-dispatch-20261006T004529-jay-flowers
-  - review-dispatch-20261006T004537-jay-flowers
-  - shared-agent-executor-20261007T230643-jay-flowers
-  - shared-agent-executor-20261007T230654-jay-flowers
-  - shared-agent-executor-20261007T230657-jay-flowers
-  - review-dispatch-coverage-20261009T031707-jay-flowers
-  - dispatch-review-runs-20261009T151133-jay-flowers
-  - dispatch-review-runs-20261009T151139-jay-flowers
-  - dispatch-review-runs-20261009T151148-jay-flowers
-  - review-dispatch-scope-20261010T172639-jay-flowers
-  - review-dispatch-patterns-20261010T172843-jay-flowers
-  - review-dispatch-20261011T225610-jay-flowers
-  - review-dispatch-20261011T232447-jay-flowers
-  - review-dispatch-security-20261012T005043-jay-flowers
-  - advisor-host-model-fallback-20261012T005348-jay-flowers
-  - dispatch-security-20261012T011809-jay-flowers
-  - token-reduction-20261013T021613-jay-flowers
-  - token-reduction-20261014T110708-jay-flowers
-  - review-dispatch-20261014T123132-jay-flowers
-  - review-dispatch-20261014T165445-jay-flowers
-  - review-dispatch-20261014T165447-jay-flowers
-  - review-dispatch-20261014T173704-jay-flowers
-  - unleash-direct-review-dispatch-20261014T220345-jay-flowers
-  - unleash-direct-review-dispatch-20261014T220410-jay-flowers
-  - review-dispatch-20261015T150723-jay-flowers
-  - review-dispatch-20261015T182734-jay-flowers
-  - plugin-tool-schemas-20261016T132705-jay-flowers
-  - review-dispatch-20261016T135620-jay-flowers
-  - review-dispatch-20261016T161250-jay-flowers
-  - fix-tool-args-schema-mismatch-20261016T161322-jay-flowers
-  - fix-tool-args-schema-mismatch-20261016T161325-jay-flowers
-  - fix-tool-args-schema-mismatch-20261016T161333-jay-flowers
-  - review-dispatch-20261016T162808-jay-flowers
-  - review-dispatch-20261016T222933-jay-flowers
-  - review-dispatch-20261017T033628-jay-flowers
-  - review-dispatch-20261017T142214-jay-flowers
-  - review-dispatch-20261017T142216-jay-flowers
-  - review-dispatch-20261017T234909-jay-flowers
-  - review-dispatch-20261019T104700-jay-flowers
-  - review-dispatch-20261019T164209-jay-flowers
-  - review-dispatch-20261019T182355-jay-flowers
-  - review-dispatch-20261019T182357-jay-flowers
-  - review-dispatch-20261019T192212-jay-flowers
-  - review-dispatch-20261019T192213-jay-flowers
-  - review-dispatch-20261019T192225-jay-flowers
-  - review-dispatch-20261019T203906-jay-flowers
-  - opsxrouter-pattern-codification-2026-10-19-review-dispatch-20261019T212038-jay-flowers
-  - review-dispatch-20261019T212331-jay-flowers
-  - review-dispatch-20261019T212934-jay-flowers
-  - review-dispatch-20261019T212940-jay-flowers
-  - review-dispatch-20261019T214832-jay-flowers
-  - review-dispatch-20261019T214836-jay-flowers
-  - review-dispatch-20261019T223123-jay-flowers
-  - review-dispatch-20261019T223129-jay-flowers
-  - review-dispatch-20261019T231355-jay-flowers
-  - review-dispatch-20261020T000151-jay-flowers
-  - review-dispatch-20261020T000153-jay-flowers
-  - review-dispatch-20261020T000155-jay-flowers
-  - review-dispatch-20261020T000304-jay-flowers
-  - review-dispatch-20261020T000312-jay-flowers
-  - review-dispatch-20261020T000313-jay-flowers
-  - review-dispatch-20261020T001446-jay-flowers
-  - review-dispatch-20261020T001450-jay-flowers
-  - review-dispatch-20261020T113854-jay-flowers
-  - review-dispatch-20261020T124754-jay-flowers
-  - review-dispatch-20261020T124757-jay-flowers
-  - review-dispatch-20261020T140939-jay-flowers
-  - review-dispatch-20261020T141042-jay-flowers
-  - review-dispatch-20261020T143057-jay-flowers
-  - review-dispatch-20261020T143059-jay-flowers
-  - review-dispatch-20261020T143954-jay-flowers
-  - review-dispatch-20261020T143957-jay-flowers
-  - review-dispatch-20261020T170534-jay-flowers
-  - review-dispatch-20261020T170537-jay-flowers
-  - host-model-resolution-20261022T121645-jay-flowers
-  - review-dispatch-20261022T121650-jay-flowers
-  - review-dispatch-20261022T121714-jay-flowers
-  - review-dispatch-20261022T121716-jay-flowers
-  - review-diff-security-20261022T130001-jay-flowers
-  - review-dispatch-20261022T130006-jay-flowers
-  - review-dispatch-20261022T192925-jay-flowers
-  - review-dispatch-20261023T001926-jay-flowers
-  - review-dispatch-20261023T001930-jay-flowers
-  - review-dispatch-20261023T114012-jay-flowers
-  - review-dispatch-20261023T124206-jay-flowers
-  - review-dispatch-20261023T145629-jay-flowers
-  - review-dispatch-20261023T145636-jay-flowers
-  - review-dispatch-20261023T145638-jay-flowers
-  - review-dispatch-20261023T145645-jay-flowers
-  - review-dispatch-20261023T155947-jay-flowers
-  - review-dispatch-20261023T204409-jay-flowers
-  - review-dispatch-20261023T204414-jay-flowers
-  - review-dispatch-20261024T160425-jay-flowers
+  - agent-wedge-20261030T212253-jay-flowers
+  - configuration-security-20261101T134625-jay-flowers
+  - configuration-security-20261102T055926-jay-flowers
+  - fullsend-inference-20261102T021655-jay-flowers
+  - model-matrix-20261101T134638-jay-flowers
+  - opencode-v2-migration-20261102T005727-jay-flowers
+  - openspec-20261102T033333-jay-flowers
+  - opsx-replicator-version-floor-20261027T190856-jay-flowers
+  - review-dispatch-20261012T235630-jay-flowers
+  - review-dispatch-20261019T161123-jay-flowers
+  - review-dispatch-20261019T182401-jay-flowers
+  - review-dispatch-20261020T165720-jay-flowers
+  - review-dispatch-20261026T182053-jay-flowers
+  - review-dispatch-20261029T134604-jay-flowers
+  - review-dispatch-20261030T154517-jay-flowers
+  - review-dispatch-20261031T003607-jay-flowers
+  - review-dispatch-20261031T221004-jay-flowers
+  - review-dispatch-20261101T210122-jay-flowers
+  - review-dispatch-20261101T215705-jay-flowers
+  - review-dispatch-20261102T011427-jay-flowers
+  - review-dispatch-20261102T013050-jay-flowers
+  - review-dispatch-20261102T013534-jay-flowers
+  - review-dispatch-20261102T013541-jay-flowers
+  - review-dispatch-20261102T014953-jay-flowers
+  - review-dispatch-20261102T033546-jay-flowers
+  - review-dispatch-20261102T034236-jay-flowers
+  - review-dispatch-20261102T035136-jay-flowers
+  - review-dispatch-20261102T035137-jay-flowers
+  - review-dispatch-20261102T035423-jay-flowers
+  - review-dispatch-20261102T035426-jay-flowers
+  - review-dispatch-20261102T035434-jay-flowers
+  - review-dispatch-20261102T060902-jay-flowers
+  - review-dispatch-20261102T174752-jay-flowers
+  - review-dispatch-20261104T143127-jay-flowers
+  - scaffold-security-20261101T220851-jay-flowers
 topic: review-dispatch
 ---
 
-# Review Dispatch
+## agent-wedge-20261030T212253-jay-flowers
 
-## Current State (October 2026)
+Parented child sessions in OpenCode cannot answer permission asks, so any tool call that triggers a permission "ask" (e.g., reading a file outside the workspace) wedges the child until its timeout fires. Root cause verified on reading-stone (2026-10-30): agents following convention-pack rules FA-003/FA-004 read sibling repositories at out-of-workspace paths (~/Projects/github/unbound-force/<sibling>), hung the delegated uf.unleash child for 30 minutes, and returned only DELEGATE_FAILED with no pointer to the wedged session. Fix pattern (shipped as quick/sibling-evidence-agent-guidance in unbound-force): (1) point agents at declared sibling resources in-workspace — .uf/sibling-repos.yaml, the acquire_sibling_evidence tool (origin-verified, commit-pinned), .uf/sibling-clones/<name>/ and .uf/sibling-cache/<name>/ — via a convention-pack rule (FA-005) plus research steps in the specify/plan/pipeline commands and an AGENTS.md "Sibling Repositories" section; (2) thread child_session_id into DELEGATE_FAILED/DELEGATE_CANCELLED envelopes so a wedged child is diagnosable instead of opaque. When a delegated child times out with DELEGATE_FAILED, check child_session_id and inspect the child session before assuming the work never ran — the reading-stone child had completed all edits before its timeout fired.
 
-### Session architecture and correlation lifecycle
+## configuration-security-20261101T134625-jay-flowers
 
-The review-dispatch plugin (`.opencode/plugins/review-dispatch/index.ts`, mirrored
-byte-identically under `internal/scaffold/assets/` for `make check` drift gates):
-- Every `dispatch_review_runs` invocation mints a fresh `correlation_id` after input validation
-  and re-points the in-memory `sessionCorrelationMap` before any side effect (issue #794, commit
-  e491080, Oct 23): each workflow gets its own session directory
-  (`$TMPDIR/opencode/dispatch-<correlation>/`), and session metadata is written whenever supplied
-  — no first-call-only guard. Session-less outcomes (all-skip, prompt failure) re-point the
-  map, so later no-provenance retrieval fails closed as `not_found`.
-- Direct `dispatch_agent_run` calls keep mint-or-reuse conversation binding (RD-CR-003): first
-  call mints, later calls join it, and a call after an aggregate dispatch joins the latest
-  session; per-invocation minting here would shatter multi-call fan-out into N sessions
-  consolidation cannot validate as one plan (design D2).
-- Run files are `run-divisor-<agent>.json`; archived runs move to `superseded/` so each plan
-  entry keeps one active run file. Finalization with provenance mints a fresh artifact
-  correlation and `persistEnvelope` retries with a fresh UUID on EEXIST (collision-safe
-  publishing). Residual advisory: concurrent aggregate invocations from one session could
-  interleave map re-pointing (design D6 closes it).
+PR #894 (model-matrix-delegation) demonstrates a reusable config-security pattern for developer-specific credential-bearing overrides: a tracked file carries structure only (enforced by a load-time population check on known credential keys that names the override as remediation), a gitignored override carries values, and the override admits only value-bearing paths via a fail-closed whitelist (structural keys like packs/defaults/agents rejected). The merged result is re-validated against the identical closed Zod schema via a JSON.stringify/JSON.parse round-trip, which simultaneously enforces the closed key set and sanitizes prototypes. Credentials are interpolated only from {env:VAR} references, and all skip/failure reasons name the env variable — never the value. Four independent layers (tracked-population rejection, path whitelist, closed-schema re-validation, env-only interpolation) mean any single-layer bypass still fails closed.
 
-### Recovery and fix loops
+## configuration-security-20261102T055926-jay-flowers
 
-- `redispatch_failed_runs` (DR-FR-002) reuses the persisted prompt/plan entry, archives the
-  failed run to `superseded/`, and re-executes only selected agents (agent filter, overridable
-  timeout). Live use: divisor-guard timed out at 1200s, re-ran in ~7 minutes with a 1800000ms
-  timeout, and the session consolidated 4/4 — never skip a domain-central reviewer; one bounded
-  re-run closes the coverage gap.
-- `discard_orphaned_submissions` (DR-FR-001) discards submissions from runs that never completed.
-- Success scoping (RD-FR-025) excludes non-success submissions with warnings —
-  `deduplicateFindings` historically had no status filter, letting failed-run findings
-  contaminate the severity ladder (issue #751 class); RD-FR-026 reclassifies post-submission
-  `child_message_error` aborts as successful.
-- `redispatch_failed_runs` verifies persistence with three gates — `runData === null`
-  (pre-execution exits), a `persisted` flag (the shared core's writeFile is best-effort), and a
-  catch-all for throws — each restoring the archived prior file before reporting.
+When a scaffold seeds per-developer files that are designed to later carry credentials (override files, local config), ordering the seeding after the ignore-rule deployment is not sufficient — the seeding must be gated on the ignore-rule write's disposition. Observed in init-override-stubs-gitignore-sync (2026-11-02): ensureOverrideStubs runs unconditionally after ensureGitignore in Run()'s non-stealth branch, so a failed .gitignore write (permission denied) in a fresh target still creates the override stubs without their gitignore coverage; the comment "Seed the per-developer override stubs ... after .gitignore" documents ordering but the code never checks giResult before proceeding. Mitigations that made this LOW rather than higher: the seeded stubs are comment-only (credential-free at creation), the failed disposition is loudly reported in the run summary, and any previously scaffolded repo already carried the entries. The general rule for reviewers: for any file whose documented purpose includes carrying secrets, trace the full exposure chain at review time — creation, exclusion (gitignore/info-exclude), and loader-side redaction — and flag missing gates between chain links even when each link is individually correct. The configuration-security-20261101 layered-validation pattern (tracked-structure / override-values / whitelist / env-only) is the authoring-side counterpart: this is its review-side mirror.
 
-### Dispatch pipeline and provenance
+## fullsend-inference-20261102T021655-jay-flowers
 
-- Direct dispatch (driver layer eliminated Oct 14): `resolve_base_ref` -> `capture_review_diff`
-  -> `plan_review_dispatch` -> `dispatch_review_runs` -> `consolidate_dispatch` ->
-  `finalize_review_dispatch`; the parent calls tools directly instead of a cobalt-crush-dev
-  driver child re-reading the 1,145-line council command.
-- Emitter/validator single-derivation: `consolidate_dispatch` derives
-  `workflow_verdict`/`workflow_result.value` via the finalizer's exact derivation function
-  (per-run layer from dispatch-finalize-determinism; top-level from
-  fix-dispatch-verdict-derivation after issue #764's divergent emission vs validation produced
-  payloads that could never pass). Fix the emitter, never relax the validator; early derivation
-  calls pass a structural subset with provably fixed-point defaults (`advisories: []`).
-- The no-provenance `consolidate_dispatch` result carries always-present observability fields
-  (`warnings`, `proposals`) that must be stripped before forwarding to the finalizer's strict
-  schema (RD-FR-027); in-repo exposure is zero.
-- The shared `readRunFiles` loader (readdir -> filter `run-*.json` -> sort -> readFile ->
-  JSON.parse -> run_id index) is DRY across `consolidate_dispatch`, `dispatch_review_runs`,
-  `dispatch_status`, and `read_assessment_fields`, preserving per-site error semantics
-  (consolidate fails closed; read_assessment_fields degrades per-run).
-- `dispatch_agent_run` provenance is three-way — direct, tier-resolved, host-resolved (advisor
-  source with null profile models falls through to `resolveHostModel`); the advisor gate is
-  `input.source === "advisor"` behind `z.enum(SOURCE_VALUES)`. `executeDispatchRun` cancellation
-  splits pre-execution (`runData` null, no run file) from post-executor (persisted, excluded per
-  RD-FR-009); child lifecycle lives in shared `agent-executor.ts`.
-- Conventions: 85% branch-coverage gate — test error return paths (`MAX_PROMPT_BYTES` 4 MiB,
-  writeFile catches) up front; scaffold mirror edits land in the same commit; new suites extend
-  `helpers/aggregate-dispatch-fixtures.ts` (12c5517).
+In Fullsend-managed repos, the WIF settings in .fullsend/config.yaml (inference.project, inference.wif_provider) and the FULLSEND_GCP_WIF_PROVIDER / FULLSEND_GCP_PROJECT_ID secrets route Vertex inference for Claude Code — they are not the OpenAI path. Deleting those secrets or the GCP identity-pool provider mapping breaks every agent run in the affected repos. The self-deployed agentgateway route (requires fullsend v0.47.0+) is OpenAI-only: keep Vertex on per-repo WIF, mount only the OpenAI key in Secret Manager, enforce strict GitHub-OIDC jwtAuth with a repo allowlist, remove x-api-key on every model, and bound spend with localRateLimit plus --max-instances 1. GPT models through the gateway run on pi and Codex; Claude Code is not a supported path for GPT models (Messages-to-OpenAI translation untested). Tracked in unbound-force/unbound-force#730.
 
-### Diff handling and reviewer inputs
+## model-matrix-20261101T134638-jay-flowers
 
-- `capture_review_diff` (`.opencode/lib/review-diff.ts`) diffs tracked modifications repo-wide
-  but gathers untracked/ignored files only under `feature_dir`; in uncommitted-local mode (head
-  == base, the /uf.unleash posture) new files outside the feature dir are invisible to the review
-  diff — `git add` new source files before dispatch.
-- The dispatch diff is authoritative for line-cited claims: reviewer agents may execute in a
-  working tree at base or another branch (symptoms: pre-change content on reads, diff-added files
-  absent from disk — PR #793); working-tree reads are valid only for inventory questions robust
-  to the mismatch.
-- Changed-files manifests can omit files or list phantom paths (`.uf/dewley/` typo): verify with
-  direct reads — glob does not traverse hidden dot-directories, so a glob miss under `.uf/` is
-  not evidence of absence.
-- `/uf.address-feedback` produces its diff in section 1.4 via `fetch_pr_review_context` (commit
-  3c4bb53, Oct 24), closing the gap where its documented `diff_path` had no producing step
-  (sections 1.2/1.3 stay authoritative for PR metadata); every documented tool input must be
-  anchored to a producing step in the same command's flow.
+Pattern: when a spec requires explicit parameters to bypass an auxiliary engine (classifier, enricher, recommender) while the primary resolution function stays pure, place the bypass predicate INSIDE the engine's entry point rather than at call sites. In the model-matrix-delegation change (PR #894, .opencode/lib/model-matrix.ts), ClassifierCascade.classify() internally computes a run state via classifierRunState() — explicit model/profile/pack, a yielding agents pin, static plan/tasks kinds, classifier.enabled: false, or no configured matrix all resolve to not-run without touching either engine or the cache — so the plugin invokes cascade.classify() unconditionally before resolveSelection(). The spec's bypass requirement cannot be violated by a caller forgetting a guard, the not-run reason feeds the audit trail, and the cache is never consulted for bypassed calls. When reviewing cascade systems, verify the bypass lives in the engine, not the caller; a caller-side guard is an intent-drift risk because every new call site must remember it.
 
-### Reliability and environment
+## opencode-v2-migration-20261102T005727-jay-flowers
 
-- Per-run timeout is 1200s (`.uf/review-matrix.yaml`); standard-tier reviewers succeed routinely.
-  Timeout edits are gatekeeping values requiring traceable authorization in spec artifacts
-  (approver/date/rationale plus Impact entries for the canonical file and its scaffold mirror); a
-  CHANGELOG "maintainer-approved" claim is not authorization.
-- Quorum: at least one successful reviewer assessment yields a valid verdict; failed runs are
-  informational and non-voting (observed 3/4 successes -> APPROVE WITH ADVISORIES). Recurring
-  `child_prompt_failed` on one model (heavy-tier claude-opus-4-6) is environmental, not
-  branch-caused.
-- Context ceiling (~365k input tokens observed) aborts runs during final-response generation —
-  check child token counts via `db_read_session` before assuming a child defect; zero-output
-  zombie launches (0 tokens, 1 part) are the other trigger. RD-FR-026 rescues post-submission
-  aborts.
-- Review practice: re-reviews reconcile prior findings against intervening commits
-  (resolved/partially/open); diff-added learnings are an open-issues ledger (each documented gap
-  is closed-by-hunks, tracked-by-issue, or an admitted finding).
+OpenCode v2 flips `external_directory` from ask-by-default (v1) to allow-by-default, and unbound-force's CI review sandbox depends on the old default: council-review-action/docs/architecture documents `external_directory: deny` (set via OPENCODE_CONFIG_CONTENT) as the layer confining file reads to the project workspace while processing untrusted PR diff content. During the v2 migration (issue #797; Phase 1 plugin port #714; CI v2 leg #800), every v2-path config emission MUST carry an explicit external_directory rule (`ask` for interactive runtimes, `deny` for the CI sandbox) — otherwise the sandbox posture silently regresses to allow-by-default. General rule: when migrating agent runtime major versions, audit permission-model default changes as first-class security risks and trace each changed default to every consumer that relies on it.
 
-### Security
+## openspec-20261102T033333-jay-flowers
 
-- `capture_review_diff` defense-in-depth: `isSafeRelativePath` Zod refine (no absolute paths, no
-  `..`), `lstat` symlink detection, per-file 256KB cap, 1MB new-file budget, 8MB diff cap,
-  200-file count cap, exclusive-create writes (`wx`, 0o600/0o700), `randomUUID()` paths.
-- `read_assessment_fields` untrusted-output pattern: boundary Zod (uniqueArray of UUIDs, 64-run
-  cap), per-field independent validation with null/unavailable semantics, `JSON.parse` in
-  try/catch, `escapeRegExp` on interpolated identifiers (escape, not `^`-anchor, when mid-line
-  matching is test-pinned), ReDoS-safe patterns.
-- correlation_id -> path mapping is layered: UUIDSchema regex, `AgentNameSchema`
-  (`^divisor-[a-z0-9-]{1,63}$`), path-join construction, restricted OS temp dir.
-- YAML override merges mitigate prototype pollution (`Object.create(null)`, `hasOwn`); optional
-  Zod schemas meeting YAML null need `?? undefined`. Features adding file-path inputs or policy
-  loading need a Constitution V assessment — a recurring HIGH blocking finding.
+Requirement-numbering allocation notes (meta-prompt pack MP-014) appear in this repo only on deltas that allocate FR ids: derive-per-run-timeout/specs/review-matrix.md (RD-FR-009/010), optional-profile-models/specs/review-matrix.md (RD-FR-019..024, as a `> **Numbering**:` blockquote), the model-matrix-delegation deltas, and host-fallback-provenance's review-dispatch delta (RD-FR-037). A change may place the note in one delta covering the whole change (derive-per-run-timeout puts it in review-matrix.md, not its review-dispatch delta), and id-allocating changes are not uniformly compliant (review-dispatch-diff-manifest and fix-review-dispatch-recovery carry no notes). To verify an RD-FR allocation is collision-free, grep across openspec/changes/*/specs in both flat and directory layouts.
 
-## History
+## opsx-replicator-version-floor-20261027T190856-jay-flowers
 
-- **Oct 4-12, foundations.** Scaffold-mirror parity; Zod-optional-vs-YAML-null boundary;
-  `agent-executor.ts` extraction from invoke-agent; the `dispatch_review_runs` aggregate tool
-  replacing acquire_sibling_evidence + build_review_prompts + dispatch_agent_run loops; the
-  `fetch_pr_review_context` `runGhCommand` pattern.
-- **Oct 13-14, token-reduction arc.** Issue #716 audit: prompt drift is incurable while
-  procedures live as prose; the cure is deterministic logic in plugin tools. Direct dispatch
-  eliminated the cobalt-crush-dev driver session; first live run on
-  opsx/unleash-direct-review-dispatch finalized end-to-end.
-- **Oct 14-15, early reliability (partly superseded).** glm-5-3 standard-tier reviewers timed out
-  at the then-600s per-run limit; the timeout was later raised to 1200s via an authorized
-  gatekeeping change and standard-tier reliability recovered.
-- **Oct 15-20, the #746/#760 collision bug family (superseded by the Oct 23 fix).**
-  `sessionCorrelationMap` keyed one correlation per parent opencode session and
-  `session_metadata` persisted only on the first dispatch call (FR-007 `isFirstCall` guard). A
-  second dispatch in one session — /uf.unleash's spec review then code review, or fix-loop
-  re-dispatches — overwrote the first's run files and validated new runs against stale
-  metadata, failing deterministically with "artifact commit must equal the immutable reviewed
-  head SHA" or "model provenance does not match its plan entry" (INCONCLUSIVE). Documented
-  recoveries (hand-rewriting `session-metadata.json`, restarting opencode) are obsolete:
-  per-invocation minting supersedes them.
-- **Oct 16-17, verification hardening.** Manifest omissions and phantom paths; glob's
-  hidden-directory blindness; dedup-refactor drift vectors closed only by producer-to-consumer
-  tests (PR 745).
-- **Oct 19-20, recovery-tool design iterations (fix-review-dispatch-recovery, issue #751).**
-  Context-ceiling aborts filed (#751, six sessions Oct 14-19); `redispatch_failed_runs` and
-  `discard_orphaned_submissions` designed as archive-then-execute; iteration 2 added
-  restore-on-early-exit and the persisted-flag gate after review found best-effort writes could
-  brick sessions. Emitter/validator single-derivation established (issue #764);
-  `read_assessment_fields` extracted as the fourth inline copy of the run-file loader.
-- **Oct 22.** `capture_review_diff` feature-dir scoping discovered via
-  unleash-pipeline-hardening; review-diff security pattern documented; heavy-tier
-  `child_prompt_failed` on claude-opus-4-6 identified as environmental.
-- **Oct 23, the fix.** fix-review-dispatch-correlation-release (issue #794, commit e491080):
-  per-invocation correlation minting with latest-wins map re-pointing; direct
-  `dispatch_agent_run` binding verified unchanged (RD-CR-003); shared test fixtures extracted
-  (12c5517); `redispatch_failed_runs` proven live on a guard re-run
-  (delegation-skill-enforcement). A stale-correlation retrieval symptom that morning (round-1
-  correlation surfacing after the code-review dispatch) motivated the change; passing explicit
-  `correlation_id` to read-side tools remains good practice.
-- **Oct 23-24, producer anchoring.** `/uf.address-feedback`'s documented `diff_path` had no
-  producing step; quick/address-feedback-diff-path-producer added section 1.4 calling
-  `fetch_pr_review_context` (commit 3c4bb53) with a call-site authority note (DE-005 end state is
-  follow-up).
+Operational gotcha from the opsx/replicator-version-floor pipeline (2026-10-27): the divisor-adversary reviewer (model google-vertex-anthropic/claude-opus-4-6@default) failed with a retryable child_prompt_failed ("Unexpected server error", distinct err refs each time) in ALL THREE dispatch rounds — specs mode, code round 1, and code round 2 — while every standard-tier reviewer (enmaas/rits/zai-org/glm-5-3) succeeded. Consolidation remained valid each time because the council protocol requires at least one successful structured assessment, and 3-4 successes were present. When a single provider/model consistently fails across rounds in a dispatch session, treat it as a provider availability issue (report in reviewer-failed lists) rather than a blocker — the dispatch tool does not offer per-run retry within a round, and re-dispatching solely to recover one failed reviewer re-runs the whole panel at cost.
+
+## review-dispatch-20261012T235630-jay-flowers
+
+The code review council's consolidate_dispatch tool has a correlation_id tracking limitation when multiple dispatches occur in the same session (e.g., spec review followed by code review). The tool reuses the session's correlation_id and accumulates runs from all dispatches, causing "run has no included plan entry" errors when runs from an earlier dispatch do not match the current plan entries. This manifests as INCONCLUSIVE verdicts even though all individual runs succeeded. The workaround is to search child sessions directly for individual agent verdicts using search_sessions with the session IDs from list_sessions, then manually determine the aggregate verdict. This should be fixed in the dispatch infrastructure to scope runs to their specific dispatch invocation.
+
+## review-dispatch-20261019T161123-jay-flowers
+
+Review-dispatch first-wins session-metadata bug (opsx/clarification-marker-superset, 2026-10-19): when dispatch_review_runs is invoked into an already-resolved dispatch session (same correlation id), it writes the new run files into the session directory under $TMPDIR/opencode/dispatch-<correlation>/ but does NOT overwrite session-metadata.json — the finalizer then validates the new runs against the FIRST dispatch's plan and rejects included reviewers with "run <id> has no included plan entry", producing a failed INCONCLUSIVE consolidation with no persisted artifact. Diagnosis: dispatch_status resolves the stale correlation; read the session dir — run files carry the new mode/timestamps while session-metadata.json still holds the old mode/profile/plan. Verified repair: prove the defect deterministic with the permitted mechanical retry, back up session-metadata.json (e.g. session-metadata.json.bak-<old-mode>), patch mode, change_profile, the plan entries (include the agents that actually ran, with their genuine planner-issued models/tiers/reasons), and coverage to the exact values passed to the session's own dispatch_review_runs call, then retry the identical consolidate — the finalizer computes the verdict from the real run files on disk; nothing is hand-computed. Two bound retries suffice for the identical-call limit.
+
+## review-dispatch-20261019T182401-jay-flowers
+
+review-dispatch session collision (tracked as unbound-force/unbound-force#760): running a second review dispatch in the same opencode session reuses the first dispatch's correlation ID, and session-metadata.json is persisted first-call-only (index.ts ~2725), so consolidate_dispatch with provenance reads the STALE first-dispatch metadata (old head_sha/plan/mode) from disk and fails closed with "artifact commit must equal the immutable reviewed head SHA" plus "run X has no included plan entry", even though the run store holds the correct second-dispatch runs. Hit during /uf.unleash on opsx/fix-triage-issue-dispatch-docs when the code-review dispatch followed the spec-review dispatch. Recovery: back up the prior finalization artifact, rewrite session-metadata.json in the $TMPDIR dispatch session dir with the byte-identical metadata the second dispatch passed (and the plugin dropped), re-call consolidate_dispatch with the same provenance — validation then passes and the finalizer assigns a fresh correlation to the new artifact. Until #760 is fixed, any two-dispatch opencode session needs this recovery.
+
+## review-dispatch-20261020T165720-jay-flowers
+
+In a single opencode session that dispatches MORE THAN ONE Divisor review (e.g., /uf.unleash spec review followed by code review), the review-dispatch plugin persists session metadata from the FIRST dispatch call only — /var/folders/.../T/opencode/dispatch-<session>/session-metadata.json keeps the first mode's values (mode, input context, change profile, plan, coverage), and consolidate_dispatch validates the CURRENT dispatch's runs against that stale metadata. Symptom (2026-10-20, seam-verification code review after spec review): INCONCLUSIVE with "artifact commit must equal the immutable reviewed head SHA" (metadata still carried the spec-review head SHA) and "run <uuid> has no included plan entry" (the stale plan skipped a reviewer the second dispatch included). Fix: after the second dispatch_review_runs and BEFORE consolidate_dispatch, rewrite session-metadata.json to the current dispatch's exact values (mode, base/head SHAs, line/file counts, plan entries, coverage), then re-run consolidate_dispatch with the same provenance. A failed consolidate persists nothing, so the retry is safe.
+
+## review-dispatch-20261026T182053-jay-flowers
+
+google-vertex-anthropic/claude-opus-4-6 child review sessions can fail persistently with child_prompt_failed "Unexpected server error" (usage null, failing in under a second, marked retryable) while enmaas standard-tier reviewers on the same dispatch all succeed — a provider-side outage, not a prompt or plan defect. Observed on 2026-10-26 in unbound-force/unbound-force: five identical adversary failures across two dispatches (spec review and code review) spanning ~3 hours. Recovery recipe: attempt redispatch_failed_runs once to confirm persistence, then consolidate_dispatch with the successful runs (3/4) — the council verdict remains valid with successful reviewer assessments; do not keep burning redispatch rounds on identical instant failures, and record the outage in the checkpoint note so the final report can disclose the reduced panel.
+
+## review-dispatch-20261029T134604-jay-flowers
+
+When a pure, dependency-free module must respect a numeric bound owned by an impure module (e.g., a zod schema's .max() literal), re-declaring the bound as a local constant leaves the coupling comment-only and drift-silent. The executable pin belongs in the test file, which carries no purity constraint: import the owning schema there and assert safeParse(LOCAL_BOUND).success === true && safeParse(LOCAL_BOUND + 1).success === false — a behavioral equality check that catches drift in both directions (bound raised or lowered on either side) and survives refactors, unlike source-text regex parsing. The shared-constant alternative is heavier when the owning module is deliberately frozen by the change's design: it touches the frozen file and adds a new scaffold-asset surface (embedded copy, asset enumeration, drift-table entry). Observed in derive-per-run-timeout (PR #860, reviewer item 11): run-timeout.ts:39 MAX_TIMEOUT_MS mirrors agent-executor.ts:18 TimeoutSchema's max with comment-only coupling; confirmed valid with the test-file safeParse pin as the scope-preserving fix.
+
+## review-dispatch-20261030T154517-jay-flowers
+
+Tool-layer durable identifiers deliver workflow reliability only when orchestration commands thread them. Verified during issue #872 triage (2026-10-30, unbound-force main): consolidate_dispatch and dispatch_status have accepted an optional explicit correlation_id since fix-review-dispatch-recovery (#751, RD-FR-027/design D3) and dispatch_review_runs has reported its minted correlation_id in its output summary since fix-review-dispatch-correlation-release (#794, task 2.2, index.ts ~5081) — yet no orchestration command instructs the agent to capture and forward it. uf.review-pr.md, uf.review-council.md, uf.triage-issue.md, uf.address-feedback.md, and uf.unleash.md all instruct "call consolidate_dispatch exactly once" relying on the in-process sessionCorrelationMap, so cross-process or restarted-session consolidation still fails not_found ("no dispatch session for this session", index.ts 3868/5241/5598). Rule: when a tool gains a durable identifier for cross-session addressability, every command orchestrating that tool must be updated in the same arc to capture the identifier from the tool's structured output and pass it on subsequent calls — otherwise the capability exists only for manual recovery operators.
+
+## review-dispatch-20261031T003607-jay-flowers
+
+Persistent adversary infra failure pattern in review dispatches (unbound-force, 2026-10-30/31, branch opsx/forward-aggregate-correlation-id): divisor-adversary dispatched at heavy tier with model google-vertex-anthropic/enmaas/rits/zai-org/glm-5-3 fails INSTANTLY (started→finished within ~50ms, usage null) with child_prompt_failed "Unexpected server error" (refs err_b77ca3c9/err_3b4e63d2/err_2a2ebb48/err_9153d45e across 5 attempts), marked retryable:true but never recovering — the child-session creation route for that model slug is broken, not transient. Both code-review dispatches consolidated cleanly at 4/5 success (architect/curator/guard/testing all APPROVE) with the adversary excluded per RD-FR-025. Recovery rule: after ~3 identical instant failures, stop redispatching, record the infra failure in the council-verdict checkpoint, and let consolidation exclude it — quorum is reachable without burning more attempts; the standard-tier enmaas model slug works fine.
+
+## review-dispatch-20261031T221004-jay-flowers
+
+Finalization validators must not enforce stricter field requirements than the persistence-layer schema they validate against. validateRunModel in review-dispatch rejected successful host and host-resolved advisor runs unless BOTH resolved_parent_model and resolved_parent_variant were non-null, while the writer contract (resolveHostModel in .opencode/lib/agent-executor.ts, absent-variant fallback returning variant: string | undefined) and NullableVariantSchema legitimately produce null variants when the provider reports none (e.g. enmaas/rits/zai-org/glm-5-3). The mismatch fail-closed real dispatches into INCONCLUSIVE verdicts (observed on unbound-force/dewey PR #135). Fix pattern: when relaxing a provenance check, keep the identity-bearing field required (resolved_parent_model stays non-null and cross-checked against reported_model via the expectedModel/model_mismatch machinery) and relax only fields the schema sanctions as null. Test pattern: cover the relaxed path with an end-to-end acceptance test through the full finalizer — the sample fixture (schemas/review-dispatch/samples/sample-review-dispatch.json) defaults resolved_parent_variant to null, so tests that leave the field untouched genuinely exercise the null-variant path including schema validation and artifact persistence; conversely, rejection tests should set the secondary field to a non-null value to prove the rejection is driven by the identity field alone.
+
+## review-dispatch-20261101T210122-jay-flowers
+
+Manifest-delivered diff reviews (RD-FR-032) can verify canonical-to-embedded byte-identity cryptographically from the diff itself: compare a modified canonical file's post-image blob hash in its `index <old>..<new>` line against a new-file mirror's `index 0000000..<new>` line — equal hashes prove the pair byte-identical without reading either file. In the model-matrix-scaffold-deployment review (issue #889) both deployed pairs verified this way (meta-prompt.md -> 44803a20, meta-prompt-custom.md -> 8788256f), with the repo's drift tests as primary enforcement and the hash match as independent confirmation. Caveat: hash equality proves identity only for the diff's snapshot; it does not replace drift tests for detecting future divergence. (Lesson proposal from divisor-guard, #889 review-council dispatch.)
+
+## review-dispatch-20261101T215705-jay-flowers
+
+When a producer contract legitimately makes a provenance field optional, downstream fail-closed validators must be updated in lockstep or they reject valid  unbound-force's review-dispatch finalizer rejected successful host and host-resolved-advisor runs whose resolved_parent_variant was null — dewey PR #135 reported INCONCLUSIVE with "requires resolved parent model and variant" under the variantless parent model enmaas/rits/zai-org/glm-5-3 — while the writer contract, resolveHostModel() in .opencode/lib/agent-executor.ts, deliberately omits the variant when the provider reports none. The validator predated the writer contract and was the stale artifact. Fail-closed provenance validation is the correct posture, but it must distinguish "optional field legitimately absent" from "required provenance missing": a control that rejects legitimate runs erodes trust in its own INCONCLUSIVE signals. Fix pattern (accept-variantless-parent-model, PR #898): relax only the genuinely optional field, keep the hard requirement on the required one (null resolved_parent_model still fails with "requires resolved parent model"), and mirror the corrected validation into the scaffold copy.
+
+## review-dispatch-20261102T011427-jay-flowers
+
+Review-dispatch budget enforcement must ship with its audit trail in the same increment. The fix-review-dispatch-recovery change (issue #751) deliberately sequenced observability first — RD-FR-027 surfaces per-run token usage in dispatch_status — and deferred prompt/evidence trimming to issue #770. When extending budget_usd usage-aware skipping to per-run token/context budgets: (1) budget-skipped reviewers must surface as budget_skipped run status in consolidation, never silently omitted, or the budget silently disables review coverage — a security-relevant bypass control; (2) sibling-evidence truncation must preserve the untrusted-evidence delimiters and provenance (sibling, commit, sha256) so trimmed evidence stays verifiable; (3) existing evidence bounds are per-file, not per-run aggregate — the aggregate (files × reviewers) is the unbounded axis that per-run budgets must cap.
+
+## review-dispatch-20261102T013050-jay-flowers
+
+Dispatch data-flow documentation audits must be scoped by the target file's actual tool seams, not by the false-claim pattern corrected in sibling commands. Verified while triaging #756 (speckit-testreview audit): .opencode/commands/speckit.testreview.md contains zero dispatch_review_runs and zero consolidate_dispatch references — it drives dispatch via per-run invoke_agent plus direct finalize_review_dispatch — so audit checklist items premised on those tools are vacuous, while its real unaudited surface is the unnamed findings source in its consolidation step (§3.5) and the prepare_lesson_learning/dewey_store_learning lesson pipeline (§3.6). Structural corollary: this file's scaffold mirror is cross-repo — it is gaze-scaffolded (provenance marker "scaffolded by gaze v1.4.6"; mirror lives in gaze's internal/scaffold/assets, enforced by gaze's TestEmbeddedAssetsMatchSource), whereas unbound-force's internal/scaffold/assets/opencode/commands/ mirrors only the uf.* commands. "Scaffold mirror sync" for speckit.testreview.md therefore means syncing the gaze repo's embedded copy, not an in-repo mirror.
+
+## review-dispatch-20261102T013534-jay-flowers
+
+Issue #760's two-dispatch failure mode (a second review dispatch in one opencode session reusing the first's correlation ID; session_metadata persisted first-call-only; consolidate_dispatch failing closed with "artifact commit must equal the immutable reviewed head SHA" plus "run has no included plan entry") is REMEDIATED at current HEAD — the manual session-metadata.json rewrite recovery described in earlier review-dispatch learnings (2026-10-15, 2026-10-19) is obsolete and MUST NOT be applied. Both root-cause components landed: (1) fix-review-dispatch-recovery design D5 — .opencode/plugins/review-dispatch/index.ts ~3467-3482 persists session_metadata whenever supplied, replacing the earlier file (no isFirstCall gate); (2) fix-review-dispatch-correlation-release design D1 (issue #794, landed 2026-10-23) — dispatchReviewRuns mints a fresh correlation per invocation and re-points sessionCorrelationMap immediately after input validation, before any session-creating side effect (index.ts ~5588-5603), so each workflow from one conversation gets its own session dir and session-less outcomes fail closed as not_found. Tests cover the mint in four suites (.opencode/test/dispatch-review-runs.test.ts, dispatch-agent-run.test.ts, consolidate-dispatch.test.ts, dispatch-status.test.ts); openspec/changes/fix-review-dispatch-correlation-release/ and CHANGELOG record the change. Triage rule: recovery-procedure learnings phrased as "until issue #N is fixed, apply this workaround" must be re-verified against current code before use — semantic search surfaces them with high similarity long after the fix lands, and applying an obsolete manual-recovery procedure (rewriting a dispatch session's metadata by hand) to already-fixed state is itself a data-integrity risk.
+
+## review-dispatch-20261102T013541-jay-flowers
+
+Issue #760 (review-dispatch: second dispatch in one opencode session reusing the first's correlation ID and stale session-metadata) is remediated in unbound-force HEAD as verified 2026-11-01. .opencode/plugins/review-dispatch/index.ts now (1) mints a fresh correlation ID per dispatchReviewRuns aggregate invocation and re-points sessionCorrelationMap before prompt building (design D1 of fix-review-dispatch-correlation-release, issue #794), so a second workflow in the same conversation gets its own dispatch session, and (2) persists session_metadata whenever supplied, replacing the earlier session-metadata.json file (design D5 of fix-review-dispatch-recovery) — together implementing both of the issue's suggested fix directions. Direct dispatch_agent_run calls still share one correlation per parent session by design, now safe because metadata refreshes on every supply. The pre-fix failure signature (consolidate_dispatch failing closed with "artifact commit must equal the immutable reviewed head SHA" plus "run has no included plan entry" after a second dispatch) and the manual recovery procedure are recorded in learning/review-dispatch-20261019T182401-jay-flowers. The issue was still open per the 2026-10-25 Dewey index — it is a close candidate once the fixing changes are confirmed shipped and verified in a live two-dispatch session.
+
+## review-dispatch-20261102T014953-jay-flowers
+
+Triage heuristic for dispatch-session contract conflicts (verified on unbound-force #746 → #794): when per-item dispatch+consolidate cycles fail deterministically on items 2+ within one conversation (INCONCLUSIVE / tier2_unavailable, "run has no included plan entry" or verdict mismatch at consolidation), suspect the dispatch tool's session-identity scoping before assessing individual items — a correlation ID keyed to the parent conversation plus first-call-only session_metadata persistence co-mingles every cycle into the first cycle's session directory. A recorded session-architecture constraint in workflow state (e.g. session_architecture_constraint in .uf/feedback/<pr>/state.json) is the tell. Verified resolution shape: mint a fresh correlation per aggregate dispatch invocation and re-point the session map before any session-creating side effect (fix-review-dispatch-correlation-release D1); persist session metadata replace-with-latest, never first-call-only (fix-review-dispatch-recovery D5); report the minted correlation in machine-readable output; and bind the command contract to capture and forward that correlation_id per cycle, scoped per item. General rule: an input schema must never silently accept a field the implementation ignores after first call — honor it or reject it.
+
+## review-dispatch-20261102T033546-jay-flowers
+
+Triage gotcha from unbound-force #658: an issue proposing a leaner intermediary agent (review-orchestrator to replace cobalt-crush-dev in /uf.unleash review dispatch) was invalidated nine days after filing by a better refactor that removed the intermediary entirely — openspec/changes/unleash-direct-review-dispatch (originating_issue 716, all tasks complete 2026-10-14) rewrote Steps 4 and 6 to call plan_review_dispatch + dispatch_review_runs + consolidate_dispatch directly in the parent session, and learning uf-unleash-20261006T004544-jay-flowers records the decision that direct deterministic dispatch beats ANY intermediary agent for review-council invocation. Rule: before validating an agent-replacement issue, grep the command file for the current agent name AND the dispatch tool calls to confirm the delegation path still exists — line-number references in issues go stale after command rewrites (uf.unleash.md grew 791 → 1961 lines across two rewrites). The remaining cobalt-crush-dev delegations (plan, tasks, phase-checkpoint fixes, code-fix application in review loops) are content work where the implementation persona is relevant and deliberately retained.
+
+## review-dispatch-20261102T034236-jay-flowers
+
+Refactoring shared Divisor agent boilerplate into a skill (unbound-force issue #660, divisor-common) has an unstated consumer dependency: the review-dispatch prompt builder (build_review_prompts) assembles self-contained prompts by reading agent definitions, convention packs, AGENTS.md, and the constitution from disk — content under .opencode/skills/ is outside its read set. An issue or change that slims agent definition files to reference a skill must also extend the prompt-assembly/dispatch tooling to include that skill's content in dispatched prompts (and sync scaffold-embedded mirrors of the agent files where drift-detection applies), otherwise dispatched review prompts silently lose the shared sections and the "identical output before and after" acceptance criterion fails. Triage of #660 surfaced this gap: its acceptance criteria cover file creation and behavioral equivalence but do not name the dispatch prompt-builder as an affected surface.
+
+## review-dispatch-20261102T035136-jay-flowers
+
+Review-dispatch carve-outs that reduce reviewer coverage or tier weight for a directory path are only safe when a compensating control enforces that directory's content invariant. For unbound-force's internal/scaffold/assets/, TestEmbeddedAssets_MatchSource (internal/scaffold/scaffold_test.go) enforces byte-parity with the canonical reviewed sources, and retaining security-baseline reviewers (adversary, guard) on a low-signal scaffold-sync category keeps the path inside security review — together these make reduced multi-agent review of the byte-copies safe. Without the parity backstop, a path-keyed exclusion becomes a blind-spot vector: any change placed under the excluded path receives reduced scrutiny by construction. Two implementation facts verified in .opencode/plugins/review-dispatch/index.ts (triage of issue #655): (1) profileDiff hard-flags every path matching /(^|\/)(cmd|internal)(\/|$)/ as security_sensitive, and security_sensitive forces the heavy tier independently of line count — so a line-count-only exclusion cannot relieve the tier for internal/scaffold/assets/ files; the carve-out must flow through classifyPath's category, not tier math elsewhere. (2) The category enum is schema-governed (.uf/schemas/review-dispatch/), so a new category is a schema-evolution change, and per the single-implementation rule for security-relevant classification, the exemption belongs in classifyPath itself so every tier-routing decision keeps tracing to one tested source of truth.
+
+## review-dispatch-20261102T035137-jay-flowers
+
+Review-dispatch tier heuristics that count all diff lines uniformly over-weight byte-copy mirror syncs. In unbound-force, internal/scaffold/assets/ mirrors canonical .opencode/ and .uf/ files under the test-enforced TestEmbeddedAssets_MatchSource drift invariant, so a scaffold sync carries no original logic — yet PR #653's two sync files (uf.review-pr.md 315+/759-, review-matrix.yaml 3+/6-) contributed 1083 of 1337 diff lines and inflated the dispatch tier from lightweight to heavy. Repos with embedded-mirror invariants should classify mirror-sync paths as a low-signal category and/or exclude them from tier line counts, so review effort tracks the canonical source change — which is itself reviewed when it changes.
+
+## review-dispatch-20261102T035423-jay-flowers
+
+In review-dispatch (.opencode/plugins/review-dispatch/index.ts), the change-profile `security_sensitive` flag has three consumers, not one: `diffTier` forces the heavy review tier, `shouldAugment` auto-adds divisor-adversary as a reviewer, and dispatch planning emits a HIGH advisory when tier_caps.heavy caps a security-sensitive change. An issue or fix targeting only the visible consumer (tier forcing) can silently change reviewer composition: narrowing the flag's path heuristics (e.g., the over-broad `/(^|\/)(cmd|internal)(\/|$)/` segment match from issue #656) also removes the Adversary from changes in packages like internal/gateway and internal/sandbox whose file names do not match the `/(secret|token|key)/` keyword regex. Enumerate every consumer of a classification flag before changing its inputs — over-inclusive classification is a cost bug, but over-narrowed classification is a security bug.
+
+## review-dispatch-20261102T035426-jay-flowers
+
+Go's `internal/` directory is a compiler-enforced import-visibility (encapsulation) boundary, not a security boundary — conflating the two breaks security-sensitivity heuristics. In unbound-force (and sibling Go hero repos gaze/dewey/replicator), AGENTS.md mandates ALL business logic under `internal/`, so the review-dispatch `profileDiff()` regex `(^|\/)(cmd|internal)(\/|$)` (`.opencode/plugins/review-dispatch/index.ts`) makes `security_sensitive` true for virtually every Go source change. Downstream effects: `diffTier()` forces the heavy tier (`securitySensitive || lines > 300`), `shouldAugment()` force-augments divisor-adversary, and a HIGH tier-cap advisory fires constantly — destroying the flag's discriminating signal and wasting heavy-tier review budget on trivial diffs (observed: PR #653, byte-copy markdown under `internal/scaffold/assets/`). The `cmd` path segment has the same false-positive problem (every CLI entrypoint is "security-sensitive"). Path-based security heuristics must match security-relevant semantics — secrets/tokens/keys keywords, auth/credential/crypto paths, or genuinely security-critical packages like `internal/gateway/` (LLM proxy, tokens) and `internal/sandbox/` (container isolation) — rather than language visibility conventions. When narrowing such a classifier, keep the precise signals (`/(secret|token|key)/`, `classifyPath`'s security category) and have the change reviewed so it does not under-trigger on genuinely sensitive paths.
+
+## review-dispatch-20261102T035434-jay-flowers
+
+Security-sensitivity heuristics keyed on directory path segments lose all discriminative power when the segment is a structural convention of the target ecosystem. Verified triaging unbound-force issue #656: profileDiff (.opencode/plugins/review-dispatch/index.ts lines 1227-1231) ORs /(^|\/)(cmd|internal)(\/|$)/ into security_sensitive, and the flag drives three routing decisions — diffTier returns heavy whenever it is true (lines 1195-1198), shouldAugment force-includes divisor-adversary (line 1555), and a set heavy tier cap yields a HIGH advisory (lines 2020-2031). But Go convention (and the repo's AGENTS.md) mandates internal/ for all private business logic and cmd/ for entry points, so virtually every Go PR fires the flag and pins the review at maximum weight regardless of change size (PR #653: internal/scaffold/assets/ markdown byte-copies plus one test forced a 5-agent heavy dispatch for a ~20-line meaningful change). General rule: before keying a classification or tier-escalation heuristic on a directory name, check whether the target ecosystem treats that directory as a universal convention — a convention-mandated segment is a constant, not a signal. When narrowing such a match, retain genuinely security-relevant subpaths (internal/gateway/, internal/sandbox/) and keyword patterns (secret|token|key) so the carve-out does not create a review blind spot; independent signals such as classifyPath's api|handler|middleware|routes security category continue to escalate.
+
+## review-dispatch-20261102T060902-jay-flowers
+
+The #901 host-fallback provenance fix (unbound-force review-dispatch plugin, new requirement RD-FR-037, branch opsx/host-fallback-provenance, 2026-11-02) established the pattern for dispatcher/finalizer contract alignment: whenever the dispatch core gains a new run-source kind (source "host" joining "explicit" and "advisor"), the dispatcher must record exactly the provenance shape the finalizer's validateRunModel enforces for that source — for host runs, null requested_model/provider/model_id/variant plus a non-null resolved_parent_model after successful host lookup (RD-FR-008 as modified by the accept-variantless-parent-model change). The defect was dispatcher-side only; the finalizer's invariants were already correct, so the fix mirrored the #693 advisor branch's shared resolveHostModel() inheritance into a source === "host" branch (review-matrix profile bypass, sanitized retryable host_model_unavailable on resolution failure, cancelled on abort) rather than touching the finalizer or planner. Two operational notes for future applications of this pattern: keep the live plugin .opencode/plugins/review-dispatch/index.ts and the scaffold asset internal/scaffold/assets/opencode/plugins/review-dispatch/index.ts byte-identical (the Go drift gate TestEmbeddedAssets_MatchSource enforces it; batch the mirror sync into the scaffold phase and accept an intentionally red drift gate between the live edit and the sync), and pin the behavior at the unit seam with a provenance-carrying consolidation test over a scratch dispatch session that includes a host-source run file — that test is the reproduction of the "dispatchable but unfinalizable" failure class that no per-run test can catch.
+
+## review-dispatch-20261102T174752-jay-flowers
+
+When a new vitest describe suite consumes fixtures from a sibling suite, hoisting one shared fixture to module level while copy-defining another in the same PR leaves inconsistent sharing discipline. In split-host-resolution-failure-classes (PR #920), `hostLookupClient` was correctly hoisted so the RD-FR-037 and RD-FR-038 suites share it, but `emptyStandardProfileDeps` was re-implemented suite-locally with a JSDoc comment pointing at the advisor-fallback suite's identical empty-profile matrix — a copy whose comment names its origin is a drift risk, because a future change to the origin fixture will not propagate to the copy. Audit every fixture a new suite borrows and hoist them together in the same edit.
+
+## review-dispatch-20261104T143127-jay-flowers
+
+Byte-size ceilings in tools are cheaply testable without writing large files: fs.truncate (node:fs/promises) extends an existing small fixture to limit+1 bytes and POSIX ftruncate leaves a hole (sparse on APFS/ext4), so an lstat-based size check rejects before any read — e.g. PR 949's read_dispatch_artifact ARTIFACT_MAX_FILE_BYTES (64 MiB) branch at .opencode/plugins/review-dispatch/index.ts:6285, asserted as {status: "error", code: "invalid_artifact"}. Generalizable rule: when a spec MUST clause enumerates fail-closed conditions, map every enumerated condition to a named test, because (a) the scenario block may list fewer conditions than the requirement body — RD-FR-057's "Reader fails closed" scenario omits the 64 MiB ceiling its own MUST clause enumerates, and the suite verified the scenario list instead of the clause — and (b) aggregate coverage floors (94% statements, 85% branches in .opencode/vitest.config.ts) never surface a single uncovered branch. Reinforces learning review-dispatch-coverage-20261009T031707-jay-flowers.
+
+## scaffold-security-20261101T220851-jay-flowers
+
+When a change embeds and deploys an agent definition to downstream repositories, verify the security-relevant frontmatter travels with the byte-identical mirror: the permission block (edit/bash/webfetch deny), mode, and hidden flags are the deployed access-control contract, and a mirror that diverges silently weakens least privilege in every scaffolded repo. Review technique that needs no file reads: compare the diff's git index blob hashes — a modified canonical agent file's post-image hash in its `index <old>..<new>` line against the new mirror's `index 0000000..<new>` line — and confirm the drift-test table registers the pair so future divergence fails CI. In the model-matrix-scaffold-deployment review (#889) the classifier mirror's deny-all permission set was verified this way (hash match plus task42CanonicalAssets registration); when the canonical agent file is unchanged and absent from the diff (as with model-matrix-classifier.md), the drift-test registration plus green CI is the enforcement evidence, and the reviewer should confirm the registration line explicitly names the pair.
+
