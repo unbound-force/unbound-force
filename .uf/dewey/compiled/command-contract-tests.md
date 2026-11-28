@@ -1,103 +1,92 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:39:33Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - command-contract-tests-20261014T173706-jay-flowers
-  - command-contract-tests-20261017T033626-jay-flowers
-  - command-contract-tests-20261017T123531-jay-flowers
-  - command-contract-tests-20261017T145241-jay-flowers
-  - command-contract-tests-20261017T181141-jay-flowers
-  - command-contract-tests-20261020T114852-jay-flowers
-  - command-contract-tests-20261020T165715-jay-flowers
+  - command-contract-tests-20261029T060642-jay-flowers
+  - command-contract-tests-20261029T115043-jay-flowers
+  - command-contract-tests-20261029T154752-jay-flowers
+  - command-contract-tests-20261029T154757-jay-flowers
+  - command-contracts-20261102T045335-jay-flowers
+  - golden-tests-20261031T003547-jay-flowers
+  - scaffold-pin-tests-20261025T124632-jay-flowers
+  - scaffold-pin-tests-20261025T131744-jay-flowers
+  - scaffold-pin-tests-20261025T131746-jay-flowers
+  - scaffold-pin-tests-20261025T133549-jay-flowers
+  - scaffold-pin-tests-20261025T133552-jay-flowers
+  - scaffold-pin-tests-20261025T145327-jay-flowers
+  - scaffold-pin-tests-20261025T145340-jay-flowers
+  - test-maintainability-20261031T003533-jay-flowers
+  - test-quality-20261024T160650-jay-flowers
+  - test-quality-20261025T133555-jay-flowers
+  - test-quality-20261025T185044-jay-flowers
 topic: command-contract-tests
 ---
 
-# Command Contract Tests
+## command-contract-tests-20261029T060642-jay-flowers
 
-Go command-contract tests are the only guard for command-to-tool routing: TS-side tool tests
-cover the tool contract but cannot see command prose.
+When a markdown workflow command's spec declares "pinned invocations" (exact gh CLI calls with fixed JSON field lists), the structural command-contract test is the only mechanism that catches joint drift of those invocations across the canonical file and its byte-identical scaffold mirror — mirror drift tests stay green when both copies are edited together. Pin the invocation strings themselves (e.g. `gh pr checks <PR_NUMBER> --json name,state,bucket,link`), not only the choreography around them: the field lists are the data contract downstream phases consume (link → run-id derivation, mergeable/mergeStateStatus → path selection). Observed in the uf-fix-ci review (opsx/uf-fix-ci, iteration 2): TestCommandContracts_FixCiCommandStructure pins 19 invariant groups plus the run-id regex `^[0-9]+$` and pins the `gh run rerun` invocation verbatim, yet omitted the two FR-002 fetch invocations — and companion issue #861 is scheduled to rewire exactly those invocation lines, making the gap near-term rather than hypothetical. Derive clause inventories from the spec's normative invocation strings, not from the task list's enumeration.
 
-## Current State (October 2026)
+## command-contract-tests-20261029T115043-jay-flowers
 
-### What is pinned today
+Forbidden-verb structural pins in command contract tests must enumerate every syntactic form of the forbidden operation, not just the plugin tool name and the obvious gh verbs. The merge ban in uf-fix-ci's TestCommandContracts_FixCiCommandStructure forbids `git_merge`, `gh pr merge`, `gh pr approve`, `gh pr close`, and `gh pr review` — but the raw-shell form (`git merge` with a space) and `gh pr update-branch` (which merges base into the PR head server-side) are absent, so a future byte-identical edit adding either vector to canonical+mirror passes the pin test undetected; the scaffold drift tests cannot help because they require both copies to match, not to stay safe. When adding a raw form to such a list, guard against benign substrings the pin would false-positive on (e.g. `git merge` is a substring of `git merge-base`, which a legitimate command may need to name).
 
-- `internal/scaffold/command_contract_test.go` pins command content for four command files via
-  `assertCommandCopies`: `uf.review-council.md`, `uf.triage-issue.md`, `uf.address-feedback.md`,
-  `speckit.testreview.md`. It loads embedded assets, so one assertion covers both canonical and
-  mirror copies.
-- `internal/scaffold/scaffold_test.go` (`TestUnleashCommand_*` subtests) pins `uf.unleash.md`
-  tool routing. All 8 `write_unleash_summary` params are pinned (step-10 subtest): `change_name`,
-  `tier`, `feature_dir`, `review_verdicts`, `learnings_stored`, `whatWasBuilt`, `howToVerify`,
-  `testResults`.
-- `resolve_base_ref` and `dispatch_review_runs` have Go pins (scaffold_test.go:613-657);
-  `clear_progress` still does not.
+## command-contract-tests-20261029T154752-jay-flowers
 
-### Derivation rules
+Count pins on whitespace-normalized command prose must derive from a semantic inventory of normative sites, not from grep-able contiguous occurrences. strings.Fields-based normalization (strings.Join(strings.Fields(text), " ")) collapses newlines but preserves blockquote '>' markers, so a phrase wrapped across a blockquote line break ('the command MUST' / '>   NEVER merge') normalizes with an intervening '>' and is silently excluded from strings.Count. The pin then (a) misses deletion of the wrapped site — presence-only clauses stay green via other sites — and (b) fails spuriously if the prose is later reflowed to make the phrase contiguous. When adding count pins to command contract tests, enumerate the semantic sites first, verify each site matches the normalized fragment, and treat a site that only matches after stripping '>' markers as a pin-derivation bug (reflow the prose or choose a wrap-safe fragment).
 
-- Pin derivation is mechanical and complete or it is wrong.
-- Parameter lists come from the tool's zod input schema, never the routing-critical subset.
-  Every unpinned required parameter on a warn-and-continue path is a silent-regression window:
-  a prose regression surfaces only at runtime INVALID_INPUT, where the fallback silently
-  degrades the consumer (`/uf.finale` drops to no-artifact mode).
-- Call sites come from the spec's enumerated union of MUST call sites at authoring time, not
-  the span a review fix touched; feedback-driven pin extension systematically under-covers
-  requirements that drew no feedback in the same diff.
-- Prefer per-span negative assertions ("via the Task tool" absent between two anchors — the
-  `between()` + `strings.Contains` pattern over `assetContent`) over command-wide greps, which
-  dilute the check and false-positive on legitimately unchanged prose.
+## command-contract-tests-20261029T154757-jay-flowers
 
-### Mechanical enumeration verification
+When a review-feedback fix is chosen because it preserves every existing structural pin (no pin changes required), the fix's own mechanism ships with zero regression protection. Extend the pin suite in the same commit: enumerate the fix's normative additions — new marker fields, new checkpoint write shapes, new recovery branches, new early-exit paths — and add one bounded clause pinning them. Deriving the clause inventory from the pre-fix task list guarantees the post-fix mechanism is unpinned; re-derive from the post-fix normative text (design decisions plus command prose) instead.
 
-- Never trust bucket naming or a spec's "remaining X" claim: grep every `Call \`` occurrence
-  out of the command markdown, collect pinned tool names from the Go suites, and diff the sets.
-  This settles whether a universal clause ("every invocation the command depends on MUST be
-  pinned") matches the tasks that operationalize it before the spec lands with an unmet
-  normative claim.
+## command-contracts-20261102T045335-jay-flowers
 
-### Value pinning
+When a command-prose change removes a documented tool-call pattern (e.g. a no-provenance consolidate_dispatch retrieval) and introduces a replacement contract, content-gate tests must pin BOTH the new positive contract AND the absence of the removed pattern for EVERY requirement the change introduces — not only the requirements enumerated by the spec's test-mandate FR. Enumerating the test list inside a spec FR (e.g. FR-016 of review-pr-consolidate-dispatch) creates a floor that can silently omit sibling requirements (FR-014 single-source proposals/warnings shipped with zero pins while FR-013/FR-015 were pinned exhaustively), leaving removed prose reintroducible from git history with no failing check. A closing checklist — "for each removed sentence, is there an absence pin? for each new MUST sentence, is there a positive pin?" — closes the gap. The removed pattern's distinctive phrasing (e.g. "exactly once WITHOUT provenance") is the safest absence fragment because it cannot collide with surviving prose.
 
-- Phrase-presence pins cannot detect numeric bounds or classification rules embedded in prose.
-  When a command rewrite introduces governance-relevant limits — retry bounds ("at most twice"),
-  default-deny failure classification — pin the exact bound and classification language
-  explicitly, mirroring the one-call mandate and detached-HEAD fail-closed pins. Gate-protected
-  values (review retry limits per AGENTS.md) otherwise drift silently.
+## golden-tests-20261031T003547-jay-flowers
 
-### Baseline readings
+TS golden tests anchor test names and census comments to command-file line numbers (e.g. 'parse_tasks [uf.unleash.md:924]', census 'format_unleash_exit x8 (513, 794, 1210, 1262, 1366, 1443, 1632, 1662)'). The labels are documentation-only — nothing fails when .opencode/commands/*.md gain or lose lines, so anchors drift silently across unrelated edits (pre-refresh state: format_unleash_exit anchors off by 278-770 lines; resolve_base_ref 126→132 and normalize_model_name 801→910 stale from earlier unrelated edits). When a diff touches any uf-*.md command file, grep-verify every .md:NNN anchor in .opencode/test/golden-output-shape.test.ts and .opencode/test/dispatch-review-runs.test.ts against the post-edit files; those two are the only TS files carrying such anchors (verified 2026-10-30), and internal/scaffold Go command contracts use position-independent phrase clauses with no line anchors at all. Refresh method that verified clean: grep each tool name in the edited command, map every documented call site to its test label, and require each label to hit an actual line.
 
-- When multiple command files document an identical tool-output contract sentence, a single
-  golden test executing one site's documented inputs pins the shared field set but leaves the
-  other sites' documented input variants unexercised. State which reading the drift baseline
-  uses: "N sites pinned" can mean N per-site executions or one execution per distinct contract
-  sentence.
-- Prefer one golden case per documented input shape, or phrase requirement and baseline as
-  contract-sentence-scoped. Current baseline: 44-of-48 with 4-per-variant coverage.
+## scaffold-pin-tests-20261025T124632-jay-flowers
 
-## History
+PR 815 (unleash-build-test-fix-loop) recurred the per-wiring-site pin gap after it was codified in learning test-quality-20261024T160650: the build/test fix loop was wired at two Step 5 sites of uf.unleash.md (quick-tier pre-flight gate :781, phase checkpoint :1170) but pinned with a single span-level strings.Contains on the shared lowercase phrase. The capitalized loop-block header (:879, "**Build/test fix loop**") dodged the pin, the phase-checkpoint wiring and its green-supersession instruction went unguarded, and the new prompt-only uf_delegate_command loop call site lacked the prescribed delegation-shape subtest. Mechanical derivation closes the class at authoring and review time: grep the changed command asset for the feature phrase — each occurrence site requires one distinct pin phrase unique to that site — and each new prompt-only uf_delegate_command call site requires a loop-scoped delegation-shape subtest (precedent scaffold_test.go:430-444). Run the grep before approving any pin subtest whose name or comment names multiple gates or call sites.
 
-- **2026-10-14**: Phrase-presence pins miss numeric bounds and classification rules in prose;
-  pin exact governance-relevant values.
-- **2026-10-17 (PR 745 r2)**: Step-10 `write_unleash_summary` pin checked 5 of 8 params; the
-  demo-body params (`whatWasBuilt`/`howToVerify`/`testResults`), required by
-  `WriteUnleashSummaryInputSchema` and read back by `/uf.finale` from the persisted artifact,
-  were unpinned across the entire Go prose-contract suite. Later fixed: all 8 pinned.
-- **2026-10-17 (PR 745 r4)**: Per-call-site pins added in response to feedback inherit the
-  feedback's blind spots — the spec enumerated four migration surfaces (Steps 2/3 plan/tasks,
-  per-task implement, Step 6 code-fix) but only the feedback-named fix-loop site was pinned;
-  the Step 8 call site was missed across three rounds.
-- **2026-10-17 (opsx/unleash-deterministic-tools)**: 4 delegation sites + 2 formatter
-  invocations were pinned from earlier feedback while 7 of 8 `format_unleash_exit` variants and
-  6 other enumerated tools (`uf_unleash_branch_gate`, `uf_unleash_detect_resume`,
-  `scan_clarifications`, `resolve_clarification`, `parse_tasks`, `mark_task_complete`,
-  `scan_conflict_markers`) remained unpinned until review caught the gap.
-- **2026-10-17 (re-review protocol)**: A learning in observational tense with no fix in the
-  diff and no tracking-issue reference marks an accepted-as-documented residual — a finding for
-  the next round, not a re-raise of a dispositioned item.
-- **2026-10-20 (issue #765)**: Bucket-based enumeration silently omitted `dispatch_review_runs`
-  (Steps 5/9), the Step 6 forge worktree family, `resolve_base_ref`, and `clear_progress` from
-  `uf.unleash.md`; `resolve_base_ref` and `dispatch_review_runs` have since gained pins
-  (scaffold_test.go:613-657), `clear_progress` remains unpinned. Same issue: the 47/47/0
-  baseline counted four `dispatch_review_runs` sites (identical seven-field sentence across
-  `uf.triage-issue.md`, `uf.review-council.md`, `uf.review-pr.md`, `uf.address-feedback.md`) as
-  pinned by the single #735 triage-input golden test while the spec requirement read per-site;
-  re-scoped to 44-of-48 + 4-per-variant.
+## scaffold-pin-tests-20261025T131744-jay-flowers
+
+When implementing the loop-scoped delegation-shape pin for a new prompt-only uf_delegate_command call site (pattern per scaffold-pin-tests-20261025T124632; precedent subtest "code-review fix loop delegates through uf_delegate_command" at scaffold_test.go:430-444), assert command_path absence in colon form — "command_path:" — never as the bare token. The Step 5 build/test fix-loop template's delegation block is introduced by omit-instruction prose ("prompt-only (omit `command_path` and `checkpoint_step`; ...)") that contains the bare token, so a bare-token absence assertion fails against the correct template; the colon form matches only the parameter-label shape and passes. The same applies to checkpoint_step if pinned. The Step 6 precedent pin asserts the colon form for exactly this reason.
+
+## scaffold-pin-tests-20261025T131746-jay-flowers
+
+Loop-scoped delegation-shape pins for prompt-only uf_delegate_command templates must assert command_path absence in the colon-suffixed parameter form ("command_path:"), never the bare token: compliant fix-loop prose legitimately contains the bare token (uf.unleash.md Step 5 instructs "omit `command_path` and `checkpoint_step`"). Before citing regression modes for a new call site, derive them from span containment: a block nested inside a step-wide pinned span (the Step 5 build/test fix loop sits inside the implementStep span) inherits that span's colon-form "command_path:" guard (scaffold_test.go:486), so the genuinely unguarded modes are task_classification-strip (no presence pin for that parameter exists anywhere in scaffold_test.go) and call-drop (masked by sibling templates sharing the uf_delegate_command/prompt: tokens). In PR 815 feedback item 7, the reviewer cited three modes; two were real and the command_path-addition mode was already incidentally guarded by span containment.
+
+## scaffold-pin-tests-20261025T133549-jay-flowers
+
+Scoping a span-global negative pin removes fragility and removes coverage in the same edit. PR 815 feedback items 7 and 9 converge on one rule: the Step 5 build/test fix loop, nested inside the implementStep span, inherited the span-global "command_path:"-absent guard (scaffold_test.go:486) as its only command_path protection; narrowing that negative to the per-task delegation block (item 9's fix) silently unguards the nested fix-loop call site unless the dedicated loop-scoped delegation-shape pin (item 7's fix, rule in learning scaffold-pins-20261025T131742) lands in the same change. Ship the two scopings together — a scoping fix that drops a nested call site's incidental span coverage is a coverage regression dressed as a robustness fix. Attribution note: before describing a diff as introducing a pinned token into a span, census the token at base — PR 815's punctuation dependence pre-dated the diff (base uf.unleash.md:890 already carried a bare `command_path` mention inside the Step 5 span); the diff deepened the coupling with a second mention (head ~:889 omit-instruction) rather than creating it. Review recipe for any diff that adds a mention of a negatively-pinned token: (1) grep the token inside the extracted span at both base and head, (2) re-scope every affected negative to its own call-site block, (3) add a dedicated delegation-shape pin for any nested call site that was relying on the incidental span coverage.
+
+## scaffold-pin-tests-20261025T133552-jay-flowers
+
+When adding prose to a scaffolded command template that names a tool parameter (e.g., uf.unleash.md Step 5's fix-loop instruction "prompt-only (omit `command_path` and `checkpoint_step`; ...)"), audit the pin suite for negative assertions watching that token before the prose lands: the new mention sits inside every between() span that encloses it, and a span-global colon-form negative ("command_path:" absent over the whole Step 5 span, scaffold_test.go:486) then passes only by punctuation accident — the assertion-side rules (learnings scaffold-pin-tests-20261025T131744, test-quality-20261025T131750) seen from the authoring side. Resolve the coupling pin-side, not prose-side: land the call-site-scoped delegation-shape subtest for the new call site in the same diff (precedent scaffold_test.go:430-444, "code-review fix loop delegates through uf_delegate_command") so each negative assertion is attributed to its own call-site span and the step-span negative no longer polices prose it was never meant to guard.
+
+## scaffold-pin-tests-20261025T145327-jay-flowers
+
+Line wrapping silently defeats strings.Contains pins: a phrase split across a command file's 72-character wrap matches zero occurrences even though the wrapped text visually "contains" it. In PR 815 round 3, the pin subtest "fix loop iteration budget survives resume" pinned "total across sessions", which occurs twice in uf.unleash.md's Step 5 — but only the exhaustion-rule occurrence (line 950) is contiguous; the resume paragraph's occurrence (lines 962-963, "total across" / "sessions") is split by the line break, so deleting the entire resume paragraph fails no assertion and the durability mechanism the subtest is named for is unpinned. The same subtest's other phrase, "iteration: [fix-loop iterations", occurs at two wiring sites (quick gate line 801, phase checkpoint line 1180), making each site individually deletable. Recipe: when auditing or writing a pin, count occurrences with single-line grep (not visual reading of wrapped text); for every wiring site the pin claims to cover, confirm at least one contiguous single-line occurrence unique to that site. If a candidate phrase wraps at any site, choose a shorter phrase that fits on one line (e.g. "never 3 more per resume") or reword the command so each site carries a unique single-line marker, as the per-gate loop-entry phrases "(above)" / "(defined below the...)" / "(defined in Step 5)" do.
+
+## scaffold-pin-tests-20261025T145340-jay-flowers
+
+Applying the per-region negative-scoping remedy (learning test-quality-20261025T133555: "one negative per delegation region") requires re-running the call-site census first. When the whole-span command_path: negative in scaffold_test.go was narrowed to the per-task block (PR 815 head), the quick-tier whole-change delegation (uf.unleash.md:757-772) — one of Step 5's three prompt-only uf_delegate_command call shapes, and the site issue #787 had already missed — lost its only command_path: guard, because the narrowing comment justified re-guarding only the fix-loop site. Rule: before narrowing any span-level negative, grep the old span for every call site of the guarded tool and confirm each site is either inside a new narrowed span or covered by a dedicated pin; write the census into the narrowing comment so the enumeration is auditable.
+
+## test-maintainability-20261031T003533-jay-flowers
+
+When a test suite pins file:line references to prose command files inside test names or comments (golden-output-shape.test.ts's site labels), nothing validates those labels against the files they reference, and they drift silently: every edit to a labeled file shifts labels below it, and prior changes leave labels stale that no current edit touches. Verified instance (forward-aggregate-correlation-id review, unbound-force, 2026-10-30): the change's edits to uf.unleash.md start at line 680, yet the pre-refresh golden labels still pointed get_progress at uf.unleash.md:55 and uf_unleash_branch_gate at :81 (actual locations :87 and :114 — stale from earlier changes); the label-refresh task re-derived every label from current file contents, fixing pre-existing staleness as a side effect. Rule: when any edit touches a file referenced by golden labels, re-derive all of that file's labels from current contents rather than applying only the current edit's delta — and note that a green suite does not imply label accuracy, because the tests assert call shapes, not the line numbers in their own titles.
+
+## test-quality-20261024T160650-jay-flowers
+
+Pin tests that guard command-prose contracts via strings.Contains on between()-extracted spans verify phrase presence, not per-site wiring. A generic feature-phrase Contains is satisfied by any single wiring site, and case or hyphenation variants (a capitalized "**Feature**" header, a hyphenated "feature-call" in a contract enumeration) silently dodge a lowercase pin. When pinning a feature wired into multiple gates or steps, enumerate one distinct phrase from each wiring site in the parameter table — the span machinery in internal/scaffold/scaffold_test.go states its purpose as proving "the tool is invoked by its consuming step, not merely mentioned elsewhere in the command". New prompt-only uf_delegate_command call sites need a dedicated delegation-shape subtest (precedent: "code-review fix loop delegates through uf_delegate_command", scaffold_test.go:430-444, pinning uf_delegate_command, "prompt:", "task_classification:", and the absence of "command_path:"), because step-span-level delegation pins are already satisfied by per-task delegations and cannot detect loop-specific regressions. Negative Contains pins ("command_path:" must not appear) also become punctuation-dependent once prose mentions the token to instruct its omission — scope such negatives to a dedicated loop span rather than the whole step.
+
+## test-quality-20261025T133555-jay-flowers
+
+When a command template gains a new subsection inside an existing pin's between() span and that subsection legitimately mentions a pinned token (e.g., a prompt-only delegation's omit-instruction naming `command_path`), a whole-step negative substring pin becomes punctuation-dependent: it passes only while the mention lacks the pin's suffix (the colon in "command_path:"), and any later rewording trips it with an error misattributed to the wrong delegation. Remedy: scope each negative assertion to the subsection it guards via a dedicated between() span — the pattern scaffold_test.go:430-444 already uses for the Step 6 code-review fix loop (between "enter the fix loop" and the INCONCLUSIVE-or-UNAVAILABLE bullet; its own template legitimately carries a bare `command_path` mention at uf.unleash.md base line 1315 inside that correctly-attributed span) — keeping one negative per delegation region so failure attribution stays correct. Observed on PR 815: the build/test fix-loop block (head uf.unleash.md:879-943) inserted "omit `command_path` and `checkpoint_step`" into the implementStep span guarded by the whole-span negative at scaffold_test.go:486.
+
+## test-quality-20261025T185044-jay-flowers
+
+Pin coverage must be mapped per spec-scenario step, not per paragraph or per gate. In the build/test fix-loop pin suite, the THEN outcomes (budget persistence, exit wiring) were pinned while the sole WHEN wiring instruction -- the resume re-entry rule ("the loop re-enters on a failed verdict") -- matched no pinned phrase; deleting it left the suite green. Two mechanical causes: (1) coverage partitioned by call-site scope (store-site, exit-site) leaves instructions that fall between scopes unpinned; (2) line-wrapped restatements ("never enter the\nloop.") dodge substring pins, so a phrase pinned once can be satisfied by an earlier unwrapped occurrence while a wrapped restatement of the same rule goes unpinned. When auditing pin suites: enumerate each scenario's WHEN and THEN steps, grep the test file for a site-unique phrase from each, and check whether any pinned phrase has multiple command-file occurrences (a wrapped or restated twin may be dodging it).
+
