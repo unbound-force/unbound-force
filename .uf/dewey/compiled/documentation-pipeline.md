@@ -1,140 +1,32 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:31:27Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - cross-command-consistency-20260623T195632-jay-flowers
-  - stale-command-refs-20260929T214200-jay-flowers
-  - documentation-pipeline-20261019T022450-jay-flowers
-  - documentation-pipeline-20261019T022454-jay-flowers
-  - documentation-pipeline-20261019T125054-jay-flowers
-  - documentation-pipeline-20261019T182348-jay-flowers
-  - documentation-pipeline-20261019T192216-jay-flowers
-  - documentation-pipeline-20261019T192222-jay-flowers
-  - documentation-pipeline-20261019T202640-jay-flowers
-  - documentation-pipeline-20261019T204946-jay-flowers
-  - documentation-pipeline-20261019T211515-jay-flowers
-  - opsxrouter-pattern-codification-2026-10-19-documentation-pipeline-20261019T212032-jay-flowers
-  - documentation-pipeline-20261020T000306-jay-flowers
-  - documentation-pipeline-20261020T000308-jay-flowers
-  - documentation-pipeline-20261020T001112-jay-flowers
-  - documentation-pipeline-20261020T125028-jay-flowers
-  - documentation-pipeline-20261020T125030-jay-flowers
-  - documentation-pipeline-20261020T125033-jay-flowers
-  - documentation-pipeline-20261020T161829-jay-flowers
-  - documentation-pipeline-20261020T172443-jay-flowers
-  - documentation-pipeline-20261020T195900-jay-flowers
-  - documentation-pipeline-20261023T145641-jay-flowers
+  - documentation-gate-20261102T020105-jay-flowers
+  - documentation-pipeline-20261102T174755-jay-flowers
+  - gh-cli-20261102T194527-jay-flowers
+  - issue-triage-20261102T021705-jay-flowers
+  - openspec-20261030T194934-jay-flowers
 topic: documentation-pipeline
 ---
 
-# Documentation Pipeline
+## documentation-gate-20261102T020105-jay-flowers
 
-## Current State (October 2026)
+Cross-command references that cite a step by ordinal number alone (for example "/uf.unleash Step 8" in AGENTS.md) break silently when the target command's markdown sections are renumbered: the reference keeps parsing but repoints to the wrong step. The command-prose-pilot standard (unbound-force/unbound-force, openspec/changes/command-prose-pilot) requires name-based cross-references such as "the Code Review step of /uf.unleash" — a bare number MUST NOT be the only identifier, and numbers belong at the definition site of the numbered item. When review of a scoped change discovers legacy ordinal references in files outside the change's declared scope, record the conversion as a follow-up comment on the change's documentation-gate issue instead of expanding the change's file scope; the gate issue then carries both the delivery record and the deferred fix (unbound-force/unbound-force#747).
 
-### Claim-level verification
+## documentation-pipeline-20261102T174755-jay-flowers
 
-The verification unit for a false-claim correction is the claim,
-not the section. Grep the claim's signature text and paraphrases
-(field names like `runs_completed`, not just tool names) across
-all command files, scaffold mirrors, docs/, and AGENTS.md. False
-tool-output claims live at two sites per command: the call-site
-description ("The tool returns <fields>...") and the consumption
-site ("use the <field> from..."); a sibling scope from one site
-misses the other. After editing, re-grep at head SHA and require
-zero surviving hits before writing any CHANGELOG scope sentence.
+When a change introduces a new error/status code into a plugin whose artifacts are validated against the schemas/ registry (e.g., host_model_structural joining host_model_unavailable in review-dispatch run errors), the documentation-pipeline downstream check is two-step: (1) grep schemas/ for the sibling codes and inspect the constraint SHAPE — runError.code in schemas/review-dispatch/v1.0.0.schema.json is a pattern (^[a-z][a-z0-9_]*$), not an enum, so a new lowercase snake_case code validates with no schema change, whereas an enum constraint would have required a same-PR schema update; (2) check schema samples depicting the affected scenario for staleness, but only flag a sample when the change makes it newly misleading — valid-local-review-dispatch.json depicts a host-source run carrying host_model_unavailable inside runs[], while host-resolution failures are pre-execution early exits that write no run file; that illustrative-sample tension predates the 2026-11 split change (RD-FR-037 semantics) and stays out of diff-confinement scope.
 
-Triage every hit into three buckets: embedded prose copies of
-the corrected claim (fix them); normative references citing a
-corrected command's protocol sections (inherit the fix); bare
-call instructions making no output claim (no action). replaceAll
-only after verifying every occurrence is in scope (exclude
-archived specs, changelogs, test logic); grep evidence cited in
-specs is itself a claim -- quote actual results, never "no X
-references". Cross-repo completion claims need target-repo
-verification before past-tense recording; done means a committed
-branch or PR with both tracking issue numbers, never uncommitted
-website edits.
+## gh-cli-20261102T194527-jay-flowers
 
-### Lockstep surfaces
+When a spec or change re-sources an existing field from a new wire vocabulary (e.g. ci_checks `status ← gh state`, uppercase SUCCESS/PENDING, replacing fixtures that spoke lowercase CheckRun-style "completed"), enumerate every downstream comparison written against the old vocabulary before freezing the consumer side. A frozen output *shape* ("{name, status, conclusion} unchanged") is not a frozen value *vocabulary*: the spec's own scenario output (status: "SUCCESS") fed into the untouched consumer (`check.status !== "completed"`, review-dispatch/index.ts:8030) yields ci_pending=true on fully green PRs. Verified in opsx/fix-uf-finale-ci-poll-gh-schema spec review: the consumer and the fixtures (fetch-pr-review-context.test.ts:271-274) still speak the never-verified lowercase vocabulary. The companion failure mode: exit-code-intolerance facts verified for one capability (gh pr checks exits 8 pending / 1 failing, JSON still on stdout) must be applied to *every* call site of that command in the same change, or the stated goal ("eliminating the degradation") silently holds only for green PRs.
 
-A lockstep group declaring one factual constraint across
-surfaces (manifest field, README prose, AGENTS.md bullet, spec
-FR) must reconcile every surface to a single authoritative
-upstream value, diffed as one check. Disjunctive ranges with
-gaps (ini 7: ^22.22.2 || ^24.15.0 || >=26.0.0) cannot be any
-single-value floor; declare the verbatim range. Value-asserting
-tests ship in the same commit as the correction. Any
-package.json bump must be paired with an AGENTS.md Technology
-Stack update in the same change (now @opencode-ai/plugin
-1.19.0, in sync).
+## issue-triage-20261102T021705-jay-flowers
 
-### Enumeration sweeps
+When triaging an issue whose plan includes an org-wide tool upgrade as a prerequisite, verify the actual per-repo version pins and scan the release notes of every major version the upgrade crosses. In unbound-force issue #730 (fullsend inference-gateway rollout), the "upgrade all four repos to v0.47.0+" step looked like a routine bump, but the oldest pins (v0.38.0) cross fullsend v0.46.0 — a breaking release that removes per-org installation, requires an explicit inference.auth in repos.yaml (repos without it fail install/status/converge; the fix is `fullsend repos set-default defaults.inference.auth vertex-wif`), and renames the Vertex install flags to --vertex-* with no aliases. v0.46.0 also ships an openai-wif repos-install auth option (GitHub only) that the issue's gateway-vs-long-lived-key framing never considered. Upgrade steps that cross breaking releases should be extracted into their own migration-tracked issue with rollback notes, not left as a checkbox inside an experimental rollout plan.
 
-Enumeration drift outruns command-name greps: tier counts, step
-numbers, and branch prefixes go stale in entry-point docs
-(README, QUICKSTART, docs/) and the command's own frontmatter.
-Sweep phrasings -- tier-count text ("two pipelines", "N tiers",
-"both X and Y"), framework enumerations, external step
-citations ("uf.unleash Step N" in AGENTS.md) -- keeping line
-budgets stable so test anchors do not shift; the tracking
-issue's impact list must cover every hit. When a spec bounds a
-selection criterion (risk floors on tier routing), grep every
-doc presenting it. Still-open gap: risk floors live in
-uf.unleash.md and tier-routing SKILL.md but are missing from
-the docs/usage.md workflow table and the AGENTS.md Quick row.
+## openspec-20261030T194934-jay-flowers
 
-### In-change staleness feedback
+When a tasks.md uses "apply the same pattern" shorthand across sibling files (task 2.1 sets the pattern; tasks 2.2-2.4 apply it to other files), each per-file task's parenthetical section enumeration must include every component of the pattern — capture prose, parameter pass-through at each call site, retry instructions, and any prose reclassification the primary task names — or explicitly defer to "all components of the 2.1 pattern". Partial enumerations read as exhaustive scope definitions to implementers and parallel [P] workers, so unlisted pattern components silently under-deliver, and contract-test locks scoped to the listed components will not catch the omission. Verified instance (forward-aggregate-correlation-id): tasks 2.2-2.4 omitted the design-D5 failure-mode reclassification required by the RD-CF-001 permanent-failure scenario, while three of the four target command files carry the identical "Permanent failure (a tool-reported error status, or a dispatch session that does not exist for a dispatch that executed runs)" classification clause that needed the edit.
 
-Docs written earlier in a change go stale as review-phase fixes
-land: corrections must feed back into CHANGELOG entries,
-design.md claims, usage docs, and filed gate-issue bodies in
-the same commit. Mid-review scope expansion requires
-re-deriving the doc-gate task's scope phrase from the full
-post-expansion surface. Identical `index <before>..<after>`
-blob hashes across canonical/mirror hunks prove pair sync;
-drift tests remain authoritative.
-
-### Deferral routing (in-PR fix vs tracked follow-up)
-
-Before granting a scope-cut sibling gap follow-up treatment:
-(1) are the incomplete mandates lines the current diff added?
-New mandates carry their failure-contract obligation, so
-changed-line impact keeps the fix in-PR. (2) Does the change's
-own record (CHANGELOG, proposal Impact) claim the behavior in
-those siblings? Then deferral would merge a false record; port
-the semantics or narrow the claim. Gaps in pre-existing,
-untouched sibling text legitimately route to a tracked
-follow-up. Unnamed "follow-up issues" have no enforcement path:
-every deferral needs a filed issue by number or a tasks.md item
-owning the filing, with the gap's scope verified by grepping
-the deferred artifacts for the signature text. Issue-filing
-tasks must mandate duplicate searches (label + keyword) across
-target repos' trackers and anchor adjacent-issue scope to
-immutable references; the docs label is "documentation".
-
-## History
-
-- Cross-command consistency (2026-06-23): reviewers flag DRY
-  violations when shared command-file instructions differ in
-  substance; copy from the most complete version.
-- Proposals-array claim fixes (fix-triage-issue-dispatch-docs,
-  PR 761, 2026-10-19): the false claim that `dispatch_review_runs`
-  returns a validated `proposals` array survived at dispatch
-  sections of uf.review-council, uf.review-pr, and uf.triage-issue
-  while corrections landed elsewhere in the same files, and the
-  CHANGELOG overclaimed the counts-only contract. All instances
-  now scope to the consolidate_dispatch no-provenance payload
-  (~333/~442/~345), each followed by "Never source the proposals
-  from dispatch_review_runs".
-- Two-tier text sweep (unleash-tier-routing, 2026-10-20): after
-  the quick tier landed, stale "two tiers"/"both Speckit and
-  OpenSpec" text survived in usage.md, architecture.md, README,
-  QUICKSTART, and heroes.md; swept repo-wide, zero hits remain.
-- Plugin-version lockstep fix (PR 761 feedback, 2026-10-19): the
-  Node engine floor shipped as four surfaces carrying three
-  values (manifest engines, AGENTS.md bullet, README, FR-007);
-  reconciled, and AGENTS.md now documents plugin 1.19.0.
-- Deferral rule (20261019T204946): legitimized tracked
-  follow-ups for pre-existing gaps; diff-added mandates and
-  record-claimed behaviors stay in-PR.
