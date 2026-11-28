@@ -1,150 +1,72 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:31:12Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - review-council-1
-  - review-context-skill-20260629T125308-yvonne-devlin
-  - review-context-skill-20260629T125311-yvonne-devlin
-  - review-pr-20260805T193241-jay-flowers
-  - review-council-20260805T193254-jay-flowers
-  - review-pr-20260805T201628-jay-flowers
-  - review-insight-20260816T181512-jay-flowers
-  - review-council-multi-model-fanout-20261002T164840-jay-flowers
-  - review-council-multi-model-fanout-20261002T164850-jay-flowers
-  - review-council-multi-model-fanout-20261002T164850-jay-flowers-2
-  - review-insight-20261007T185906-jay-flowers
-  - hero-removal-review-20261011T022008-jay-flowers
-  - hero-removal-architecture-20261011T023753-jay-flowers
-  - intent-drift-detection-20261012T160739-jay-flowers
-  - intent-drift-detection-20261012T173202-jay-flowers
-  - review-council-20261014T184912-jay-flowers
-  - review-council-20261016T162812-jay-flowers
-  - review-council-20261016T162819-jay-flowers
-  - review-council-20261017T123525-jay-flowers
-  - review-council-20261017T145233-jay-flowers
-  - opsxrouter-pattern-codification-2026-10-19-swarm-20261019T212035-jay-flowers
-  - intent-drift-20261020T001114-jay-flowers
-  - review-workflow-20261022T225001-jay-flowers
+  - acceptance-criteria-review-20260929T223348-jay-flowers
+  - code-review-20261029T115041-jay-flowers
+  - code-review-20261102T133015-jay-flowers
+  - doctor-architecture-20261027T182837-jay-flowers
+  - review-council-20261016T191154-jay-flowers
+  - review-dispatch-20261030T211012-jay-flowers
+  - review-dispatch-20261031T025130-jay-flowers
+  - review-dispatch-20261102T035141-jay-flowers
+  - review-dispatch-20261102T035435-jay-flowers
+  - review-dispatch-20261102T043556-jay-flowers
+  - review-dispatch-20261104T143125-jay-flowers
+  - review-dispatch-20261104T144148-jay-flowers
+  - review-verdict-20261102T043550-jay-flowers
 topic: review-council
 ---
 
-# Review Council
+## acceptance-criteria-review-20260929T223348-jay-flowers
 
-## Current State (October 2026)
+The review pipeline's acceptance-criteria evaluation uses prompt-based logic (agent instructions in markdown), not compiled Go code. Testing this logic requires prompt-based test fixtures rather than Go unit tests. The council-review-action pipeline test (test-pipeline.sh) validates shell-script behavior (build-prompt.sh, run-review.sh) with grep -qF assertions directly against files, not via piped echo commands which race under set -o pipefail.
 
-### Command and Modes
+## code-review-20261029T115041-jay-flowers
 
-`/uf.review-council` (`.opencode/commands/uf.review-council.md`, 1332+ lines) runs Code Review,
-Spec Review, triage, and feedback modes. PR reviews resolve immutable base/head SHAs; local
-no-PR runs where branch head equals base fall back to the working tree (tracked edits via
-`git diff <base_sha> -- .`, untracked files via `git ls-files --others --exclude-standard`).
-Canonical command file and scaffold copy (`internal/scaffold/assets/opencode/commands/
-uf.review-council.md`) are edited byte-identically (TestCommandContracts_CanonicalScaffoldParity);
-normalizeCommandText substring checks pin phrases like `base_sha...head_sha` exactly.
+Review meta-pattern: when a PR ships its own retrospective learnings (`.uf/dewey/learnings/*.md` authored within the same change), treat them as a pre-registered gap inventory rather than noise. Cross-check each learning's 'observed in <this change>' entry against the artifacts it describes — the author has already located the known weaknesses, so the reviewer's job becomes verifying whether each self-identified gap was actually mitigated in the shipped code. Observed in PR #868 (opsx/uf-fix-ci): 3 of the Guard's 4 findings matched the PR's own learnings — spec-review-20261029T060640 flagged the design D3 baseRepository error, command-design-20261029T060637 flagged the R4 fresh-budget dead end, and command-contract-tests-20261029T060642 flagged the incomplete pin-test coverage. In each case the artifact still carried the flaw and the learning was the fastest pointer to it; the fourth finding (residual determinism deviation) was the one gap the learnings had already fully adjudicated as a documented trade-off.
 
-### Composition and Dispatch
+## code-review-20261102T133015-jay-flowers
 
-Six review personas — adversary, architect, curator, guard, sre, testing
-(`.uf/reviewer-capabilities.yaml`) — plus three content-only personas (envoy, herald, scribe)
-discovered but never dispatched for review; AGENTS.md says "5+ Divisor agents". Dispatch runs
-via the review-dispatch plugin in parallel batches capped at `max_parallel_runs: 4`
-(`.uf/review-matrix.yaml:72`), `per_run_timeout_seconds: 1200`. `/uf.unleash` Step 6 satisfies
-the pre-PR council requirement by dispatching directly via the plugin, not by spawning the
-command file. Auto-discovered plugins under `.opencode/plugins/` do not load into sessions
-started before they existed; absent dispatch tools, the council falls back to embodied
-multi-persona review (sound findings, no canonical dispatch artifacts or native
-finalize_review_dispatch verdict) — restart the session after scaffolding new plugins.
+When a PR's diff includes retrospective learning artifacts (.uf/dewey/learnings/*.md captured during the change's workflow), read them before deriving code-review findings: they function as a self-reported advisory registry. In the init-override-stubs-gitignore-sync council review (2026-11-02), the change's 18 learning files documented every candidate finding the reviewer re-derived from source — the ungated ensureOverrideStubs ordering after a failed .gitignore write (LOW, mitigations listed), the err-field convention split across subToolResult failure literals (LOW), the tautological exact-content stub test (LOW), the real-LookPath machine dependence in stealth tests (LOW), and the unlabelled doc-gate issue #916 — each with evidence, severity rationale, and a prescribed fix. Reading them first let the reviewer corroborate the known-advisory set and reserve findings for genuinely new issues (none found), satisfying the deduplicate-don't-re-report mandate without re-deriving each advisory. Technique: grep the diff's learning files for the changed function names and gate names, then treat each hit as a known-advisory candidate to corroborate rather than a novel finding.
 
-### Verdicts and Gates
+## doctor-architecture-20261027T182837-jay-flowers
 
-Verdicts: APPROVE, APPROVE WITH ADVISORIES, REQUEST CHANGES, INCONCLUSIVE, UNAVAILABLE;
-severity ladder CRITICAL/HIGH/MEDIUM/LOW. Designed gate points exist throughout (the
-August-era "no gate points except REQUEST CHANGES" claim is stale): Phase 1a pre-flight soft
-gate stops on branch-caused failures; Step 7f is MANDATORY human confirmation before posting;
-Spec Review carries per-finding consent gates (issue #777); the pre-flight skill runs
-soft-gate mode. Override carryforward (opsx/spec-review-per-finding-gate, 2026-10-22):
-findings matching a recorded override (same file, same root cause) carry forward as resolved
-across re-run iterations and the overrides array accumulates — otherwise fresh reviewers
-re-report waived findings each iteration and fix+override cycles exhaust the iteration cap
-citing explicitly-waived findings; no-re-ask rules must cover re-run iterations too.
+internal/doctor/checks.go accretes per-tool version vocabularies: parseGoVersion/checkGoVersion, parseVersionParts, parseNodeVersion/checkNodeVersion, parsePodmanVersion/checkPodmanVersion, parseDevPodVersion/checkDevPodVersionMin, and the strict three-part parseExactSemver/parseSemverComponent used by review-plugin runtime checks. When a design doc justifies adding (or rejecting reuse of) a version parser for this package, survey ALL of these vocabularies and name the closest existing implementation in the alternatives analysis — not just the most visible one. The replicator-version-floor change (design D4) rejected reuse by characterizing the package's vocabulary as "major.minor-only" via parseVersionParts, missing the strict three-part parser in the same file, and consequently shipped a second strict three-part parser (parseVersionTriple) with undocumented semantic divergence (leading-zero acceptance, int vs uint32).
 
-### Fix-Loop Convergence
+## review-council-20261016T191154-jay-flowers
 
-Loops converge when each round fixes HIGH+MEDIUM findings in code, defers LOWs to verified-OPEN
-tracked issues carrying concrete fix text, runs the full gate between rounds (make check: 818
-vitest tests, Go -race suites, coverage), and re-derives the diff from the working tree rather
-than reusing the prior round's manifest. Observed on unleash-deterministic-tools (2026-10-16):
-round 1 structural gaps; round 2 byte-level defects invisible to prose review (CRLF in a
-single-byte checkbox flip; staging closure missing three of eight lib modules); round 3
-advisory-only LOWs → APPROVE WITH ADVISORIES. Deferral verification belongs in the
-duplicate-check step: confirm the issue is OPEN and carries each deferred finding with fix
-text, then treat as addressed-by-tracking, not re-raised (#741-#743).
+A retrospective learning that documents an unpinned test gap does not discharge the regression-protection requirement. Observed on the opsx/unleash-deterministic-tools review (PR #745): the change stored four learnings each prescribing a test fix for a gap in that same change — none of the tests landed, and none of the learnings cited a tracking issue. Rule: when a learning says 'add a test that…', the test must land in the same change, or the deferral must be recorded in a verified-open tracking issue cited from the learning. Reviewer check: for every learning prescribing a test, grep the diff for that test; if it is absent and no issue is cited, raise a finding.
 
-Learnings committed after the last fix commit are the next round's defect-observation queue:
-sort the diff's `.uf/dewey/learnings` by created_at relative to fix commits; for each learning
-newer than the last fix, grep the named file for the prescribed state and file a finding when
-absent; older learnings need only a spot check. A learnings-only head commit makes every diff
-learning a fresh queue — disposition by owning domain via tag (uf-workflow-testing → Tester,
-plugin-architecture → Architect, review-council/documentation-gate → Curator) rather than
-out-of-scope findings (PR 745).
+## review-dispatch-20261030T211012-jay-flowers
 
-### Cross-Repo Remediation
+When a spec claims a tool-side read is "bounded by existing caps", verify which code path enforces each cap before accepting the claim: in the review-dispatch plugin the 8 MiB diff cap is a captureReviewDiff write cap on the local-capture path only (.opencode/lib/review-diff.ts), while fetch_pr_review_context persists the complete PR diff with no size cap (base FR-005). Requirements spanning both delivery paths must state the PR-path bound explicitly instead of citing capture-side caps.
 
-Findings whose remediation lives outside the repository — filing a constitution-mandated
-tracking issue in unbound-force/website, commenting on a docs issue — cannot be cleared by
-the review agent or local edits, deadlocking local no-PR councils at REQUEST CHANGES even
-when code passes clean. Convergent pattern (fix-tui-git-output-leak, 2026-10-14, iterations
-1→2→3: 6 findings → 3 → APPROVE WITH ADVISORIES): the parent executes the GitHub actions
-exactly as each finding's remediation text specifies, records resulting URLs/issue numbers
-in-repo (proposal.md Documentation Impact + CHANGELOG entry), re-runs one confirmation
-iteration, and verifies clearance read-only via `gh issue view` — low-risk and unblocking.
+## review-dispatch-20261031T025130-jay-flowers
 
-### Council Value Evidence (Domain-Specific Catches)
+When two code paths must agree on a threshold, hoist both the constant AND the measurement function into one shared pure module. In review-diff-manifest, defining DIFF_THRESHOLD and countDiffLines together in .opencode/lib/review-diff-manifest.ts and importing both into the plugin made the capture-path exceeds_threshold warning fire exactly when manifest delivery engages, eliminating divergence from the legacy split("\n").length count (which counted the trailing empty segment). Boundary tests at exactly 1500/1501 lines pin the shared boundary from both sides. The pattern should extend to MAX_CHUNK_BYTES: interpolate the value into rendered prose (renderDiffManifestSection, tool descriptions) instead of hardcoding "256 KiB" literals so recalibration cannot cause documentation drift.
 
-- Tester: sole dissent on the fix-review-pr-step7-gate spec — HIGH gaps the other four
-  approved past: verification tasks without pass/fail criteria; no task for the
-  zero-findings APPROVE scenario (the reported bug itself).
-- Curator: most actionable verdict on scaffold-dcp-config — missing CHANGELOG entry and docs
-  issue (#503) while five agents APPROVEd with LOWs; verifies claimed issue filings are OPEN.
-- Guard: scaffold-copy desync (`.opencode/commands/` mirrors under `internal/scaffold/assets/`
-  must be updated together; TestEmbeddedAssets_MatchSource caught a dismissed finding in CI);
-  greps ALL constitution sections for stale hero references on removals.
-- Regression tests: 3/5 reviewers independently flagged a bug-fix proposal lacking regression
-  tasks (TC-006); a regression test must reproduce the original failure
-  (`strings.NewReader("y\r")`, not `"y\n")`); coverage claims verified by searching files.
-- Documentation completeness: reliably catches missing CHANGELOG entries, stale AGENTS.md
-  structure comments, and missing content assertions in activation-test branches.
-- Spec/impl traceability: aspirational spec language over a documented simpler trade-off is
-  closed with a code comment citing the design decision; specs state minimal required imports.
+## review-dispatch-20261102T035141-jay-flowers
 
-### Adjacent Review-Workflow Patterns
+Mechanically-verified byte-copies carry zero marginal review signal. In unbound-force, files under internal/scaffold/assets/ are byte-copies of canonical .opencode/ sources, and TestEmbeddedAssets_MatchSource enforces byte-identical parity as a CI gate (a MUST per openspec/changes/fix-ci-embedded-drift). A diff that only syncs these copies is fully verified by the drift gate plus canonical-source review, yet review-dispatch classifies them "standard" and counts their lines toward tier — routine syncs then inflate the review tier (PR #653: 1083 of 1337 diff lines were scaffold syncs, pushing a ~20-meaningful-line change to heavy). When a deterministic test already proves file content, agent re-review of that content is redundant (Constitution Principle VI); classify such mirrors low-signal, and make the change in the single canonical classifier (per the single-classifier principle, see issue #673's extraction direction) rather than a parallel rule.
 
-Triage resolving dependency, parity, and verification questions before the spec produced a
-clean 5/5 APPROVE with zero HIGH/CRITICAL (#295); scaffold-embedded skills are structurally
-guaranteed present, so fallback logic is dual-path burden. Collateral gating in command
-files — one condition gating both framing text and the AskUserQuestion prompt
-(uf.review-pr.md Step 7, #441) — means each conditional block gates exactly its instructions.
-Intent drift: MODIFIED and REMOVED requirements on one file both need tasks; PR-scoped
-checkpoint keying needs `key` in every call; a reversed design decision requires updating
-the proposal. Coverage gates deriving packages from git merge-base pass vacuously on
-uncommitted work; classify by actual purity (internal/artifacts and internal/schemas do
-filesystem I/O: 80% helper scope). Fresh swarm worktrees cannot read untracked spec dirs —
-pass pinned design content verbatim in shared_context, cherry-pick worker branches, run
-scan_conflict_markers.
+## review-dispatch-20261102T035435-jay-flowers
 
-## History
+Classification rules that feed tier or severity routing need per-rule regression tests: one fixture where the rule fires and one near-miss fixture where it must not. In unbound-force's review-dispatch plugin, the security_sensitive term /(^|\/)(cmd|internal)(\/|$)/ flags virtually every Go PR (all business logic lives under internal/), making the flag effectively always-true and the lightweight/standard tiers unreachable — yet the plugin suite never failed, because its only security_sensitive fixture (api/auth.ts) exercises the category route, not the path-segment regex. An over-broad term in a boolean classifier is invisible to line coverage and to outcome assertions that happen to expect true; only a near-miss fixture (e.g. internal/scaffold/assets/x.md must NOT set the flag) makes narrowing or broadening the rule detectable. When triaging or reviewing classifier changes, verify every rule term has a dedicated true-case and false-case fixture before considering the classifier tested.
 
-- May 2026: five-reviewer council; 3/5 independently caught a missing regression-test
-  requirement — the domain-expertise rationale for multi-reviewer review.
-- June 2026: triage-before-spec yields clean 5/5 APPROVE; skills as hard dependencies.
-- August 2026: Adversary, Architect, Guard, SRE, Tester lineup; Tester-only dissent;
-  scaffold-parity and collateral-gating lessons (#441); "no gates beyond REQUEST CHANGES"
-  now stale.
-- October 2 (opsx/review-council-multi-model-fanout): working-tree fallback for local
-  reviews; plugin session-reload requirement; coverage-gate scope classification.
-- October 14-17: fix-loop mechanics codified — parent-executed cross-repo remediation,
-  deferral verification, gate-between-rounds convergence, learnings-as-queue (PR 745).
-- October 22 (issue #777): Spec Review per-finding consent gates and override carryforward.
-- Since: 5 reviewers → 6 review + 3 content-only personas; driver sessions → direct plugin
-  dispatch (/uf.unleash Step 6); per-run timeout 600 → 1200 seconds; parallel cap 4.
+## review-dispatch-20261102T043556-jay-flowers
+
+Schema-layer drift from instruction-layer intent: convention-pack rule IDs were designed (specs/005-the-divisor-architecture research R3) for machine-traceable findings citation and trend analysis, and review-pr-command SC-004 requires findings to cite pack rules — but the review-verdict schema's finding object (both v1.0.0 and v2.0.0: severity/category/description/file/line, additionalProperties:false) never gained a rule reference field, so citation compliance stayed prompt-dependent and unauditable (verified via repo-wide grep: rule_id appears nowhere). Generalizable rule: when a capability is added to reviewer instruction (packs, prompts, commands), mirror it in the artifact schema in the same change, or the capability silently degrades to prose. Design note for the fix: the field must be optional — a required rule_id on LLM-generated findings induces fabricated citations for findings with no rule basis, corrupting the traceability data the field exists to provide; optionality keeps the grounded subset honest and makes absence itself auditable signal. Note also that the top-level convention_pack_used string cannot carry this provenance: directory auto-discovery co-loads every pack into each review prompt, so only the per-finding rule ID (whose prefix maps into the global prefix namespace) identifies which co-loaded pack motivated a finding.
+
+## review-dispatch-20261104T143125-jay-flowers
+
+In the review-dispatch plugin, spec requirement bodies enumerate more fail-closed conditions than their scenario blocks repeat: RD-FR-057's body requires rejection of artifacts over 64 MiB (ARTIFACT_MAX_FILE_BYTES, plugins/review-dispatch/index.ts), but its 'Reader fails closed' scenario lists only no-artifact / unparseable / symlink / schema-failure — so the scenario-first suite added in PR #949 (.opencode/test/read-dispatch-artifact.test.ts) covered every scenario condition and still left the size branch unexercised. Aggregate coverage floors (94% statements, 85% branches in .opencode/vitest.config.ts) cannot surface a single uncovered branch. When testing a bounded reader, derive the test list from the requirement body's full condition enumeration, not from the scenarios. Size-limit branches are cheap to test because the bound is checked on lstat size before readFile: fs.truncate the artifact to bound+1 bytes (sparse) and assert the fail-closed error shape. Recurrence of learning/review-dispatch-coverage-20261009T031707-jay-flowers (build_review_prompts MAX_PROMPT_BYTES), which shows the prior lesson alone did not prevent the pattern.
+
+## review-dispatch-20261104T144148-jay-flowers
+
+Capped-collection regression tests must pin the retention policy, not just cardinality. When a spec FR mandates WHICH N entries survive a cap (e.g., first-512 in collection order), `toHaveLength(N)` plus warning-count assertions cannot distinguish first-N from last-N (`slice(-N)`) or offset-N (`slice(k)`) retention — all keep length N and identical overflow warnings. Pin the policy with boundary content spot checks on the first and last kept entries (`arr[0]` carries the earliest fixture marker, `arr[N-1]` the Nth), on both the retrieval result and the persisted artifact. Give fixtures unique per-index markers so the spot checks are unambiguous. Precedent: .opencode/test/consolidate-dispatch.test.ts run_findings_overflow and consolidated_findings_overflow pin keep-first via `findings[511].description === "Finding 511"` plus first-dropped-absent checks; the RD-FR-054 proposals-overflow test initially omitted them (PR 949 review feedback, thread PRRT_kwDORVoNbc6zVoG8).
+
+## review-verdict-20261102T043550-jay-flowers
+
+Issue #571 triage (Architect persona): the review-verdict schema registry carries TWO versions — schemas/review-verdict/v1.0.0.schema.json and v2.0.0.schema.json — and v2.0.0 is the canonical active one (finalize_review_dispatch emits version-2 decision data; v2 adds INCONCLUSIVE/UNAVAILABLE council verdicts, maxItems bounds, and a shared $defs/finding). Proposals that change the finding shape must target v2.0.0's $defs/finding, where one edit covers both persona_verdicts[].findings and unresolved_findings (v1.0.0 instead duplicates the finding object in two places). Both schema versions set additionalProperties:false on findings, and the same shape is enforced in plugin-side finding contracts (submit_review_findings Zod validation, dispatch finalize payload), so an optional rule_id field must be added at every finding definition in the pipeline or child reviewers cannot emit it end-to-end. Verified supporting fact: every convention-pack rule prefix in the ecosystem is exactly 2 uppercase letters + 3 digits (CS, AP, SC, TC, DR, CP, CI, VB, TD, BA, PR, FA, FT, MP, DE, RV, TA, CR), so the pattern ^[A-Z]{2,3}-[0-9]{3}$ proposed in issue #571 accepts all existing rule IDs.
+
