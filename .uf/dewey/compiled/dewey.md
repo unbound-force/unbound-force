@@ -1,139 +1,42 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:37:43Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - dewey-20260623T123108-yvonne-devlin
-  - dewey-learning-pr-policy-20260930T021034-jay-flowers
-  - dewey-learning-pr-policy-20260930T021037-jay-flowers
-  - dewey-20261014T120910-jay-flowers
-  - dewey-20261014T120914-jay-flowers
-  - dewey-20261014T120918-jay-flowers
-  - dewey-learnings-20261016T161248-jay-flowers
-  - dewey-20261017T142212-jay-flowers
-  - learning-systems-20261019T214834-jay-flowers
+  - determinism-20261104T153529-jay-flowers
+  - determinism-20261104T153536-jay-flowers
+  - determinism-20261104T153538-jay-flowers
+  - review-process-20261030T140016-jay-flowers
+  - session-relocation-20261102T035446-jay-flowers
+  - uf-unleash-20261025T185032-jay-flowers
+  - worktree-isolation-20261102T035439-jay-flowers
 topic: dewey
 ---
 
-# Dewey
+## determinism-20261104T153529-jay-flowers
 
-## Current State (October 2026)
+DE-001 extraction feasibility boundary (PR 949 lesson storage): when a mechanical enumeration loop's terminal calls target a tool on a separate MCP server (dewey_store_learning on the Dewey server), the consuming plugin cannot execute the loop, and the AGENTS.md determinism gate's 'where an executable tool is feasible' qualifier governs — the residual agent-executed loop is an accepted state, not a gate violation. The retirement path is an intent-level batch-store tool on the tool-owning server that takes the proposal array as a validated parameter (one call replacing N), not a partial extraction on the consumer side. Interim resilience must still be prescribed in prose; PR 949's rewritten lesson-storage sections are the precedent: Dewey unavailable -> informational skip with verdict unchanged, artifact read error -> fail closed, empty proposals section -> none submitted, legacy plugin with preview-only proposals -> stranded report, and never store lessons from capped previews or no-provenance retrievals.
 
-Dewey is the knowledge-graph MCP server (sibling repo
-`unbound-force/dewey`) backing the `.uf/dewey/` workspace in each
-hero repo. Architecture: an obsidian-style vault of markdown files
-plus a persistent SQLite store (`graph.db`) that carries pages,
-blocks, links, and embeddings. Learnings are stored twice — as
-durable markdown under `.uf/dewey/learnings/` and as store rows
-with `source_id: "learning"` — which protects them from source
-reindex purges and makes the files a recoverable backup.
+## determinism-20261104T153536-jay-flowers
 
-### Server topology
+DE-001 residuals over MCP-bound tools are governed by the AGENTS.md determinism gate's "where an executable tool is feasible" qualifier. When command prose must orchestrate per-item calls to an MCP-server tool — dewey_store_learning once per lesson proposal across the five lesson-storing commands (uf.review-pr, uf.review-council, uf.triage-issue, uf.address-feedback, uf.unleash Steps 4 and 6) — the review-dispatch plugin cannot collapse the loop into an executable tool, so the prose loop is a legitimately accepted residual, not a DE-001 violation (verified on PR 949 feedback item 12: the architect reviewer rated it LOW, stated extraction is infeasible while Dewey owns the storage tool, and named retirement via a future batch-store tool on the Dewey side). The retirement pattern is an intent-level batch tool on the tool-owning MCP-server side, and feedback-time acceptance should be paired with a durable tracking artifact — the change's documentation-gate issue or a cross-repo follow-up on the tool-owning repository — because the originating issue closes with the fixing PR and the review thread becomes the only remaining record of the retirement path.
 
-In devcontainer environments, `startup.sh` runs
-`dewey serve --http :3333`, which acquires the exclusive SQLite
-lock on `graph.db`. OpenCode's MCP config must therefore use
-`"type": "remote"` (`http://localhost:3333/mcp/`); a `"local"`
-spawn creates a second server that cannot open the persistent
-store and silently falls back to in-memory mode (0 pages).
-Since `opencode.json` is committed, apply this fix locally with
-`git update-index --assume-unchanged`.
+## determinism-20261104T153538-jay-flowers
 
-### Learning lifecycle
+DE-001/DE-005 residuals with infeasible extraction resolve to documented deferral, not prose rewording. The uf.review-* lesson-storage sections prescribe a per-entry dewey_store_learning loop that the determinism pack classifies as mechanical instruction, but extraction is infeasible: the store tool lives on the Dewey MCP server, which the review-dispatch plugin cannot invoke, so the AGENTS.md Determinism gate's 'where an executable tool is feasible' qualifier permits the prose. When a spec requirement (RD-FR-056) prescribes the loop as a MUST, rewording the command prose creates spec-command drift across five commands plus scaffold mirrors with zero determinism gain. The proportionate address-feedback resolution is documenting the accepted residual and its retirement path (a future batch-store tool on the tool-owning Dewey side) in the change record or the review reply — the residual should appear in the change's constitution-alignment record, not only in the review thread.
 
-- **Storage**: `dewey_store_learning` writes the markdown file
-  and the store row. Identity is `{tag}-{YYYYMMDDTHHMMSS}-{author}`.
-- **Deduplication is identity-scoped**: two learnings with
-  near-identical content but different topic tags both persist
-  and fragment semantic search — neither supersedes the other.
-  Before committing a same-session batch, scan for overlapping
-  content regardless of tag; consolidate or explicitly
-  differentiate scopes so a later compile can merge cleanly.
-- **Filing path discipline**: every learning file must land under
-  the canonical `.uf/dewey/learnings/` directory. A misspelled
-  directory (`.uf/dewley/`) silently defeats the learning —
-  orphan re-ingestion only scans the correct path, and learnings
-  are exempt from the drift tests that guard other tool-owned
-  assets. Mechanical check after staging:
-  `git diff --name-only --diff-filter=A | grep '^\.uf/dew'`.
-- **Deletion**: learning pages are read-only to
-  `dewey_delete_page` (they are store-backed, not vault-backed).
-  The correct path is to remove the markdown file and delete the
-  store rows (`pages` cascades `blocks`, `links`, `embeddings`);
-  a vault reload reconciles in-memory state, and learnings
-  re-load from `graph.db` at server startup via
-  `reIngestLearnings`, which also recovers learnings whose store
-  rows are missing.
+## review-process-20261030T140016-jay-flowers
 
-### Compile lifecycle
+Converting review-council advisories into Dewey learnings inside the same PR documents a defect but does not remediate it. Observed in PR #874 (extend-fetch-pr-review-context): a prior council's advisories — including a ~3-line TMPDIR restore fix and a helper extraction into a shared test harness created in that same PR — were each captured as .uf/dewey/learnings files while the defects shipped unfixed, and a follow-up review then had to re-raise them as MEDIUM findings. When the fix is smaller than the learning that records it, apply the fix and keep the learning for the transferable insight only. Reviewers should treat "documented in a learning" as known-but-unresolved, not resolved.
 
-`dewey_compile` (full rebuild) lists all learnings from the
-store, clusters them by tag, wipes `.uf/dewey/compiled/`
-(`os.RemoveAll`) and the compiled source pages, then either
-synthesizes (when an LLM synthesizer is configured via
-`.uf/dewey/config.yaml`) or returns clusters with synthesis
-prompts for agent-performed synthesis. `dewey_store_compiled`
-writes each article: frontmatter (`tier: draft`, `compiled_at`,
-`compiled_by`, `sources`, `topic`) plus the content verbatim.
-Incremental compiles re-compile only affected tags.
+## session-relocation-20261102T035446-jay-flowers
 
-### Promotion discipline
+Triage of unbound-force/unbound-force#645 (RFC: session directory relocation via plugin for worktree isolation): when no public API exists to change an opencode session's project directory, the only viable mechanism is writing to opencode's private SQLite (session.directory — read fresh from the DB on every resume, per the issue's schema inspection). This couples the plugin to an undocumented internal schema: host-app upgrades can break relocation silently. Any implementation spec for this pattern must require: (1) runtime schema verification before the UPDATE, failing closed with an actionable error naming the mismatch; (2) a durable record of the original directory outside the mutated row (anchor file or session metadata) so worktree_move_back and manual recovery survive a half-completed move; (3) DB path resolution at runtime via the host's own CLI (`opencode db path`) instead of hardcoding ~/.local/share/opencode/opencode.db, since XDG_DATA_HOME/OPENCODE_CONFIG_DIR vary; (4) return-instructions restart (Strategy A) over kexec/exec process replacement (Strategy B), which races tool-result persistence. The issue's open questions about project_directory/git_worktree registration and MCP server directory binding are load-bearing — resolve them by prototyping before design freeze. Adjacent prior art in this repo (sandbox persistent-workdir changes) solves the same "OpenCode starts in the wrong directory" class of problem at container spawn time via --workdir/WORKSPACE; it does not cover live session relocation.
 
-Compiled articles are always written at `tier: draft`. The
-`validated` tier is reachable only via explicit `dewey promote`
-after human review — and **promote updates `graph.db` without
-rewriting the durable markdown**. The machine-local graph can
-report `validated` while the committed file still self-describes
-as `draft`. Rules that follow:
+## uf-unleash-20261025T185032-jay-flowers
 
-- Specs and proposals citing a Dewey artifact's trust tier must
-  verify the tier in the artifact's committed frontmatter (the
-  durable, cross-machine source of truth), not the live graph.
-- Calling a draft-tier article `validated` inflates evidence
-  provenance and violates content-pack FA-001 (factual claims
-  verified against actual state).
-- When a promote has genuinely occurred, update the markdown
-  frontmatter in the same change so the artifact remains
-  self-describing (Observable Quality principle).
+In /uf.unleash review-council fix loops, Dewey learnings stored during feedback iterations (after the last fix commit) remain untracked in .uf/dewey/learnings/ and are excluded from the council's diff capture because they sit outside the feature dir — the review context can report a clean tree while workflow learnings sit uncommitted. Before PR creation, run git status on .uf/dewey/learnings/ and stage this change's loop learnings explicitly; uf_finale_stage's stage-all sweeps them as a backstop, but the commit-scope rule calls for explicit staging at each fix commit.
 
-### Integration with repo governance
+## worktree-isolation-20261102T035439-jay-flowers
 
-- Retrospective learnings (`.uf/dewey/learnings/*.md`,
-  `.uf/dewey/compiled/*.md`) satisfy the AGENTS.md documentation
-  assessment gate — but not the issue-filing gate.
-- Learnings produced during a change's workflow are directly
-  related to that change and MUST be included in the feature PR
-  (inline clarification in the Commit scope rule, issue #570).
-- A change's self-authored learnings that document defects in
-  that same change are open fix obligations, not completed
-  knowledge capture: reviewers must treat them as finding
-  evidence and reconcile each one against the change's artifacts
-  before approving. Storing the learning neither files the
-  required issue nor fixes the defect.
+Triage verification of RFC #645 (opencode session relocation via plugin for worktree isolation, unbound-force/unbound-force#645) against the live opencode SQLite database confirmed `session.directory` is text NOT NULL — but revealed stronger coupling than the RFC's plan assumes: `session.project_id` is NOT NULL with an FK to `project(id)` ON DELETE CASCADE, `project.worktree` is NOT NULL, and a `project_directory(project_id, directory, type, strategy)` table exists. An UPDATE of `session.directory` alone leaves the session row inconsistent with its project binding; whether session resume resolves the directory solely from `session.directory` (the RFC's info.ts citation) or through `project_id`/`project.worktree` is the pivotal unknown, elevating the RFC's open question #2 to must-resolve before implementation. Security gaps to carry into the eventual spec: (1) the sketched `UPDATE session SET directory = '<path>' WHERE id = '<sessionID>'` is string-interpolated — the implementation must use parameterized statements (default.md SC-004); (2) the chosen Option 7 plugin writes opencode.db in-process while the server holds the database open — Option 6's verified procedure stops opencode first, so locking/corruption behavior needs explicit analysis (a validated Dewey learning on dewey's graph.db documents a second process opening a SQLite store held by a running server silently degrading); (3) the `name` argument flows into `git worktree add ../worktrees/<name> -b <name>` — needs traversal and shell-metacharacter validation before command construction; (4) the `.opencode_original_dir` anchor file's content becomes `worktree_move_back`'s destination path, so a tampered anchor redirects the session to an arbitrary directory — treat as untrusted input, not trusted state.
 
-### Embeddings
-
-`granite-embedding:30m` via Ollama (Apache 2.0), overridable in
-`.uf/config.yaml` under `embedding.model`. `dewey lint --fix`
-repairs embedding gaps; coverage should be 1.0.
-
-## History
-
-- **2026-06-23**: devcontainer double-server discovery (local vs
-  remote MCP config, exclusive SQLite lock).
-- **2026-09-30**: commit-scope clarification for learnings in
-  feature PRs (issue #570, inline-clause pattern); scaffold
-  drift discipline for uf.unleash.md mirrors.
-- **2026-10-14**: the promote-does-not-rewrite-markdown gotcha
-  (three same-session learnings) — tier verification must read
-  committed frontmatter, and promotion must sync frontmatter.
-- **2026-10-16/17**: identity-scoped dedup fragmentation; the
-  `.uf/dewley/` misspelling that silently dropped a learning
-  from the graph (77 committed, 1 orphaned).
-- **2026-10-19**: self-authored learnings as open-fix
-  obligations (fix-review-dispatch-recovery review).
-- **Compile cycles**: 2026-08-14 (131 learnings across 6 repos,
-  18 articles, claude-opus-4-6 synthesis, all promoted same
-  day); 2026-10-14 mini-cycle (plugin-architecture,
-  token-reduction); 2026-10-25 full rebuild (639 learnings, 205
-  clusters, this article set).
