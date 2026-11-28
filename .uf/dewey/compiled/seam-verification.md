@@ -1,115 +1,72 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:36:45Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - golden-tests-20261020T165718-jay-flowers
-  - golden-tests-20261020T192357-jay-flowers
-  - structural-pinning-20261022T225033-jay-flowers
-  - seam-verification-20261023T162201-jay-flowers
-  - seam-verification-20261023T182909-jay-flowers
-  - seam-verification-20261023T202056-jay-flowers
-  - seam-verification-20261023T202104-jay-flowers
-  - seam-verification-20261023T204416-jay-flowers
-  - seam-verification-20261023T211820-jay-flowers
-  - seam-verification-20261024T150855-jay-flowers
+  - golden-tests-20261031T003550-jay-flowers
+  - golden-tests-20261031T133104-jay-flowers
+  - golden-tests-20261101T234042-jay-flowers
+  - issue-triage-20261102T043840-jay-flowers
+  - seam-verification-20261025T195213-jay-flowers
+  - seam-verification-20261025T203423-jay-flowers
+  - seam-verification-20261101T234033-jay-flowers
+  - seam-verification-20261101T234039-jay-flowers
+  - seam-verification-20261102T045333-jay-flowers
+  - seam-verification-20261104T151636-jay-flowers
+  - seam-verification-20261104T151639-jay-flowers
+  - seam-verification-20261104T151642-jay-flowers
+  - test-quality-20261025T124637-jay-flowers
 topic: seam-verification
 ---
 
-# Seam Verification
+## golden-tests-20261031T003550-jay-flowers
 
-## Current State (October 2026)
+Line-number site labels embedded in golden-test names and census comments (.opencode/test/golden-output-shape.test.ts, e.g. "uf.unleash.md:665") are documentation, not assertions — nothing verifies the cited line against file content, so labels drift silently across changes and the accumulated set can become internally inconsistent. During the forward-aggregate-correlation-id review (2026-10-30), the pre-change label set's shift deltas violated monotonicity: capture_review_diff (uf.unleash.md 539→620, +81) versus parse_tasks (458→924, +466) is impossible for a single file version, proving the old labels mixed refresh epochs. To verify a label refresh, recompute each label from the current file — grep the tool name per command file and compare line numbers — never trust uniform-shift arithmetic over the old set. The forward-aggregate-correlation-id task-3.3 refresh passed this check exactly: every refreshed label matched grep output, including labels in regions the branch never touched (review-council resolve_base_ref truly at 132 against the stale pre-change label 126, plan_review_dispatch at 235, dispatch_review_runs at 260; triage-issue dispatch_review_runs at 238 against stale 263).
 
-### The three DE-007 layers
+## golden-tests-20261031T133104-jay-flowers
 
-DE-007 verification has three named layers: registration surface, documented output shape, and
-round-trips. Seam-verification tasks MUST be scoped from the layer list, never from an assertion
-surface -- a checked checkbox cannot mask an unverified layer (PR #812 task 3.2 marked [x] on
-9-tool registration lists while the golden census stayed at 8 finale sites). Per affected plugin,
-name the concrete suite per layer: registration-surface tests; golden-output-shape for the
-documented shape; round-trip audits, or explicit N/A for read-only tools.
+Golden-label refresh tasks must derive their location set from a fresh repo-wide grep, not from a remembered file list of the test files. In unbound-force, uf.*.md:<line> site labels live in three locations — .opencode/test/golden-output-shape.test.ts, .opencode/test/dispatch-review-runs.test.ts, and openspec/changes/seam-verification/metrics.md (the census that golden-output-shape.test.ts:29-30 declares as its fixture source) — and no CI gate asserts census freshness. The address-feedback-diff-path-producer change refreshed only the test files (test labels 339/363/541/801 vs census 314/338/473/733), and forward-aggregate-correlation-id repeated the miss across all five edited commands, diverging every refreshed row from the census. Refresh scope: rg 'uf\.[a-z-]+\.md:[0-9]' across .opencode, openspec/, docs/, and .uf/, then reconcile every location against the command files themselves (the source of truth), not against the other label files.
 
-### Census discipline
+## golden-tests-20261101T234042-jay-flowers
 
-Adding a documented tool-call site is a census event: refresh census counts/anchors in ALL THREE
-label locations -- golden suite, sibling suites (dispatch-review-runs.test.ts), and the metrics.md
-site registry (fixture inventory, exclusion record, per-command counts, task-2.2 attribution) --
-in the same commit. Hard-coded `uf.*.md:<line>` labels live in all three; grep the repo for
-`<command-file>.md:` after any line-shifting edit. A census header and the anchors beneath it are
-one unit; anchors are labels, not assertions, so off-by-7 refresh errors pass the full suite.
+Census-drift verification in the golden-output-shape suite must count executable test content, not prose banners, and must check for sites the registry itself never counted. Triaging issue #823 (2026-11-01) showed the drift runs one site deeper than reported: the review-dispatch describe title ("15 documented sites", .opencode/test/golden-output-shape.test.ts:1112) matches the block's actual 15 site tests — 7 plan_review_dispatch, 3 consolidate_dispatch, 2 finalize_review_dispatch, acquire_sibling_evidence, prepare_lesson_learning, plus capture_review_diff [uf.unleash.md:620] — so the "14" section banner (line 1036) and the file-header attribution (line 60, whose tool enumeration omits capture_review_diff) are the stale labels. capture_review_diff is also absent from metrics.md's 47-site fixture inventory (uf.unleash.md is counted at 18 sites without it), so the mechanically recounted total is likely 49, not the golden header's 48: the fix cannot land on either 47 or 48 and must decide capture_review_diff's census status under the task-2.1 inclusion rule, refreshing the per-command counts in the same commit.
 
-Golden sites must pin variant-specific depth: for multi-variant rendered-output tools
-(format_unleash_exit, eight exit variants), parametrize the EXPECTED output, not just the inputs,
-and assert at least one variant-specific marker per case; skeleton-only assertions leave the
-variant-selection seam unpinned while registration, envelope, and lib-level tests stay green. To
-check a coverage claim, diff it against the covering suite's self-reported coverage first -- two
-independently authored records; divergence already corroborates the finding.
+## issue-triage-20261102T043840-jay-flowers
 
-Current census: the golden suite covers 44 of 48 documented sites; the 4 dispatch_review_runs
-sites are instead pinned per-input-variant in dispatch-review-runs.test.ts; the uf-finale
-registry counts 9 documented sites.
+Prose→tool migration seam gap (unbound-force issue #581): when /uf.triage-issue's assessment extraction moved into the read_assessment_fields tool, the tool's Zod schemas carried only the Constitution V length bounds (category z.string().min(1).max(128), objectivity z.string().max(64)) — the documented category/objectivity taxonomy enums were NOT enforced at the tool layer. Out-of-taxonomy values (category "improvement" or "release-pipeline", objectivity "high") pass tool validation and reach Phase 3.3's specificity hierarchy, the 4.2 label mapping, and the schema-validated artifact, none of which define a path for them. Lesson: when extracting a procedure to a tool (DE-001/DE-007 seam verification), audit the full prose contract, not just safety bounds — a tool that validates less than the prose it replaced leaves consuming decision points with undefined inputs. Recovery design per the issue: one corrective re-prompt carrying the validation failure and the permitted values (instructing the agent to retain its substantive reasoning), failure recorded only if the retry also fails, strict final schema preserved, separated counts (contacted/responded/schema_valid/corrected/failed), raw invalid responses kept in artifact provenance, and no silent normalization of subsystem/domain labels onto taxonomy values.
 
-### Registry-driven coverage
+## seam-verification-20261025T195213-jay-flowers
 
-Registry-driven suites (registration-surface.test.ts iterates the live registry) auto-cover new
-tools; enumeration-driven suites (terminal-write hygiene, terminal-output pinning, per-tool
-error-code tests) silently miss them because their individual cases still pass. Enumerate gaps by
-grepping a sibling tool's name across the test directory: any suite naming the sibling but not
-the new tool is the gap.
+Insertions in a command markdown file shift every [command.md:NNN] documented-site annotation in the golden-output-shape registry for sites after the edit point, and a partial rename pass leaves the registry internally inconsistent while the suite stays green — the census comment and the nearby shifted test names get updated, but enumeration-driven test names further down silently keep the pre-shift line number, because the annotations are display labels, not assertions. Verified on fix-push-state-catch-to-zero (unbound-force/unbound-force quick branch, council iteration 2, 2026-10-25): an 8-line PUSH_SYNC_COUNT section inserted at uf.finale.md:174 shifted four documented sites by +8; the rename pass updated pr_context (204→212), create_pr (262→270), and ci_poll (270→278) but missed return_to_main — golden-output-shape.test.ts:1020 still reads [uf.finale.md:349] while the registry comment (line 59) and the actual command file both say 357. Extends seam-verification-20261023T211820 (enumeration-driven suites silently miss new tools) to line-shift renames: partially-updated enumerations pass. Recipe: after any command-file line insertion or deletion, grep the golden test file for that command's `.md:` annotations and verify each against the grep-verified actual line of its documented site in the command file; a comment/test-name disagreement is the tell.
 
-### Consumption-side wiring
+## seam-verification-20261025T203423-jay-flowers
 
-Failure-envelope hardening must wire the consumption side -- command branch + scaffold mirror +
-spec scenario -- in the same increment; an emitted-but-unconsumed code is an incomplete fix, not
-a defensive improvement. BASE_SYNC_COUNT is now consumed in uf.finale.md section 4. Grep the
-consuming command file and spec for the tool's existing failure codes and extend every branch
-list in the same edit.
+Golden-output-shape documented-site annotations — the census comment's command:line pairs and the [command.md:NNN] segments inside test names — are display labels, not assertions, so partial rename passes stay green. This failure mode has now recurred twice: PR 812 (census header corrected, three test-name anchors off by 7, stale site-count banner) and PR 829 fix-push-state-catch-to-zero (an 8-line uf.finale.md insertion shifted four sites; the pass updated three labels plus the census comment but missed uf_finale_return_to_main, leaving test label [uf.finale.md:349] contradicting the comment's 357 and the actual file). Manual grep recipes are enumeration-fragile — the recipe recorded after PR 812 was not applied on PR 829. Deterministic fix per Constitution Principle VI: extract an executable consistency check — a test that parses the census comment's command:line pairs and every [command.md:NNN] label in the suite's test names, then asserts each cited line against the grep-verified actual line of the documented site in the command file (census header and the anchors beneath it treated as one unit that must agree). That converts label drift from a silently-passing manual-pass dependency into a CI failure.
 
-### Value-invariant validation
+## seam-verification-20261101T234033-jay-flowers
 
-A documented value invariant ("behindBy decides the gate and MUST NOT silently read as 0") must
-be validated across the full production chain -- exec throw, parse, coercion, default; coercion
-fallbacks convert unparseable-but-successful output into the sentinel value, silently
-suppressing the gate the envelope protects.
+Census-drift triage (unbound-force issue #823): when the three documented-site census records disagree — golden census comment 14 vs describe label 15 vs metrics.md registry 47 vs suite header 48 — arbitrate from the command files, never from any of the disagreeing records. The describe label matched reality: the golden review-dispatch section tests 15 sites because capture_review_diff [uf.unleash.md:620] has a golden test (golden-output-shape.test.ts line 1386) that neither the census comment's 14-site enumeration nor the metrics.md registry (47 total; uf.unleash.md counted at 18, excluding capture_review_diff) records — coverage ran ahead of the census of record. The drift also exceeded the issue's two cited numbers: metrics.md's registered-tool attribution says uf-finale 8 sites vs the suite's 9-site uf-finale section, and its drift baseline says the suite "covers the other 43" vs the header's "44 of the 48". A census recount must therefore sweep every count in all three locations (per-plugin attribution, per-command-file totals, discovered/pinned/uncovered line, suite header, census comments, describe labels), not just the pair a report cites, and land them in one commit per the census discipline.
 
-### Open gaps
+## seam-verification-20261101T234039-jay-flowers
 
-- parseInt(x, 10) || 0 coercion at uf-finale/index.ts:312/314 (and 379/385) silently suppresses
-  the sync gate the BASE_SYNC_COUNT envelope protects -- STILL OPEN (LOW; real git makes the
-  path near-impossible since rev-list --count always emits an integer). Fix shape: a
-  Number.isFinite check routing parse failures to the same failure code.
-- Live drift: golden-output-shape.test.ts internally disagrees (line 1036 "14 documented sites"
-  vs line 1112 "(15 documented sites)"); metrics.md says 47/47/0 while the golden header
-  counts 48.
+A census-count disagreement between two records is resolved by enumerating the sites each count was computed against, never by choosing between the printed numbers — disagreeing counts usually reflect different site sets, not typos. Verified while triaging unbound-force issue #823 (2026-11-01): golden-output-shape.test.ts:1036 says "review-dispatch registry -- 14 documented sites" while the describe at :1112 says "(15 documented sites)"; enumerating the registry's site labels yields exactly 15 — the header-listed 14 plus capture_review_diff [uf.unleash.md:620], a site absent from the per-plugin header comment, from the "44 of the 48" coverage arithmetic, and from the metrics.md census entirely. The 47-vs-48 drift has the same shape: metrics.md's 47 predates uf_finale_base_state (uf.finale.md:132) and fetch_pr_review_context (uf.address-feedback.md:172), both documented after the task-2.1 census without a census event. When sites ship without census events, the recounted total exceeds both printed numbers — rebuild counts from grep-enumerated ground truth (sites and label anchors across golden suite, sibling suites, and the registry) and land all corrections in one commit.
 
-## History
+## seam-verification-20261102T045333-jay-flowers
 
-- 2026-10-20: golden-suite depth audit found 8 of 43 sites pinned at skeleton-only depth. PR 783
-  divergence: metrics.md claimed 47/47/0 while the golden header said "43 of the 47 documented
-  sites", the four dispatch_review_runs sites deferred to a single #735 golden test exercising
-  only the triage-mode input variant.
-- 2026-10-22 (issue #777, spec-review-per-finding-gate): derive structural pin lists
-  scenario-by-scenario from the spec's MUST sentences and THEN clauses, not the design's feature
-  inventory -- FR-001's visibility directive (finding text printed above the question tool) went
-  unpinned; anything unmapped is a coverage gap by construction.
-- 2026-10-23, PR #812 gap-closure iterations (rebase-upstream-before-push): uf_finale_base_state
-  shipped documented at uf.finale.md:132 and unit-tested, but the golden suite stayed at 8
-  finale sites -- factory unit tests skip the registry-path execution (loadRegistry + mockGit)
-  that DE-007 Layer 2 verifies -- and task 3.2's registration-list completion left the census at
-  8. Iteration 2 added the golden site test; council iteration 3 found the terminal-write
-  regression suite still pinning 8 of 9 tools (plugin-terminal-hygiene invariant unpinned for
-  the new tool's five exec calls); the follow-up closed finale coverage to 9 of 9. Fix commits
-  added defects: an anchor refresh wrote three test-name anchors off by 7 lines and left a stale
-  "8 documented sites" banner above a describe renamed to 9; a ~42-line label drift had
-  accumulated in test labels and registry refs before address-feedback-diff-path-producer fixed
-  only the test files. Commit 8359baa added the retryable BASE_SYNC_COUNT envelope with unit
-  tests, but /uf.finale step 4 branched only on BASE_SYNC_FETCH and the finale-base-sync spec's
-  only failure scenario was "Fetch fails offline" -- the code fell through to the generic "if
-  any step fails, stop" guardrail, blocking the finale on a freshness check that step says must
-  never block.
-- 2026-10-24: value-invariant finding -- the parse step coerced NaN to 0 via `|| 0`, so
-  zero-exit garbage output would present behindBy: 0 and skip the sync gate, the exact
-  silent-zero the code comment forbids.
-- 2026-10-25 audit: BASE_SYNC_COUNT now consumed in uf.finale.md section 4; census recorded at
-  44 of 48 with dispatch_review_runs pinned per-input-variant; parseInt coercion still open,
-  with residual count drift between the golden file's own labels and metrics.md.
+When refreshing a documented-site inventory in a golden test (e.g., .opencode/test/golden-output-shape.test.ts), reconcile every count in the file — the top-level coverage claim, the per-plugin enumeration, and the describe-block title — against what the suite actually exercises, not just the lines naming changed sites. Partial refreshes leave pre-existing omissions surviving beneath a task completion that claims the inventory "stays exhaustive": in review-pr-consolidate-dispatch, the review-dispatch describe block exercises 15 sites (including capture_review_diff at uf.unleash.md:620, tested at line 1386) while the header enumerates 14 and the top-level claim says 44 of 48, an internally inconsistent state no failing test surfaces because the describe title (15) and the header (14) never get cross-checked.
+
+## seam-verification-20261104T151636-jay-flowers
+
+A strict-schema reader verified only against hand-built fixture envelopes is not pinned to the production writer: two green suites — reader tests on hand-built envelopes plus writer tests asserting persisted fields through a raw JSON.parse helper — can coexist with a broken writer→reader contract, because the raw-parse helper bypasses the reader's strict validation and the hand-built envelope is a subset of the writer's real envelope. Verified on unbound-force PR 949 (read-dispatch-artifact.test.ts vs consolidate-dispatch.test.ts, reviewer feedback thread PRRT_kwDORVoNbc6zVoHJ): DE-007's write→read round-trip was the only one of the three seam layers absent from the increment. Recipe: for every new consumer of a persisted artifact, add one test that goes through the production writer (e.g., the consolidate/finalize tool with provenance into a scratch root) and then the production reader, asserting the sections consumers depend on. Field-level assertions through a raw-parse helper are write-path verification, not round-trip verification — and a tasks.md seam-verification task scoped by assertion surface ('with tests') instead of DE-007's three named layers lets the checkbox read [x] while the round-trip layer stays missing.
+
+## seam-verification-20261104T151639-jay-flowers
+
+A new consumer-reader tool over a producer-persisted artifact needs its own write→read round-trip test even when the payload contract is compile-time shared. PR 949's read_dispatch_artifact (unbound-force/unbound-force) validated payloads with the same zod schema its finalizer uses, yet shipped with only compositional coverage: reader tests hand-built minimal envelopes (omitting the production envelope's version/timestamp/schema_version/context) and writer tests parsed persisted bytes with a bare JSON.parse helper, while the only existing round-trip (finalize → parseReviewDispatchArtifact) pinned the resume consumer's lenient field subset — so persisted-bytes → strict-schema validation, the section service over real writer output, and the duplicated `<correlation_id>.json` filename convention had zero connecting coverage. Recipe: for every new reader over a persisted artifact, add one connecting test that drives the production writer (consolidate/finalize with provenance into a scratch root) and reads back through the production reader, asserting the served sections; and derive the increment's tasks.md seam-verification task from DE-007's three named layers (registration surface, documented output shape, round-trips) so a checked checkbox cannot mask an unverified layer.
+
+## seam-verification-20261104T151642-jay-flowers
+
+A reader tool added over an existing persisted artifact format needs a production writer→reader round-trip test (determinism pack DE-007 layer 3); compositional fixtures on each side do not close the seam. Hand-built envelope fixtures in the reader's tests plus a raw readFile+JSON.parse helper in the writer's tests both stay green when the envelope contract between production writer and production reader drifts (artifact_type value, filename convention, envelope keys only the writer emits) — payload-level drift is caught only when both sides share the payload schema, which masks the envelope-wrapper gap. The pattern: persist through the production writer in a scratch root, read back through the production reader, and assert the sections consumers depend on. The seam-verification change's "Dispatch artifact parse round-trip" scenario (finalize_review_dispatch → consumer parser) is the shipped precedent; PR 949's read_dispatch_artifact initially shipped with only compositional coverage, caught as review feedback.
+
+## test-quality-20261025T124637-jay-flowers
+
+Recurrence of the span-pin site-ambiguity trap (PR 815; extends learning/test-quality-20261024T160650-jay-flowers): the subtest 'blocking gates run the build/test fix loop before exiting' pinned the bare phrase 'build/test fix loop' over the Step 5 span while the feature is wired at two gates inside that span (quick-tier pre-flight ~uf.unleash.md:781, phase checkpoint ~:1170) — deleting the phase-checkpoint wiring, including the new checkpoint green-supersession semantics, leaves the suite green. Pre-flight check that prevents this: before adding a span pin, count case-sensitive occurrences of the exact pinned phrase inside the extracted span (grep the phrase against the command file and map hits to the span boundaries). If the count is greater than 1, the pin is site-ambiguous — replace it with one distinct phrase per wiring site. Ready-made anchors are the template's distinguishing parentheticals: 'build/test fix loop (defined below' for the quick gate, 'build/test fix loop (above)' for the phase checkpoint, 'build/test fix loop (defined in Step 5)' for Step 6. Nearby non-matches also matter: the capitalized loop-definition header ('Build/test fix loop') and hyphenated line-split mentions ('build/test fix-loop call') silently dodge a lowercase pin, so grepping the exact pinned string is the only reliable census.
+
