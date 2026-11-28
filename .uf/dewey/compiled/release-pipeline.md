@@ -1,79 +1,22 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:41:23Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - ci-1
+  - ci-integration-20261019T134427-jay-flowers
+  - ci-workflows-20261019T134431-jay-flowers
+  - review-dispatch-20261031T003537-jay-flowers
 topic: release-pipeline
 ---
 
-# Release Pipeline: Cross-Repo Patterns
+## ci-integration-20261019T134427-jay-flowers
 
-## Current State (October 2026)
+When consuming a sibling repo's reusable GitHub Actions workflow, pin it by the full 40-char merge-commit SHA per org constitution Principle V — even when the publisher's own consumer docs recommend pinning to a release tag (gaze's ci-integration guide suggests tag pins; tags are mutable and constitutionally insufficient, and the org constitution supersedes hero-repo docs on conflict). Record the provenance in the consuming change's design.md: the source PR number, the merge SHA, and a verification run ID (gaze-ai-report: PR #300, SHA c133b118..., verified by gaze run 39239267809). This satisfies CI-002 authoring-time verification without API access at review time. Repo precedent (openspec/specs/ci "Reusable Workflow Pinning") further expects such SHAs to be managed by dependabot's github-actions ecosystem, which updates reusable workflow `uses:` refs the same as action pins. Add a version comment when a tagged release containing the workflow becomes available (e.g. `# v2.3.0`) — a comment-only refinement that does not move the pin.
 
-All four repos (dewey, gaze, replicator, unbound-force) ship a
-`.github/workflows/release.yml` triggered via
-`workflow_dispatch` that delegates preflight validation and
-GoReleaser execution to SHA-pinned complytime/org-infra
-reusable workflows (`reusable_release_preflight.yml`,
-`reusable_release_goreleaser.yml`; gaze/dewey at v0.7.1,
-replicator/unbound-force at v0.8.0). Preflight validates semver
-format, tag uniqueness with re-run resilience, semver ordering,
-CI check status, and unreleased commits before creating an
-annotated tag. Current line counts: dewey 317, replicator 283,
-gaze 372, unbound-force 399. `council-review-action/`
-(composite GitHub Action in unbound-force) remains the standing
-precedent for cross-repo extraction; replicator's extracted
-Homebrew cask patch script followed it.
+## ci-workflows-20261019T134431-jay-flowers
 
-### Tag Input and env Binding Discipline
+When consuming a cross-repo reusable GitHub Actions workflow whose release tag does not exist yet, pin by the verified merge SHA and record verification evidence in the change's design doc (upstream PR number plus the first post-merge run ID that exercised the full path); defer the CI-003 version comment until the first release tag ships, then add the tag as a trailing comment without moving the SHA. Also plan a post-merge verification task for the first run on the target branch, because skip-on-missing-secret reusable workflows can leave a newly added CI gate silently inert when an org secret is not scoped to the consuming repo. Verified in unbound-force PR #752 consuming unbound-force/gaze reusable_gaze_ai_report.yml@c133b1180f26bf0b2ae433d22f6c7adf9fbff992 (gaze PR #300, dogfood run 39239267809).
 
-Under `workflow_dispatch`, `GITHUB_REF_NAME` is the branch
-name, not the tag, so scripts MUST take the release tag from
-`inputs.tag`. unbound-force passes `tag: ${{ inputs.tag }}` via
-`with:` (release.yml:49) and binds shell-consumed values
-through `env:` blocks (`RELEASE_TAG`, `GH_TOKEN`;
-release.yml:115, 223). No `${{ }}` interpolation inside `run:`
-blocks: inline interpolation of `github.ref`/inputs permits
-shell injection (Adversary agent finding); `env:` binding is
-the standing rule.
+## review-dispatch-20261031T003537-jay-flowers
 
-### Checks API Names
+Spec-scenario to test-lock traceability: the forward-aggregate-correlation-id change (issue #872; reviewed 2026-10-30) locked every RD-CF-001 scenario (four behavioral cross-session tests at .opencode/test/dispatch-review-runs.test.ts:826-1026 plus two Go phrase-contract locks in internal/scaffold/command_contract_test.go), RD-CF-003 (registration-surface schema lock, .opencode/test/registration-surface.test.ts:223-289), and RD-CF-002's mirror-identity scenario (pre-existing scaffold drift tests) — but RD-CF-002's 'Description carries forwarding guidance' scenario shipped with no lock. Root cause: design D7 enumerated locks by mechanism (suite / schema lock / phrase contracts / label refresh) rather than by scenario, so one scenario fell through every lock's scope. The sentence is deletable from both the plugin source and its scaffold mirror with every test green: drift tests prove only mirror==source, the registration-surface loop checks only typeof description === 'string', and the phrase contracts read command files. The codebase already had the fix pattern — tool-description content locks via expect(toolDef.description).toContain(...): dispatch-review-runs.test.ts:186, dispatch-agent-run.test.ts:1211, sibling-evidence.test.ts:218, invoke-agent.test.ts:507. Pattern: when a change ships a spec delta, enumerate every scenario per requirement and map each to a concrete lock (or a recorded, justified exemption) before declaring the test strategy complete; tool-surface prose contracts close with a one-line toContain on the registered description.
 
-The Checks API `check_name` equals the job's `name:` field
-(falling back to the job key). `ci_checks` lists passed to
-preflight MUST use API-visible names: unbound-force
-release.yml:52 lists "Build and Test" and "Plugin Tests",
-matching the `name:` fields in ci_local.yml (:27, :71), not the
-`build-and-test`/`plugin-tests` job keys.
-
-### Branch Validation Gap
-
-Feature-branch release rejection is currently implemented only
-in dewey (release.yml:43-53, `validate-branch` job requiring
-`refs/heads/main`). The replicator spec for this remains
-unarchived; gaze, replicator, and unbound-force rely on
-operator discipline plus preflight CI checks on HEAD.
-
-## History
-
-- **Shared awk url/sha256 ordering bug (RESOLVED)**: a
-  checksum-patching awk script was once copied verbatim across
-  all four repos and assumed `url` precedes `sha256` in cask
-  output; GoReleaser version changes broke that ordering. All
-  four repos are now order-agnostic: unbound-force since Oct 7
-  (720b9da), dewey via `/on_macos/,/on_linux/` range matching,
-  gaze via an order-agnostic variant, and replicator via an
-  extracted, tested `.github/scripts/patch-homebrew-cask.sh`
-  with `patch-homebrew-cask_test.sh` covering reorder cases —
-  fully implementing the original simultaneous-fix
-  recommendation.
-- **Script duplication (largely resolved)**: 4 verbatim copies
-  became 3 divergent local variants + 1 extracted tested script.
-- **workflow_dispatch migration**: moving off `push.tags`
-  changed `GITHUB_REF_NAME` from tag to branch name, forcing
-  the inputs.tag/env: discipline above.
-- **Tag idempotency**: preflight re-runs must exclude the
-  release tag from duplicate detection; now owned by org-infra.
-- Source learnings: dewey release-pipeline (2), dewey
-  release-workflow (3), replicator ci-release-preflight (3).
