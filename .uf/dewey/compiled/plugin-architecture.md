@@ -1,141 +1,32 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:32:58Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - plugin-scaffold-20261007T185850-jay-flowers
-  - opencode-plugins-20261008T223708-jay-flowers
-  - typescript-immutability-20261012T005044-jay-flowers
-  - typescript-immutability-20261012T005400-jay-flowers
-  - typescript-immutability-20261012T011814-jay-flowers
-  - plugin-architecture-20261012T160738-jay-flowers
-  - plugin-architecture-20261012T173159-jay-flowers
-  - plugin-architecture-20261013T021611-jay-flowers
-  - opencode-plugins-20261014T165544-jay-flowers
-  - opencode-plugins-20261014T184609-jay-flowers
-  - opencode-plugin-sdk-20261015T234420-jay-flowers
-  - opencode-plugins-20261016T132709-jay-flowers
-  - plugin-architecture-20261016T135615-jay-flowers
-  - plugin-activation-20261016T152641-jay-flowers
-  - plugin-staging-20261016T162806-jay-flowers
-  - plugin-staging-20261016T223739-jay-flowers
-  - plugin-architecture-20261017T123523-jay-flowers
-  - plugin-activation-20261017T145231-jay-flowers
-  - plugin-architecture-20261017T181137-jay-flowers
-  - plugin-architecture-20261020T172441-jay-flowers
-  - plugin-architecture-20261022T212018-jay-flowers
+  - opencode-plugins-20261103T164609-jay-flowers
+  - plugin-extraction-20261102T015044-jay-flowers
+  - plugin-tooling-20261030T140011-jay-flowers
+  - tolerant-gh-runner-20261102T230744-jay-flowers
+  - tool-input-validation-20261103T164606-jay-flowers
 topic: plugin-architecture
 ---
 
-# Plugin Architecture
+## opencode-plugins-20261103T164609-jay-flowers
 
-## Current State (October 2026)
+The OpenCode plugin host does not enforce a tool's declared zod `args` shape before `execute()` runs — the declaration is documentation-grade for object-valued args. An arg that execute() destructures (e.g., the uf-workflow checkpoint tool's `phase`) must be re-validated inside execute through the plugin's shared `parseToolInput` seam; otherwise malformed input such as a bare `phase: 5` surfaces as downstream type garbage (`requires step "implement-phase-undefined"`) instead of a shape-naming `INVALID_INPUT` error.
 
-### Factory & DI Conventions
+## plugin-extraction-20261102T015044-jay-flowers
 
-- Tool factories follow `export function createXxxTool(exec: GitExec, cwd: string)` returning
-  `tool({...})` — ~30 in uf-workflow, more in uf-finale; injection enables hermetic testing
-  with mock executors and temp directories. `GitExec` is the args-array
-  `(args: string[], cwd: string) => string` via `execFileSync`, no shell.
-- `tool()` returns a complex framework-defined generic type; explicit return-type annotation
-  is impractical, so inference is the sanctioned convention (CS-005 exception).
-- The SDK recognizes only the `args` key (zod ZodRawShape); a `parameters` key is silently
-  ignored — empty schemas, stripped runtime arguments. New tools MUST declare zod `args:`;
-  parameterless tools omit the key; parameters arriving empty indicate wrong declaration style.
-- Handler output must flow through the structured JSON result envelope — never
-  `console.log`/`console.error`: handlers run in the opencode server process sharing the
-  TUI's alternate-screen terminal; subprocess stdio piped and captured, never inherited.
-- TypeScript immutability: prefer readonly/frozen inputs in tool schemas; extend factories
-  (e.g., `makeProvenance()` for `InvocationProvenance`) to accept new fields rather than
-  mutating readonly fields post-construction — TS readonly is compile-time only.
-- Extract per-tool validation glue at the third verbatim copy (CS-004 threshold);
-  `resolveRepoRelative` (repo-relative traversal-failure envelope) is the precedent —
-  grep new sibling factories for the shared failure-message prefix.
+Plugin module extraction in unbound-force (verified while triaging #741, uf-workflow index decomposition): extracting cohesive modules from .opencode/plugins/*/index.ts into .opencode/lib/ follows the shipped 12-module lib precedent (branch-classification.ts, review-dispatch-artifact.ts, uf-workflow-types.ts, ...) and carries four per-extraction obligations the implementing change must hold: (1) a byte-identical scaffold mirror under internal/scaffold/assets/opencode/ (lib/ and plugins/ subtrees) enforced by scaffold_test.go drift detection; (2) registration in plugin_activation.go where applicable; (3) the 94% statements coverage floor on the .opencode/ vitest suite (governance-controlled); (4) an OpenSpec change, since moving code between modules requires a spec workflow per AGENTS.md. Refactor follow-up issues that cite provenance (review-council run ID + dispatch correlation ID), quantify structure claims (line counts, named symbols), and name the target extraction pattern triage as objectively VALID — every #741 claim verified at triage time (5,402-line index.ts, 27 tool({ registration sites, all named parser/artifact symbols present). Adjacent-scope issues targeting different files (#769, review-dispatch test helpers) are related, not duplicates; coordinate .opencode/lib/ module boundaries when both land.
 
-### Shared Library & Envelope Types
+## plugin-tooling-20261030T140011-jay-flowers
 
-- Shared envelope types (`ToolSuccess`/`ToolFailure`/`ToolResult`) live in
-  `.opencode/lib/uf-workflow-types.ts`, re-exported from the uf-workflow and uf-finale
-  barrels; invoke-agent and review-dispatch do not re-export them.
-- Enriching a success envelope moves three documentation surfaces together: the factory's
-  `description` string (machine-facing API doc), command templates under
-  `.opencode/commands/` plus their scaffold mirrors, and unit tests asserting the field.
+In a repo whose plugin source carries a byte-identical scaffold mirror, every duplication is doubled: a 3-copy prologue in .opencode/plugins/review-dispatch/index.ts is 6 copies once the internal/scaffold/assets mirror is counted, so DRY thresholds are effectively crossed earlier than they appear. When a change both extracts shared helpers (citing the DRY convention pack) and simultaneously adds new verbatim copies elsewhere in the same file, audit the change's TOTAL new-duplication footprint — planned consolidations and unplanned copies routinely co-occur. Review signal: "Mirrors X" comments in newly added code mark duplication debt, not exemption from it; count call sites of any copied block over ~10 lines, including mirror copies, before approving.
 
-### Plugin Split
+## tolerant-gh-runner-20261102T230744-jay-flowers
 
-- Shared primitives live in uf-workflow (git ops, model normalization, slug sanitization);
-  command-specific composites in uf-finale (startup, stage, PR context, CI poll); both re-export.
-- The uf.finale command template dropped 1,104 -> 333 lines (~70%) at extraction while
-  preserving all LLM decision points; it has since regrown to 391 lines (base-sync step).
-- `uf-workflow/index.ts` is now 4,902 lines — it grew rather than split, so the
-  mirror-sync constraints below remain live.
+The durable pattern for consuming external-CLI JSON in OpenCode plugins (established by review-dispatch's runGhCommandTolerant and replicated for uf_finale_ci_poll on branch opsx/fix-uf-finale-ci-poll-gh-schema, 2026-11-02): invoke through an argument-array Bun.spawn runner with a per-invocation AbortSignal timeout that resolves {stdout, stderr, exitCode} without throwing; treat stdout that parses as a JSON array as authoritative data on ANY exit code; detect terminal shapes via narrow stderr markers pinned to the verified CLI version (gh's "no checks reported" for checkless PRs; "could not resolve to a PullRequest" for unresolvable PRs — deliberately NOT the looser prior-art alternation /not found|no pull request|could not find|.../, which misclassifies unrelated not-found stderrs such as HTTP 404 resource errors as non-retryable PR_NOT_FOUND and suppresses poll-loop retries); classify from the CLI's authoritative vocabulary field (bucket) with unknown values fail-closed as failed and surfaced verbatim so vocabulary drift is visible instead of burning a poll timeout; and preserve the tool's output contract by mapping wire fields onto the existing shape (conclusion sourced from state, url from link) so downstream consumers and golden-shape tests stay untouched. When this helper family is copied module-locally between plugins, both copies carry twin-pointer JSDoc naming each other with an extraction trigger ("a third consumer MUST trigger extraction into .opencode/lib/"), and the scaffold twins under internal/scaffold/assets/opencode/plugins/ are synced byte-identical (verified with diff).
 
-### Dependency Pins
+## tool-input-validation-20261103T164606-jay-flowers
 
-- `.opencode/package.json` pins @opencode-ai/plugin 1.19.0, zod 4.6.6 (with a zod
-  override at 4.6.6 forcing nested copies); vitest 5.0.3 stays in this repo's
-  devDependencies only — the scaffolded mirror ships none (lockless install, D2a).
-- Four plugins are registered in `opencode.json` (invoke-agent, review-dispatch, uf-workflow,
-  uf-finale); registration is by directory, so `index.ts` must remain the barrel entry point.
+OpenCode plugin hosts do not enforce a tool's declared Zod arg shape before execute runs: structurally invalid arguments (e.g., checkpoint `phase: 5` where an object {number, verdict, inventory} is declared) reach execute and surface as misleading derived values ("requires step implement-phase-undefined", issue #936). Fix pattern: extract the arg schema as one shared constant, re-validate inside execute through the plugin's parseToolInput helper, and return INVALID_INPUT naming the expected shape. The declaration alone cannot catch it; the runtime re-check is the contract.
 
-### Cross-Plugin Contracts
-
-- Filesystem/state contracts between plugins (one writes under `.uf/`, another reads) belong in
-  `.opencode/lib/` shared modules — single-sourced path constants, type discriminators, typed
-  accessors — drift-test-pinned; precedents: `uf-workflow-types.ts`, `branch-classification.ts`.
-- Duplicated contracts fail open silently: a producer-side relocation or envelope change
-  makes the consumer report "not done" with no error, re-running expensive workflows (full
-  review councils); register consumers in the artifact-type registry (schemas/README.md).
-- OPEN — progress-state pair: uf-workflow writes `.uf/progress/<sanitized-branch>/uf.unleash.json`
-  while uf-finale independently reconstructs the path and re-implements the
-  completed_steps / positive-integer guards (uf-finale/index.ts:560); test-pinned
-  end-to-end (issue #707 precedent), but the shared-module extraction has not happened.
-- When an extraction touches scaffold mirrors, live and mirrored copies must remain
-  byte-identical, with drift tests verifying identity in the same increment.
-
-### Mirror-Sync Constraints
-
-- Adding a new plugin requires six scaffold updates: scaffold.go constant,
-  `isActivationGatedAsset()`, plugin JSON registration loop and hasPlugins check,
-  `isToolOwned()`/`isDivisorAsset()`, plugin_activation.go staging and activation
-  lists, and tests (expectedAssetPaths, task42CanonicalAssets, TestRunInit_FreshDir).
-- A new `.opencode/lib/` module imported by the activation-gated plugins requires three
-  lockstep Go registrations: (1) `stageReviewPluginSources` asset list — the probe imports
-  staged plugins via file:// URLs and ESM resolves `../../lib/*.js` strictly inside the
-  stage root; (2) `isToolOwned` — unregistered modules are created once but never
-  refreshed (version-skew import failures at startup); (3) `isDivisorAsset` —
-  unregistered modules drop from DivisorOnly deployments.
-- Existing guards miss staging drift: faked-probe unit tests never execute staged imports,
-  and TestRunInit_FreshDir's count range plus D12's partial-run-exits-0 mask activation
-  failures — `make check` proves neither probe success nor registration completeness.
-- Closure tests must walk the import graph transitively, derive the expected set from
-  observable staging output (not re-asserted copied lists), and assert every sibling
-  registration list — not just staging.
-- Splitting a mirrored plugin file requires lockstep updates to four surfaces: the canonical
-  `.opencode/` tree, the byte-identical `internal/scaffold/assets/` mirror,
-  `expectedAssetPaths`, and `task42CanonicalAssets`; the closure test's import grammar
-  understands only the flat `opencode/lib` layout — extend it before any plugin-internal split.
-
-## History
-
-- **Oct 7 — scaffold gating.** Six-location activation checklist; misses surface as SCFR003 test failures.
-- **Oct 8 — inference exception.** Framework-wrapped `tool()` returns: inference sanctioned (CS-005).
-- **Oct 12 — DI hardening.** Injected-GitExec factories established; `GitExec` moved from
-  shell-mode `(cmd: string, cwd: string)` to args-array, no shell (commit f2d9143);
-  `makeProvenance()` readonly-mutation lessons (advisory MEDIUM).
-- **Oct 13 — two-plugin split.** finale-token-reduction moved primitives to uf-workflow,
-  composites to uf-finale; template cut ~70% (1,104 -> 333 lines), LLM decision points kept.
-- **Oct 14 — output discipline.** TUI corruption from console.log fixed (18 + 32 calls,
-  duplicated in scaffold tree); envelope-field doc surfaces codified (`files` gap).
-- **Oct 15-16 — SDK defect.** `parameters:` vs `args:` broke checkpoint/get_progress; "14
-  legacy tools" corrected to 8 + 3 parameterized factories (6 parameterless, correct) —
-  grep-verify enumerations; detect_resume's duplicated store motivated lib/ contracts.
-- **Oct 16-17 — staging closure.** Import-closure tests hardened (transitive, derived,
-  lockstep); PR 745's 11 factories exposed glue duplication (envelope x8, CRLF x3),
-  yielding the third-copy heuristic and `resolveRepoRelative`.
-- **Oct 17 — mirror-sync enumeration.** Four-surface split lockstep enumerated at
-  uf-workflow/index.ts 3,860 lines; barrel and flat-grammar constraints recorded.
-- **Oct 20-22 — state contracts.** Progress-state writer-reader pair flagged as silent-drift
-  risk; test-pinned end-to-end, extraction deferred pending spec ceremony.
-- **Oct 25 — audit.** uf-workflow/index.ts at 4,902 lines (grew, not split); uf.finale at
-  391 lines; progress-state extraction still OPEN.
