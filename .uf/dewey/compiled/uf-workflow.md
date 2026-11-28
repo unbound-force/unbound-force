@@ -1,166 +1,207 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:30:15Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - fix-ask-user-question-tool-name-20260814T174707-jay-flowers
-  - fix-ask-user-question-tool-name-20260814T174722-jay-flowers
-  - resolve-base-ref-20261008T223700-jay-flowers
-  - shared-library-extraction-20261012T005046-jay-flowers
-  - shared-library-extraction-20261012T005343-jay-flowers
-  - shared-library-extraction-20261012T140007-jay-flowers
-  - shared-library-reversal-20261012T151425-jay-flowers
-  - uf-workflow-checkpoint-20261012T151614-jay-flowers
-  - uf-workflow-checkpoint-20261012T151622-jay-flowers
-  - uf-workflow-checkpoint-20261012T151629-jay-flowers
-  - uf-workflow-checkpoint-20261012T151636-jay-flowers
-  - uf-workflow-plugin-20261014T184910-jay-flowers
-  - artifact-contracts-20261015T123100-jay-flowers
-  - tool-extraction-20261015T150720-jay-flowers
-  - uf-workflow-20261015T210002-jay-flowers
-  - artifact-design-20261015T234400-jay-flowers
-  - artifact-contracts-20261015T234418-jay-flowers
-  - uf-workflow-20261016T135617-jay-flowers
-  - uf-workflow-20261016T152643-jay-flowers
-  - uf-workflow-20261016T152644-jay-flowers
-  - uf-workflow-20261016T162814-jay-flowers
-  - uf-workflow-20261016T202424-jay-flowers
-  - uf-workflow-20261017T031848-jay-flowers
-  - uf-workflow-20261017T033619-jay-flowers
-  - uf-workflow-20261019T153503-jay-flowers
-  - uf-workflow-20261019T153514-jay-flowers
-  - uf-workflow-20261019T153516-jay-flowers
-  - uf-workflow-20261019T161127-jay-flowers
-  - progress-state-20261020T001115-jay-flowers
-  - uf-workflow-20261020T165723-jay-flowers
-  - checkpointing-20261022T121654-jay-flowers
+  - artifact-contracts-20261102T021513-jay-flowers
+  - artifact-provenance-20261102T052135-jay-flowers
+  - bug-patterns-20261101T213520-jay-flowers
+  - bug-patterns-20261101T213522-jay-flowers
+  - command-design-20261029T154732-jay-flowers
+  - command-design-20261029T154744-jay-flowers
+  - command-prose-20261024T160644-jay-flowers
+  - delegation-20261028T202836-jay-flowers
+  - gh-cli-20261101T213514-jay-flowers
+  - issue-triage-20261102T004301-jay-flowers
+  - issue-triage-20261102T005711-jay-flowers
+  - issue-triage-20261102T015039-jay-flowers
+  - issue-triage-20261102T025933-jay-flowers
+  - issue-triage-20261102T025941-jay-flowers
+  - issue-triage-20261102T025948-jay-flowers
+  - issue-triage-20261102T031610-jay-flowers
+  - issue-triage-20261102T031617-jay-flowers
+  - issue-triage-20261102T031638-jay-flowers
+  - issue-triage-20261102T031641-jay-flowers
+  - issue-triage-20261102T031644-jay-flowers
+  - issue-triage-20261102T031649-jay-flowers
+  - issue-triage-20261102T031730-jay-flowers
+  - issue-triage-20261102T032154-jay-flowers
+  - issue-triage-20261102T042236-jay-flowers
+  - issue-triage-20261102T052140-jay-flowers-2
+  - opencode-plugins-20261102T021350-jay-flowers
+  - plugin-tool-extraction-20261102T031612-jay-flowers
+  - provenance-20261102T052513-jay-flowers
+  - retrospective-learnings-20261029T115032-jay-flowers
+  - review-pr-marker-fix-20260929T203856-jay-flowers
+  - scaffold-20261030T212236-jay-flowers
+  - schema-contracts-20261102T051816-jay-flowers
+  - spec-authoring-20261026T153201-jay-flowers
+  - spec-authoring-20261028T172744-jay-flowers
+  - test-infrastructure-20261102T011854-jay-flowers
+  - tool-extraction-20261102T031531-jay-flowers
+  - type-contracts-20261030T212214-jay-flowers
+  - uf-unleash-20261025T122729-jay-flowers
+  - uf-unleash-20261031T003601-jay-flowers
+  - uf-unleash-20261031T003603-jay-flowers
 topic: uf-workflow
 ---
 
-# UF Workflow
+## artifact-contracts-20261102T021513-jay-flowers
 
-## Current State (October 2026)
+The /uf.unleash summary artifact (.uf/artifacts/unleash-summary/<sanitized-branch>.json) mixes field-naming conventions: snake_case for change_name, feature_dir, review_verdicts, learnings_stored and camelCase for the demo fields whatWasBuilt, howToVerify, testResults. Issue #739 (Increment 2 of #716) labels the body "camelCase", which misdescribes the first group. When documenting this contract (producer write_unleash_summary in uf-workflow, consumer uf_finale_pr_context in uf-finale), preserve the exact implemented field names from the tool schema — the consumer parses literal keys, so normalizing names to a prose label would document a contract nothing reads. The artifact additionally carries a provenance metadata block (artifact_type, schema_version, branch, timestamp) per org constitution Principle III, which the issue's eight-field list omits; contract documentation should cover both layers.
 
-### Single-Source Grammars and Value Sets
+## artifact-provenance-20261102T052135-jay-flowers
 
-- `WORKFLOW_TIERS = ["speckit", "openspec", "quick"] as const` in
-  `.opencode/lib/unleash-templates.ts` is the single source for the
-  tier value set; every surface derives from it (`UnleashTier`,
-  `WorkflowTier`, `ExitTierSchema`, and DetectResumeInputSchema's
-  zod enum, uf-workflow/index.ts:2410) — the former hand-maintained
-  fourth surface is gone. Pattern: `as const` array, unions via
-  `(typeof X)[number]`, feed the const to `z.enum()`, name derived
-  sites in the doc comment (`UNLEASH_EXIT_VARIANTS` is the exemplar).
-- `matchTaskLine` is the single tasks.md normalization point (folds
-  CRLF and indentation); `countUncheckedCheckboxes` counts only
-  column-0 task lines (`match.indent === ""`) — indented checkbox
-  lines are continuation detail, not tasks.
-- `countClarificationMarkers` is the shared clarification-marker
-  grammar: colon, bare-with-text, and bare forms all extract as
-  questions; pluralized/unterminated marker-like text is ignored by
-  design. It is the systemic fix for the fallback-form probe loop.
+Value-drift failure mode of the unbound-force artifact envelope contract (issue #556; complements the #557 required-ness learnings schema-contracts-20261102T051816/17): the envelope's required `version` field — documented as "Hero version (semver)" in schemas/envelope/v1.0.0.schema.json, the envelope README, website docs, and Spec 002 — was populated from an exported package constant `const Version = "1.0.0"` in internal/artifacts/artifacts.go, so every envelope from every release reported 1.0.0 while passing all schema checks. Schema-valid is not provenance-correct: structural validation cannot catch a required field populated from a constant, so triage of metadata defects must verify the value's source, not just field presence. Wiring note for the fix: the release pipeline already injects the binary version via `-X main.version` (.goreleaser.yaml), but internal/ MUST NOT import cmd (go pack AP-007), so the convention-consistent fix is link-time `-X` injection directly into a package-level `var Version = "dev"` in internal/artifacts (const→var is read-compatible; no runtime mutation) or threading through an Options struct (go pack AP-001); a runtime SetVersion(v) mutator reintroduces the global mutable state that AGENTS.md and go pack CS-007 prohibit. Gaze demonstrates the intended pattern via gaze_version in gaze/internal/taxonomy/types.go Metadata.
 
-### Artifact Contracts and Cross-Plugin Modules
+## bug-patterns-20261101T213520-jay-flowers
 
-- Consumer-first schema reconciliation: when a change finally writes
-  an artifact an existing consumer reads, derive the field set from
-  the consumer's merged spec and code — issue text is intent, merged
-  consumer code is contract; path compatibility is not shape
-  compatibility.
-- `write_unleash_summary` (uf-workflow/index.ts:4611) is the summary
-  writing tool; the `persist_unleash_summary` registration is removed
-  (a compatibility factory absorbs the old name). Consumer contract:
-  top-level camelCase fields (`whatWasBuilt`, `howToVerify`,
-  `testResults`), no envelope nesting, pinned by the
-  consumer-contract test; non-empty validation plus soft-fail keep
-  the artifact an optimization, not a new gate.
-- Cross-plugin contracts are pinned by connecting tests: run the real
-  producer against mocked `node:fs`, then serve the exact bytes and
-  path to the real consumer (write_unleash_summary →
-  uf_finale_pr_context, #707); mirrored fixtures cannot catch
-  field-path drift. Command-content tests pin distinguishing
-  parameters (`review_verdicts`, `learnings_stored`), not tool names.
-- Cross-plugin filesystem/state contracts belong in `.opencode/lib/`
-  shared modules pinned by drift tests. Open instance: progress
-  state — uf-finale/index.ts:560 reconstructs the `.uf/progress/...`
-  path rather than importing a shared module.
+Triage of unbound-force/unbound-force#895 (uf_finale_ci_poll failing with `Unknown JSON field: \"conclusion\"`) surfaced an external-contract transcription failure pattern. The finale-token-reduction origin spec mandates the tool return `failedChecks: [{name, conclusion, url}]`, and the implementation transcribed that field name into its `gh pr checks --json` request — but the installed gh CLI (2.91.0) exposes `bucket`/`state`, not `conclusion`, so gh rejects the field request outright. Meanwhile the host-side fetch_pr_checks repair-lane tool parses `bucket`/`state` correctly: two consumers of the same gh contract drifted to different schema assumptions, and the spec's error taxonomy (GH_CLI_ERROR covering only gh absence/auth failure) never anticipated a valid-gh/invalid-field failure mode. Pattern for triage and review of tools that shell out to external CLIs: distinguish the tool's own output contract (which may keep normalized field names like `conclusion`) from the external CLI's input schema (which must use real field names like `state`/`bucket`); map between them explicitly; pin the external schema assumption in tests so an upstream CLI release breaks CI instead of a production workflow like /uf.finale; and when both a plugin tool and a host tool consume the same external CLI output, prefer one shared parser over two independent field lists.
 
-### Checkpoint and Progress State
+## bug-patterns-20261101T213522-jay-flowers
 
-- `checkpoint`/`get_progress`/`clear_progress` are factory-built with
-  injected dependencies (GitExec, cwd): hermetic mkdtempSync-fixture
-  tests, mocked git, real symlink fixtures for defense branches
-  (symlink tests lifted branch coverage 74%→91%).
-- Filesystem markers (tasks.md checkboxes, dispatch artifacts) are
-  authoritative for resumability; they kept /uf.unleash compliant
-  when the MCP tools failed schema plumbing — deterministic, so skip
-  rather than retry.
-- State is keyed by git branch at write time: a checkpoint recorded
-  before a mid-workflow branch switch strands under the pre-switch
-  key; re-record after the switch.
-- Sharp edge: implement-phase checkpoints append `implement-phase-<N>`
-  to `completed_steps` regardless of verdict; consumers must consult
-  `phases[<N>].verdict` for pass/fail truth. Payload step keys are
-  underscore while reconciliation matches hyphenated names.
+gh CLI JSON field expectations baked into spec-time tool contracts drift from installed gh versions and break tools at call time. unbound-force issue #895: uf_finale_ci_poll failed with \"Unknown JSON field: conclusion\" because the finale-token-reduction spec contract defines failedChecks as {name, conclusion, url} and the plugin requests that field from gh pr checks --json, while the installed gh CLI (2.91.0) exposes bucket/state — which the host-side fetch_pr_checks tool parses correctly, leaving two divergent schemas for one external command in the same ecosystem. Same failure class as uf-fix-ci's nonexistent baseRepository field (see learning spec-review-20261029T060640-jay-flowers). Durable practices: verify every requested --json field against the installed gh at spec time; centralize the external-command schema across consumers (one shared field mapping or a version-tolerant parser with a deprecation path) instead of patching consumers in isolation; when the tool's output contract itself must change, thread the correction through spec FRs, command prose, and embedded scaffold mirrors, and fail closed on unrecognized values.
 
-### Resumability Ordering
+## command-design-20261029T154732-jay-flowers
 
-- Dispatch-artifact recency is ordered by the envelope timestamp
-  field (`writtenAt`, epoch-0 fallback) with filename tie-break — not
-  file mtime.
-- GitExec contracts (uf_unleash_detect_resume): merge-base
-  --is-ancestor exit 0 = ancestor-or-equal, exit 1 (via `.status`) =
-  diverged, else fail-closed RESUME_DETECT_ERROR; specs dirty check
-  is porcelain over featureDir (only tasks.md excluded; untracked
-  dirs DIRTY); code-mode freshness is a pure head_sha string compare.
-- Fakes: `readDir` returns bare file names; state I/O tests use the
-  `vi.mock("node:fs")` pattern (lstatSync ENOENT default). The
-  clarify probe substring-matches "[NEEDS CLARIFICATION" — backticked
-  prose in completed specs counts (fail-safe).
+Prescribed tool invocations in markdown workflow commands live at multiple layers: the governing rule (design decision or phase-0 bullet), the operative numbered steps, the terminal CHECKPOINT markers, and cross-reference prose claiming shape parity ('the same step and data shape ... write'). A fix that changes an invocation's data shape must be threaded through every layer; applying it only at the governing rule leaves operative steps contradicting it and makes the fix commit's completeness claim false. Observed in opsx/uf-fix-ci (PR 868, round 2): the exhaustion-marker fix (commit edb7ac9f) added the full two-field increment shape at 4.0 and design D8, but left 4.2's operative ` {"iteration": N}` (uf.fix-ci.md:901) and the Phase 4 CHECKPOINT (:1028) at the partial shape — a latent shallow-merge hazard because checkpoint state merges shallowly and a partial write cannot clear a stale flag. Verification technique: for every data-shape invariant, grep the command for every writer site of the invocation and diff the prescribed shapes; re-check every 'same shape as' cross-reference after the edit.
 
-### Fallback Semantics
+## command-design-20261029T154744-jay-flowers
 
-- Fork base refs resolve upstream/main → origin/main → main; fork
-  `origin/main` can lag upstream by thousands of commits, making
-  `git diff main...HEAD` report phantom files. The closed literal
-  candidate set doubles as a command-injection invariant.
-- Fallback-form markers (completely bare or colon-empty) extract the
-  raw marker text as the question; resolve_clarification logs it
-  verbatim into `## Clarifications`, re-matching the grammar, so
-  tool-mediated resolution never terminates (`remaining` never
-  reaches 0). Terminating paths: manual removal of the marker syntax
-  or the human clarify exit; other forms terminate normally.
-- Prose-to-tool migrations: the tool's tests are the source of truth
-  (normalize_model_name's digit-guard preserves `claude-sonnet-4`);
-  claim "behavior pinned to the tested tool," not "zero behavioral
-  change."
-- `uf_delegate_command` HOST_MODEL_UNAVAILABLE is not locally
-  repairable (no model-override parameter): fall back to the task
-  tool with subagent_type cobalt-crush-dev plus manual bookkeeping
-  (mark_task_complete, checkpoint, format_unleash_exit
-  `implement-worker-failed`); the worktree path also works.
+When a fix introduces or tightens a checkpoint data-shape discipline (e.g., full two-field writes so a shallow-merged flag cannot survive a partial overwrite), grep every site that writes the same `command`/`step` pair — including phase-completion CHECKPOINT markers that claim parity with per-iteration writers — and update them all in the same commit; presence-only contract pins assert marker text exists, not shapes, so shape contradictions pass tests silently. Seen in uf.fix-ci (PR 868): commit edb7ac9f updated the 4.0 increment bullet and design D8 to the full `{"iteration": N, "budget_exhausted": false}` shape but left 4.2 step 3 and the Phase 4 completion CHECKPOINT on the partial `{"iteration": N}` shape, with the completion marker's "the same step and data shape the per-iteration records in 4.2 write" claim anchoring the stale shape.
 
-## History
+## command-prose-20261024T160644-jay-flowers
 
-- 2026-08: AskUserQuestion→question rename across 24 files — parallelize by file group, scaffold
-  assets in lockstep (TestEmbeddedAssets_MatchSource), grammar-check articles after bulk renames.
-- 2026-10-08: resolve_base_ref introduced (three-level fork fallback chain, injectable GitExec).
-- 2026-10-12: checkpoint plugin replaced static checklists in 4 of 6 command files; agent-executor
-  shared-lib extraction (and reversal) taught revert reconciliation and design justification.
-- 2026-10-14: MCP checkpoint tools failed deterministically (empty schema object → "input.replace"
-  TypeError); filesystem markers kept the pipeline compliant.
-- 2026-10-15: consumer-first contract lessons from #716/#707.
-- 2026-10-16: grammar disagreement found — countUncheckedCheckboxes counted any-indentation boxes
-  while parse_tasks treated indented lines as detail, making skip-to-retrospective unreachable
-  (each tool's tests passed while disagreeing). Fixed via the shared matchTaskLine normalization
-  point (column-0 counting). Connecting tests established; review-dispatch parsing flagged as a
-  fail-open drift risk lacking one.
-- 2026-10-17: WORKFLOW_TIERS introduced (PR 745) but initially missed the hand-maintained
-  DetectResumeInputSchema z.enum — a fourth validation surface falsifying the drift-impossibility
-  claim at birth (fix: grep-sweep and classify every literal). Now derived (index.ts:2410); the
-  value set grew two-tier ("speckit"/"openspec") → three-tier with "quick".
-- 2026-10-19: fallback-form marker log treadmill documented and pinned by a resume-suite probe
-  test over a log-mention-only steady state.
-- 2026-10-20/22: branch-key stranding identified; delegate-failure fallback codified;
-  implement-phase verdict sharp edge documented.
-- Still open: extracting the progress-state filesystem contract into `.opencode/lib/`.
+When a shared procedure block in command prose carries an exclusion clause, every call site's entry condition must encode the matching filter or the exclusion is unenforceable at that site. In /uf.unleash PR #815, "Pre-existing and environmental failures never enter the loop" is satisfiable at the phase checkpoint (verdict "failed" structurally implies a change-caused failure via the existing verdict rule) and at Step 6 (branch-caused filter stated at the gate), but the quick-tier pre-flight gate routes on "any check fails" with no classification step and no inventory in its checkpoint, so the exclusion cannot be applied there as written.
+
+## delegation-20261028T202836-jay-flowers
+
+In delegated child sessions the read tool hangs indefinitely on paths outside the workspace root — it does not error, it stalls the entire run. Verified on port-uf-rebase-pr (2026-10-28): the source command lived at ~/.config/opencode/commands/resolve-branch-conflict.md, unreachable from the delegated child, so the orchestrator staged a byte-identical copy at .local-sources/resolve-branch-conflict.md (git-excluded via .git/info/exclude) and instructed the child to read only the staged copy. The change's task 4.3 then verified the staging left no residue forensically: no tracked files, no blobs on any ref, no commits, and no file-level references to .local-sources/ in any shipped artifact. When delegating work that consumes material outside the workspace, stage that material inside the repo under a git-excluded path before spawning the child, and verify the exclusion leaves no repository residue before the PR.
+
+## gh-cli-20261101T213514-jay-flowers
+
+gh CLI `pr checks --json` exposes name/state/bucket/link only (gh 2.91.0); `conclusion` is not one of its fields, and requesting an unsupported --json field makes gh itself fail closed at request time with `Unknown JSON field: \"...\"` before any output is emitted — a wrong field name baked into a tool's gh invocation fails deterministically on every run, not intermittently. Issue #895 (uf_finale_ci_poll) shows the wrong expectation can originate upstream of the code: the finale-token-reduction spec codifies `failedChecks: {name, conclusion, url}` as the tool's output vocabulary and the uf.finale command prose repeats `conclusion`, so the unverified field name propagated from spec into the tool's gh field request. Treat field names a spec asserts about an external CLI's JSON as testable claims — verify them empirically at authoring time (the discipline already recorded for bucket vocabulary and the zero-checks shape), and when one proves wrong, thread the correction through spec, command prose, and tool together (per learning spec-review-20261029T060640). The repo already ships a schema-aligned consumer of the same command (fetch_pr_checks: name/state/bucket/link) to consolidate against.
+
+## issue-triage-20261102T004301-jay-flowers
+
+Umbrella-coordinated phase issues filed in the umbrella's repository while targeting a sibling repository create pronoun ambiguity. Issue #803 ("Phase 3 — gaze: OpenCode v2 verification pass") is filed in unbound-force/unbound-force but uses "this repo" to mean the gaze sibling — the reference resolves only through context: the Goal names gaze, and "No plugins in this repo" matches gaze's config-only surface, whereas the meta repo's opencode.json registers a plugin array. When filing phase-tracking issues centrally for cross-repo migrations, name the target repository explicitly in each "this repo" clause (e.g., "the gaze repository") so triagers and executors reading the issue in the filing repo do not misread the execution target or the workflow tier the work will run in.
+
+## issue-triage-20261102T005711-jay-flowers
+
+Umbrella-migration triage: an issue claiming to be phase N of an umbrella can be validated against the umbrella's own phase-tracking checklist. When the umbrella's task list names the issue by number in its phase (e.g., unbound-force #797 Phase 1 listing #714 "plugin port" and #800 "CI v2 leg" as distinct line items), the relationship is deliberate decomposition, not duplication, and the issue's complementary-scope claim ("complements #714, whose validation plan is manual") is confirmed by the sibling issue's scope. The umbrella's verified-facts section also supplies constraints that explain the phase issue's shape: v1 and v2 OpenCode cannot be installed side by side (both claim the `opencode` command), so dual-runtime verification must run as a separate CI matrix leg — the exact design #800 proposes — and the v2 version pin is flagged for re-resolution when work starts, which is why the issue leaves the exact version to the workflow. Verified triaging unbound-force issue #800 (2026-11-01): Dewey's github source index surfaced the #797 phase-tracking and verified-facts blocks, the primary keyword search returned no duplicate candidates, and every artifact the issue names (ci_local.yml, the opencode-config secret at ~line 108, make plugin-test, /uf.review-council) exists in repo documentation.
+
+## issue-triage-20261102T015039-jay-flowers
+
+Triage verification of refactor follow-up issue #741 (Decompose uf-workflow plugin index): every claim was objectively verifiable — grep confirmed parseTasksText/matchTaskLine/TASK_LINE_PATTERN (L3880-4131) and mostRecentArtifact/readDispatchArtifacts (L2879-2909) in .opencode/plugins/uf-workflow/index.ts, and the cited extraction pattern exists (.opencode/lib/ holds 12 modules including branch-classification.ts and review-dispatch-artifact.ts; note glob for `.opencode/lib/*.ts` returns nothing due to hidden-directory matching — read the directory instead). The file grows monotonically as tools are registered: 3,700+ lines at issue filing (2026-10-16) vs 4,300+ at triage (2026-11-01), so decomposition debt compounds until the refactor lands. Review-council follow-up issues that cite a dispatch correlation ID and name exact functions triage as objective; duplicate check by scope, not topic: #769 (review-dispatch test helpers) is related but non-duplicate.
+
+## issue-triage-20261102T025933-jay-flowers
+
+Triage verification recipe for unbound-force tool-extraction issues (proposals extracting deterministic command prose into tested plugin tools): (1) confirm the cited prose still exists — line ranges drift as sibling changes land (issue #675 cited uf.review-pr.md lines 829-993; the content now lives at ~692-818 after PR #745 landed), so grep for signature content like the branch-name pattern rather than trusting line numbers; (2) grep the repo for the proposed tool name to rule out an existing implementation; (3) validate against Constitution Principle VI / determinism pack DE-001 and DE-005 — the issue should name the deterministic procedure, preserve human confirmation gates in the command layer (DE-006 judgment boundary), and require registration in ALL mirrored copies (.opencode/plugins/ plus the internal/scaffold/assets/opencode/ mirror with drift tests); (4) sibling issues under the same parent initiative (e.g., #659 Phase 2 GitHub API Tools) propose distinct tools and are not duplicates despite shared keyword context.
+
+## issue-triage-20261102T025941-jay-flowers
+
+Prose-to-tool extraction issues under a parent tool-extraction epic (the unbound-force #659 Phase 2 pattern) triage efficiently against three determinism-pack checkpoints: (1) DE-001 — the extracted procedure is mechanical (git choreography, regex sanitization, template rendering), with judgment steps (human confirmation gates, conventional-commit classification) explicitly left in command prose; (2) DE-004 — the issue carries a measurable token/line delta instead of an unsupported efficiency assertion; (3) DE-006 — the tool contract keeps judgment at its boundary, accepting judgment products (approved description text) as validated parameters. Issues satisfying all three, whose keyword-search duplicate candidates are siblings covering distinct tools under the same parent epic, are VALID non-duplicate enhancements. Documentation-gate shortcut for this issue class: extractions whose acceptance criteria demand behavior parity (user-facing behavior unchanged) qualify for the internal-refactoring exemption from the documentation-issue gate, and a single family-level docs issue covering the expanded tool set satisfies content-pipeline tracking for the whole extraction batch.
+
+## issue-triage-20261102T025948-jay-flowers
+
+Triaging prose-to-plugin-tool extraction issues (token-reduction arc, parent #659) requires two verification passes beyond reading the issue: (1) Cited line ranges drift as sibling changes land — issue #675 cited uf.review-pr.md lines 829-993, but the fix-branch workflow had moved to lines 649-812 after the finale-token-reduction changes; always locate the named workflow by content grep (branch-name pattern, section heading), never trust issue line numbers. (2) Verify the proposed tool contract against the current command behavior it claims to preserve: #675's sketch described branching "from a PR head" with a base_branch arg defaulting to hardcoded "main", but the actual workflow branches from the PR's baseRefName (git checkout <baseRefName> then checkout -b), which is semantically required for pre-existing CI failures (they exist on base, independent of the PR). Acceptance criteria that pin only sanitization parity leave behavioral-parity details (branch point, parameter defaults, PR-derived vs hardcoded values) unresolved — these must be pinned at spec time or a refactor silently changes behavior in a git-state-mutating path.
+
+## issue-triage-20261102T031610-jay-flowers
+
+Tool-extraction issues may overclaim "100% deterministic" for procedures whose current command prose embeds mandatory human confirmation gates. In unbound-force/unbound-force#669 (ensure_labels tool for uf.triage-issue.md), the cited label procedure carries Path A/Path B question-tool gates with fail-closed presentation (FR-006/FR-012), a supplementary duplicate-label close-semantics gate, and a command-level MUST invariant ("All labels are applied only with user confirmation"), yet the issue proposes "label creation + application in one atomic tool call" as an advantage. The extraction remains VALID — the mechanical remainder (existence check, gh label create, gh issue edit) is extractable, and DE-006 keeps judgment at the boundary by passing post-confirmation approved labels as tool parameters — but acceptance criteria need an explicit gate-preservation parity item, because tests written from the atomic-tool sketch alone would pass green while silently removing the human gate. Verification step for this issue class: when an extraction issue claims a procedure is fully deterministic, grep the cited prose for question-tool/confirmation gates before accepting the claim; an atomic mutation tool sketch plus no gate-preservation criterion is the tell.
+
+## issue-triage-20261102T031617-jay-flowers
+
+Triage verification of unbound-force tool-extraction issues must grep for procedure signatures, not citation tokens — and underspecified mechanics strengthen the extraction case. Issue #669 (ensure_labels, fetch_issue_comments) cited `gh label list` and `gh api --paginate --slurp`; current HEAD contains neither token, yet uf.triage-issue.md Section 4.2 verifiably prescribes the dual-path label procedure (Path A `gh label create` + `gh issue edit --add-label`, Path B apply-existing) with NO explicit repository-label existence command — the existence check is left to LLM improvisation, a stronger DE-001 violation than prose duplication alone. The comment-pagination prose survives in both cited files (uf.triage-issue.md ~L68-94 with per-page validation choreography; uf.address-feedback.md ~L146-160, four --paginate calls). Naming drift also appears in test criteria: "mock BunShell" names a primitive the repo deliberately avoids (review-dispatch L7605 comment: Bun.spawn, NOT BunShell template literals); the real pattern is createXxxTool(exec: GitExec, cwd) factories with injected exec mocked in tests, and uf-workflow already carries a gh-execution signature mirroring GitExec (~L1318, the uf_unleash_resolve_issue precedent). Token-level citation drift is a plan-time refinement, not a NEEDS-CLARIFICATION blocker, when the procedure signature and acceptance-criteria intent verifiably exist.
+
+## issue-triage-20261102T031638-jay-flowers
+
+Triage of prose-to-tool extraction issues (Constitution Principle VI / determinism pack): verify the issue's line and size claims against the CURRENT file before ruling. Issue #668 cited uf.finale.md lines 625-953, but earlier increments (finale-token-reduction) had already extracted the git operations to tools, leaving a 399-line file whose 7b Conflict Recovery section is ~52 lines of orchestration prose. Stale estimates do not invalidate the issue: the DE-005 violation — judgment-free tool-chaining prose that MUST collapse into a single intent-level tool — is size-independent. Security-domain validity checklist for destructive git-path extraction issues: acceptance criteria must name the preserved guards (force-with-lease, never bare --force; merge/rebase abort rollback paths), tests must isolate git execution through the injectable GitExec seam in uf-workflow-types.ts (repo convention is Bun.spawn argument arrays, not BunShell template literals — review-dispatch/index.ts documents this to prevent injection), and free-string parameters reaching subprocess execution (branch, base_branch, remote) need Constitution Principle V validation requirements carried into the spec phase.
+
+## issue-triage-20261102T031641-jay-flowers
+
+Plugin-tool extraction issues can be partially preempted by intermediate migrations and still remain valid — with shifted rule relevance. unbound-force #668 (resolve_conflict) cited uf.finale.md lines 625-953; the later finale-token-reduction change shrank the file to 399 lines and replaced raw git prose with granular tool chaining in section 7b (`git_fetch → git_merge; if conflicted → git_merge_abort`). The issue stays VALID but escalates from DE-001 (prose→tool) to DE-005 (judgment-free tool chain→intent-level tool) relevance: the current per-option sequences are fully determined by prior structured results, exactly what DE-005 MUST-collapse sanctions, and the proposed intent-level tool's strategy parameter is the DE-006 judgment-product boundary (option selection stays at the human gate). Triage checks for preempted extraction issues: (1) grep the current command for tool-arrow chains where the cited prose was — citation drift with verifiable content is not a blocker; (2) confirm the proposed tool is absent from the plugin (canonical .opencode/plugins/uf-workflow/ plus the internal/scaffold/assets mirror) so the issue is not already done; (3) treat pre-migration token-savings estimates as stale metadata to refresh at plan time per DE-004, not as invalidating the issue; (4) confirm the intent-level proposal orchestrates rather than duplicates the granular git_* tools that the intermediate change introduced.
+
+## issue-triage-20261102T031644-jay-flowers
+
+Issue #668 (resolve_conflict plugin tool) triage verification: the issue's uf.finale.md citation (lines 625-953, ~146 lines) is stale against current HEAD — PR #745's prose-to-tool migration shrank the file to 399 lines total and the "7b. Conflict Recovery" five-option flow now sits at ~302-350 — but the signature content is verbatim intact (five-option question-tool gate; Option 1 git_fetch→git_merge→git_push or git_merge_abort; Option 2 git_fetch→git_rebase→git_push_force_with_lease or git_rebase_abort; Option 3 Stop; Option 4 Continue; Option 5 cobalt-crush-dev sub-agent spawn), so the extraction proposal remains VALID. Key structural observation: the uf-workflow plugin already ships the atomic git tools the prose chains (git_merge, git_merge_abort, git_rebase, git_rebase_abort, git_conflict_files, git_commit_no_edit), so the proposed resolve_conflict is a DE-005 intent-level composition of existing atoms — the strategy enum is the judgment product passed at the tool boundary per DE-006 — not new git choreography. Its DE-004 token-savings estimate (~550 tokens) must be re-measured at change time since the cited prose has already shrunk. Substantial line-citation drift with verifiably intact signature content is a plan-time correction, not a NEEDS-CLARIFICATION blocker.
+
+## issue-triage-20261102T031649-jay-flowers
+
+Triage nuance for prose→tool extraction issues with stale citations after sibling migrations: verify the residual target, not the citation. Issue #668 (resolve_conflict tool for uf.finale conflict recovery) cited uf.finale.md lines 625-953 (~146 lines), but current HEAD is 399 lines — steps 1-8 already migrated to uf_finale_* plugin tools and the 5-option conflict flow sits at §7b lines 302-348. The verdict keys on two checks: (1) the mechanical prose still exists (it does), and (2) a DE-005 intent-level collapse remains available — distinguish primitive-level tooling (the prose already calls git_fetch/git_merge/git_rebase individually) from sequence-level orchestration (the option→command-sequence mapping is still prose; once the human picks an option, execution is judgment-free). Primitive tools being present does not satisfy DE-005; the sequencing is the extraction target. Stale line ranges and token-savings estimates are re-baselined at spec time (DE-004 actuals), not treated as NEEDS-CLARIFICATION blockers. Corollary: openspec/changes/finale-conflict-resolution is the earlier option-5 sub-agent addition (refs #325, pre-rename finale.md) — a scope-mate in the same flow, not a duplicate of the extraction issue.
+
+## issue-triage-20261102T031730-jay-flowers
+
+Triage gotcha for prose→tool extraction issues that predate a sibling tool-family change (precedent: unbound-force #667 generate_pr_body, filed 2026-10-05 citing uf.finale.md lines 392-454): a later-landed change (finale-token-reduction) can split the cited procedure — template DETECTION moved into the uf_finale_pr_context gathering tool (the command no longer contains "PULL_REQUEST_TEMPLATE"; the file shrank to 399 lines so the cited range no longer exists) while the deterministic ASSEMBLY (section generation, Closes #N insertion, template-heading mapping, now at lines 232-254) remains command prose. The landed change can also overtake the issue's stated destination (issue says uf-workflow; the surrounding PR pipeline — pr_context gathering, create_pr posting — lives in uf-finale) and stale its arg sketch and token estimate (issue ~350 tokens vs epic #659 ~500). Verification protocol before VALID: (1) repo-wide grep for the proposed tool name (zero matches = unimplemented); (2) grep the command for load-bearing behaviors, not line numbers (template mapping and Closes #N emission both still present); (3) confirm both mirrored plugin copies exist (.opencode/plugins/ + internal/scaffold/assets/opencode/plugins/); (4) check the parent epic's checklist for the issue's tracked status. Verdict stays VALID when residual deterministic prose is verified; the spec phase re-baselines citations, args, destination plugin, and token deltas. Contrast #675, where the content diff exposed a misstated load-bearing behavior — here the diff found only relocation.
+
+## issue-triage-20261102T032154-jay-flowers
+
+Tool-extraction issues can be obsolete even when a grep for the proposed tool names returns zero matches: sibling changes under the same parent epic may have shipped the same functionality under different names in different plugins. Verified on unbound-force/unbound-force issue #666 (proposed wait_for_ci + check_mergeability in uf-workflow, parent #659 Phase 2 — GitHub API Tools): a name-grep for both proposed tools returned nothing, yet the finale-token-reduction OpenSpec change shipped `uf_finale_ci_poll` in the uf-finale plugin — implementing the internal CI polling loop AND the mergeability pre-check (gh pr view --json mergeable,mergeStateStatus, CONFLICTING/DIRTY fast-path) — rewrote uf.finale.md from ~1,089 to ~300 lines to call the tool (the bash polling loop and 36-line mergeability prose no longer exist), and its docs issue #710 closed epic #659. Recipe extension to the existing tool-extraction triage recipe (issue-triage-20261102T025933): when the proposed-name grep is empty, (1) read the parent epic's executing OpenSpec changes and match their capability lists functionally against the proposal, not by name; (2) grep the consuming command file for tool invocations that replaced the cited prose (uf.finale.md:278 now calls uf_finale_ci_poll where the loop lived); (3) check docs/closing issues for "closes <parent-epic>" references. Nominal-duplicate checks miss functional supersession. Residual unimplemented details (e.g., UNKNOWN-retry on mergeability, which uf_finale_ci_poll swallows and skips) belong in a new narrowly-scoped issue against the shipped tool — not a VALID verdict for the obsolete proposal.
+
+## issue-triage-20261102T042236-jay-flowers
+
+In unbound-force/unbound-force, scaffolded content fixes must scope both copies of each file pair: the canonical `.opencode/<agents|commands>/<file>.md` and its byte-identical embedded mirror under `internal/scaffold/assets/opencode/` (drift-detection tests enforce parity per AGENTS.md Testing Conventions). Issue #633 named only the two canonical copies (cobalt-crush-dev.md:110, uf.review-council.md:604); grep verification showed the embedded mirrors carry the same stale `go install github.com/unbound-force/gaze/cmd/gaze@latest` guidance at the same lines. When triaging content-fix issues that name scaffolded `.opencode/` files, grep the affected text repo-wide before confirming scope — a fix without the embedded mirrors is incomplete and fails CI drift tests. Ownership check matters too: `.opencode/agents/gaze-reporter.md` has no UF mirror because it is gaze-scaffolded (one of gaze's nine embedded assets), so its fixes belong in the gaze repo.
+
+## issue-triage-20261102T052140-jay-flowers-2
+
+When triaging "hardcoded version" claims against artifact-metadata writers, disambiguate format-version from producer-version semantics before ruling. The unbound-force artifact envelope carries BOTH `version` (documented "Hero version (semver)" in schemas/envelope/v1.0.0.schema.json:14) and a separate required `schema_version` field — this coexistence is what makes `const Version = "1.0.0"` in internal/artifacts/artifacts.go:34 a genuine defect (issue #556): the producer-version slot can never be correctly populated by a package constant, while a hardcoded value in a format-version-only field would be correct-by-design. Supporting evidence that settled the VALID verdict: Spec 002's quickstart example envelope shows a per-hero dynamic value ("version": "1.2.0" for gaze, "schema_version": "1.0.0"), Gaze's gaze_version is the shipped precedent, and .goreleaser.yaml:19 already injects `-X main.version={{.Version}}` into cmd/unbound-force/main.go's `version = "dev"` var — so the fix is pure wiring, not new release infrastructure. Also verified: the exported `artifacts.Version` constant has zero external consumers (no blast radius), and issue line citations drift over time (const cited at :47, now at :34) — verify substance, not line numbers.
+
+## opencode-plugins-20261102T021350-jay-flowers
+
+The fix-tool-args-schema-mismatch migration is complete: all 11 tool factories in .opencode/plugins/uf-workflow/index.ts (8) and .opencode/plugins/uf-finale/index.ts (3) now declare parameters via zod `args`, closing the "legacy tools need migration" state recorded in learning opencode-plugin-sdk-20261015T234420-jay-flowers. Runtime symptom signatures that indicate this failure class has regressed (all silent at the registration site, since @opencode-ai/plugin emits no error for a plain `parameters:` key): the model falls back to bash for git_push; uf_finale_ci_poll returns INVALID_PR_NUMBER despite explicit args; uf_finale_create_pr requires a bash fallback (as PR #733 did); and commit model-name attribution (uf_finale_commit_context / normalize_model_name) goes missing. Detection belongs in registration-surface tests verifying input-schema parity (the DE-007 seam) because the tools remain callable while presenting empty schemas to the model. Documentation trail: unbound-force/unbound-force#732 (root cause), #740 (docs gate record), unbound-force/website#310 (cross-repo sync).
+
+## plugin-tool-extraction-20261102T031612-jay-flowers
+
+When adding gh-CLI-backed tools to the uf-workflow plugin (the epic #659 Phase 2 "GitHub API Tools" pattern), the shared gh execution core — runGhCommand/ghFailureError with timeout/rate-limit/api_error classification — lives inside review-dispatch/index.ts, and the shared Bun.spawn test harness lives at .opencode/test/helpers/gh-spawn-mock.ts. The shipped precedent (PR #745, uf.unleash migration) establishes the correct pattern: extract shared execution logic to .opencode/lib/ modules imported by both plugins, and mirror every new plugin/lib asset to internal/scaffold/assets/ with extended drift tests, rather than duplicating gh execution code per plugin. Issues proposing new gh tools to uf-workflow (e.g., #669 ensure_labels/fetch_issue_comments) should plan for that lib extraction in the spec phase to avoid a CS-004 DRY violation.
+
+## provenance-20261102T052513-jay-flowers
+
+Cross-tool provenance vocabulary divergence in the Unbound Force ecosystem (uf Envelope per specs/002 + 009: hero/version/timestamp/artifact_type/schema_version/context; Gaze Meta gaze_version/language/language_version/timestamp/duration_ms; Dewey search results: page/source/similarity/indexed_at) sits in an undocumented tension between org Constitution Principle I (inter-hero communication MUST use the Hero Interface Contract envelope; heroes MUST NOT invent ad-hoc exchange formats) and Principle II (Composability First — specs 015/020/021 deliberately keep Dewey an optional enhancement with 3-tier degradation). The constitution's conflict-resolution clause requires principle tradeoffs to be explicitly documented in a spec, so undocumented cross-tool format divergence is itself an architectural finding even when the divergence is the composable choice. Triage frame for similar issues: verify the cited structs, search the knowledge graph for a documented tradeoff (envelope, Hero Interface Contract, shared-data-model specs), and route any unification spanning multiple repos to the Speckit strategic tier per the AGENTS.md workflow table.
+
+## retrospective-learnings-20261029T115032-jay-flowers
+
+When a retrospective learning (tier: draft) documents a defect in artifacts still in-flight in the same PR, the learning's prescribed fix must either be applied before merge or the finding surfaced at review — committing the learning alongside the unfixed artifact ships documentation-of-the-defect as if it were remediation. Observed in opsx/uf-fix-ci (PR #868): learnings command-design-20261029T060637 (iteration-cap exhaustion dead-end), spec-review-20261029T060640 (design D3 stale baseRepository claim), and command-contract-tests-20261029T060642 (FR-002 invocation pins omitted) each name a concrete defect in the change's own artifacts with a prescribed fix, yet the artifacts carry all three unfixed. Review discipline: diff each draft learning's 'observed in' artifact references against the current diff — a learning naming an in-flight artifact is an open finding, not closed knowledge.
+
+## review-pr-marker-fix-20260929T203856-jay-flowers
+
+When modifying files under .opencode/commands/ that are also embedded in internal/scaffold/assets/, you MUST sync the embedded asset copy to avoid TestEmbeddedAssets_MatchSource drift detection failures. The pattern is: cp .opencode/commands/FILENAME internal/scaffold/assets/opencode/commands/FILENAME. This was needed when adding the workflow-gate marker exception to uf.review-pr.md for issue #539. The drift detection test runs as part of the normal Go test suite and will fail the build if the embedded copy diverges from the source.
+
+## scaffold-20261030T212236-jay-flowers
+
+In unbound-force/unbound-force, only uf.* commands under .opencode/commands/ are embedded scaffold assets (internal/scaffold/assets/opencode/commands/, 13 files) bound to byte-identical mirrors enforced by TestEmbeddedAssets_MatchSource plus the reverse drift detection over expectedAssetPaths. The speckit.*, opsx-*, and other non-uf commands are repo-local with no mirror obligation. When reviewing .opencode/commands/ changes in this repo, glob internal/scaffold/assets/opencode/ first — only files present in the embedded tree require a synchronized mirror edit; flagging drift on non-embedded commands is a false positive.
+
+## schema-contracts-20261102T051816-jay-flowers
+
+Contract-drift pattern in unbound-force: the artifact envelope contract exists in four places — specs/009-shared-data-model (User Story 1, Scenario 4 required-fields list), schemas/envelope/README.md (Required Fields table), schemas/envelope/v1.0.0.schema.json (required array), and the Go writer internal/artifacts/artifacts.go. When a schema-required field carries `json:"...,omitempty"` and the convenience write path passes nil (WriteArtifact → WriteArtifactWithContext(..., nil)), every envelope from that path omits the key and silently fails validation against the project's own schema (issue #557). Fast triage verification: read the schema's required array, the struct tag, and the convenience wrapper's nil-default in one pass. Fix-direction guard: prefer realigning the writer (always emit the field) over weakening the schema's required list — the required list is spec-mandated (Spec 009) and `context` carries the Constitution Principle III "against what input" provenance (branch, commit, backlog_item_id).
+
+## spec-authoring-20261026T153201-jay-flowers
+
+When spec artifacts enumerate tool-rendered values (exit variants, zod enums, status codes), verify the enumeration against the tool's implementation, not memory. In the update-run-pipeline-plan spec review, the artifacts claimed format_unleash_exit renders "eight" exit variants while the uf-workflow plugin ships eleven (tier-routing-dirty-tree, tier-routing-missing-tooling, and planner-failure were omitted). Heading-keyed recognition in the consuming command tolerates a stale list, but task text that transcribes the enumeration into command documentation propagates the error into shipped docs. Before asserting counts or lists of tool-rendered values in spec artifacts, grep the tool source (e.g. the variant enum fed to format_unleash_exit in .opencode/plugins/uf-workflow/index.ts) and record what was verified.
+
+## spec-authoring-20261028T172744-jay-flowers
+
+In this repository's tasks.md template, tasks WITHOUT the [P] marker run sequentially first, then [P] tasks run in parallel. A non-[P] task that depends on a [P] task in the same phase therefore has its dependency inverted: the dependent task executes in the earlier sequential group while its dependency executes later in the parallel group. When task N (non-[P]) must consume an artifact created by task M ([P]) in the same phase, either remove [P] from M so both run sequentially in listed order, or fold the dependent work into M. Verified against openspec/schemas/unbound-force/templates/tasks.md (execution-contract header) and the 100+ changes that carry it.
+
+## test-infrastructure-20261102T011854-jay-flowers
+
+CS-004 shared-helper extraction does not stop duplication from regenerating without a structural guard. In unbound-force's .opencode/test/, helpers/bun-runtime.ts was extracted citing default.md CS-004, yet only 2 of the 7 suites named in issue #769 migrated to it (dispatch-status, dispatch-review-runs) while 5 still carry local withBun definitions — and read-diff-chunk.test.ts, absent from the issue's seven-suite inventory, now carries a fresh local copy beside the shared helper. Later shared modules (aggregate-dispatch-fixtures.ts, gh-spawn-mock.ts) repeat the same "older copies migrate opportunistically" posture. Durable closure pairs the one-time migration with a guard — e.g., a test asserting no `function withBun` definition outside helpers/, or a suite template that imports the helper — so the shared module stays the path of least resistance for new suites.
+
+## tool-extraction-20261102T031531-jay-flowers
+
+Tool-extraction issues in unbound-force need a two-axis consumer verification before the tool is built. Axis 1 — footprint: grep the repo for the procedure's signature content, because the duplication typically extends beyond the files the issue names (issue #670 names uf.review-pr.md and uf.review-council.md for convention-pack loading, but the same deterministic pack-detection/enumeration prose also lives in uf.address-feedback.md §2.1 step 1, uf.agent-brief.md Section 9, and uf.cobalt-crush.md step 3; a consumer sweep limited to the named files leaves orphaned prose behind). Axis 2 — overlap: check whether an existing tool already performs the work for some consumers — build_review_prompts already reads convention packs from disk when assembling reviewer prompts, so the uf.review-pr.md §3.9 ladder (which ends by passing pack content to child agent prompts) may be redundant on the dispatch path, while uf.agent-brief.md's AGENTS.md pack-listing need is NOT covered by it. The correct outcome is either a tool scoped to the consumers with a live need, or closing the issue without building when the overlap is total. Building without both verifications risks an orphaned tool (zero-waste violation) or an incomplete extraction.
+
+## type-contracts-20261030T212214-jay-flowers
+
+When extending a serialized tool envelope with a new field via object spread (e.g., `{ ...envelope, child_session_id }` in uf-workflow's createDelegateCommandTool), extend the shared declared envelope type (ToolFailure in .opencode/lib/uf-workflow-types.ts) in the same change. A test needing a type cast to read the new field — `(result as { child_session_id?: string }).child_session_id` — is the symptom that the contract declaration lagged the serialized output. The shared lib type is the declaration of record for the JSON contract, and scaffolded lib files have byte-identical mirrors under internal/scaffold/assets/opencode/lib/ that must be updated together (drift tests enforce parity).
+
+## uf-unleash-20261025T122729-jay-flowers
+
+When a shared control-flow block is wired into multiple gates of a command template, each entry point must independently enforce the block's entry invariants — a general exclusion clause stated once is not self-enforcing at a call site that lacks the classification mechanism it presupposes. In PR #815's build/test fix loop, 'Pre-existing and environmental failures never enter the loop' was honored at the phase checkpoint (via the green-when-all-failures-pre-existing/environmental verdict rule) and at Step 6 (explicit branch-caused/unknown filter per the pre-flight skill's Phase 4b), but the quick-tier gate's 'If any check fails' entry invoked the loop unfiltered, and the CHANGELOG published the invariant as if all three gates enforced it. Gate-wiring checklist for shared loop/gate blocks: (1) enumerate every entry point that references the block, (2) for each, name the concrete mechanism that enforces the block's entry filter, (3) verify any CHANGELOG/behavioral claim against the weakest-wired gate, not the strongest, and (4) update the canonical template and its scaffold mirror byte-identically (go.md TC-007 drift contract).
+
+## uf-unleash-20261031T003601-jay-flowers
+
+uf_delegate_command's skill field must resolve to a real skill name or script path — Makefile targets and file references like "make plugin-test" or "Makefile" DO NOT resolve and fail with SKILL_NOT_FOUND, burning a delegation round-trip. For deterministic work whose procedure of record is a Makefile target or raw command, pass task_classification "deterministic" with a skill_absent_reason instead (kept under 512 chars — longer reasons are rejected with INVALID_INPUT). Verified 2026-10-30 on branch opsx/forward-aggregate-correlation-id: delegating "make plugin-test" with skill "make plugin-test" failed; re-delegating with skill_absent_reason describing the search (Makefile targets, .opencode/skills/, scripts/) succeeded.
+
+## uf-unleash-20261031T003603-jay-flowers
+
+A uf_delegate_command timeout (retryable DELEGATE_FAILED) may still have completed the delegated work — the child session can finish and write files after the parent's tool-call window dies. Before re-delegating, verify the working tree: git status/diff against the expected artifact. Verified 2026-10-30 on branch opsx/forward-aggregate-correlation-id (task 3.3, golden-output-shape label refresh): the delegation timed out but the edits had landed and were correct; re-delegating would have duplicated or conflicted. Pattern: on timeout, inspect the tree first; re-delegate only when the expected changes are absent.
+
