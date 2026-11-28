@@ -1,172 +1,47 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:30:35Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - run-plan-command-20260930T124153-jay-flowers
-  - opsx-run-plan-command-20260930T124156-jay-flowers
-  - uf-unleash-20261006T004544-jay-flowers
-  - workflow-tier-guidance-20261012T140009-jay-flowers
-  - workflow-tier-guidance-20261012T145517-jay-flowers
-  - workflow-tier-simplification-20261012T151430-jay-flowers
-  - uf-unleash-20261014T151916-jay-flowers
-  - uf-unleash-20261015T164723-jay-flowers
-  - uf-unleash-20261015T211805-jay-flowers
-  - delegation-migration-20261017T123529-jay-flowers
-  - task-planning-20261017T222143-jay-flowers
-  - uf-unleash-20261017T234913-jay-flowers
-  - opsxrouter-pattern-codification-2026-10-19-uf-unleash-20261019T212027-jay-flowers
-  - unleash-pipeline-20261020T001109-jay-flowers
-  - tier-routing-20261020T001118-jay-flowers
-  - unleash-pipeline-20261020T114924-jay-flowers
-  - unleash-pipeline-20261020T125036-jay-flowers
-  - unleash-pipeline-20261020T172446-jay-flowers
-  - unleash-pipeline-20261020T195858-jay-flowers
-  - tier-routing-20261020T195906-jay-flowers
-  - uf-unleash-20261022T192921-jay-flowers
-  - uf-unleash-20261022T225004-jay-flowers
-  - uf-unleash-20261023T145647-jay-flowers
-  - uf-unleash-20261023T145701-jay-flowers
+  - config-migration-20261102T001503-jay-flowers
+  - determinism-20261101T225411-jay-flowers
+  - fullsend-inference-20261102T021703-jay-flowers
+  - issue-triage-20261102T013213-jay-flowers
+  - issue-triage-20261102T013215-jay-flowers
+  - issue-triage-20261102T013220-jay-flowers
+  - opsxspawn-subtask-classification-params-20261026T023820-jay-flowers
+  - preflight-20261102T212346-jay-flowers
 topic: uf-unleash
 ---
 
-# UF Unleash
+## config-migration-20261102T001503-jay-flowers
 
-Compiled 2026-10-25 from 24 learnings (2026-09-30 to 2026-10-23) and the Oct 25
-audit of .opencode/commands/uf.unleash.md (1,612 lines).
+Cutover issues that flip configuration defaults across an organization are strongest when they bind three resilience elements into the tracker itself (pattern observed in unbound-force issue #807, OpenCode v2 Phase 5): (1) explicit pre-start gates tied to upstream stability signals (plugin API stable, no open critical compatibility bugs, prior-phase dogfood complete) so the cutover cannot begin on an unstable target; (2) an all-at-once per-file conversion rule — a file using any new-shape field is read as the new shape wholesale, never mixed — which eliminates ambiguous parse states during staggered per-repo migration; and (3) a rollback mapped to revertible commits plus a security-fixes-only support branch cut from the pre-cutover commit with a defined archival window (90 days). When config shapes change, explicitly re-adding security-relevant ask rules in the new shape (e.g., the external_directory ask rule preserving the v1 security posture) prevents silent security-posture regression, because the new format's defaults may not preserve the old format's deny-by-default behavior.
 
-## Current State (October 2026)
+## determinism-20261101T225411-jay-flowers
 
-### Pipeline Structure
+The rewritten /uf.run-pipeline-plan command (update-run-pipeline-plan change, PR #839) deliberately retains four orchestrator-side mechanical steps as command prose — paused-exit heading recognition, the [BLOCKED: <variant>] todowrite annotation, the disk-handoff verification loop, and the closes-linkage gh pr view / gh pr edit backstop — as a documented DE-001 trade-off recorded in the change proposal's Principle VI section under the determinism pack's Conflict Resolution rule. Issue #842 tracks their extraction into tested uf-workflow plugin tools. Reviewers who encounter mechanical prose in this command should cite #842 as the tracked deferral instead of filing a new determinism violation. Implementation note: the paused-exit variant-to-re-run-class mapping (mid-pipeline vs tier-routing variants) is deterministic routing that belongs inside the recognition tool per DE-006, not re-derived by the orchestrator.
 
-- Sections 0/1/1a/2 + Steps 1-8 (retrospective = Step 7, demo = Step 8); the old
-  10-step structure is gone. Exactly 2 CHECKPOINT: Call occurrences remain —
-  indented iteration-data blockquotes inside the REQUEST CHANGES fix-loop.
-- Speckit/openspec entry commands and implement run via delegation.
-  /opsx-propose never commits: /uf.finale must commit the untracked
-  openspec/changes/<name>/ artifacts alongside the implementation edit.
-- Scaffold twins: mirror .opencode/commands/uf.<name>.md byte-identical to
-  internal/scaffold/assets/opencode/commands/, register in expectedAssetPaths
-  (alphabetical), bump the asset-comment and TestRunInit_FreshDir file counts;
-  drop stray internal/scaffold/AGENTS.md.
-- Contract hygiene: a command delegating a procedure to a skill must not restate
-  its tool-call shapes and failure codes — else the contract lives in four
-  synchronized copies (command, skill, both mirrors). Prose wiring a tool must
-  enumerate every failure code its tests assert (ISSUE_RESOLVE_FAILED/_ERROR).
-- Step 1 gate: check-prerequisites.sh has no --require-spec and always requires
-  plan.md; validate spec.md directly on fresh Speckit branches.
-- [P] markers must audit shared evidence destinations: tasks appending to the
-  same change-record file must be serialized or given distinct output files
-  merged by a follow-up task.
+## fullsend-inference-20261102T021703-jay-flowers
 
-### Tier Routing & Risk Floors
+Fullsend inference-auth gotcha (surfaced triaging unbound-force issue #730): the `.fullsend/config.yaml` WIF settings — `inference.project` and `inference.wif_provider`, backed by the `FULLSEND_GCP_PROJECT_ID` and `FULLSEND_GCP_WIF_PROVIDER` repo secrets — carry the Vertex inference route that Claude Code agent runs in all four org repos (unbound-force, replicator, gaze, dewey) depend on; they are not OpenAI credentials even though the repos share one OpenAI account. Corroboration: fullsend v0.46.0 renamed the setup flags `--inference-wif-provider`/`--inference-project` to `--vertex-wif-provider`/`--vertex-project`. Deleting those secrets or the GCP identity-pool provider mapping (as issue #730's original body checklist proposed) would break every agent run. A self-deployed agentgateway replaces only the long-lived OpenAI API key: keep Vertex on WIF, allowlist the repos via strict GitHub-OIDC jwtAuth, remove per-model x-api-key, and route only `gateway/<model>` entries through it. The gateway route requires fullsend v0.47.0+, and org CLI pins diverge (v0.47.1, v0.43.0, v0.38.0, v0.38.0), so per-repo version upgrades are the first prerequisite of any gateway rollout.
 
-- Three tiers (speckit / openspec / quick), landed Oct 19-20. Quick routes to
-  quick/<name>, created and switched by uf_unleash_route_decision;
-  speckit/openspec branches are created afterward by the delegated entry
-  command. Issue references resolve via gh (uf_unleash_resolve_issue).
-- Risk floors: security-sensitive, auth, data-loss, and public-API-breaking
-  changes never route to quick. MUST floors are enforced in the deterministic
-  tool (risk_signals + table-driven tests), not in prose CI cannot fail.
-- Governance alignment: a bypass's floors must subsume every class the mandate
-  list requires ceremony for (agent, CI, data-model, signature-changing
-  refactor, multi-function test changes), or the list must be amended in the
-  same change (PR #784; divisor-guard MEDIUM).
-- Branch-key hazard: uf_unleash_route_decision checkpoints the route decision
-  (incl. issue_number) on the pre-routing branch; on speckit/openspec handoffs
-  it lands under the old key where the branch-scoped /uf.finale never finds it
-  (fails closed, linkage dropped). Write after the switch or key explicitly.
+## issue-triage-20261102T013213-jay-flowers
 
-### Review Gates & Consent
+Router-Pattern collapse proposals — collapsing a fixed per-task tool sequence into a single intent-level tool — can be triaged against governance text rather than taste. Determinism pack rules DE-005/DE-006 enumerate exactly which routing concerns belong inside tools ("exit-variant selection, batch scheduling, failure-stop"), so a proposal whose absorbed sequence maps onto that enumeration is directly verifiable. unbound-force#757 (uf.unleash Step 6 per-task lifecycle: worktree create → spawn → wait → merge → conflict scan → cleanup → mark complete) models the full validation signal set: (1) the collapsed sequence is judgment-free, with every branch determined by the previous call's structured result; (2) the judgment boundary is explicit — batch composition, conflict resolution, and (until later phases) worktree MCP calls stay with the LLM; (3) platform constraints are verified rather than assumed — the @opencode-ai/plugin SDK exposes no MCP tool invocation, executeAgentSession is directory-scoped, and the 1,800s per-run timeout ceiling bounds granularity to per-task/per-batch; (4) scope is phase-gated with the cross-repo ask (unbound-force/replicator) deferred as conditional. A collapse proposal missing the explicit judgment boundary or the verified constraints warrants NEEDS-CLARIFICATION even when the sequence itself looks mechanical.
 
-- Review is consent-gated: every REQUEST CHANGES finding requires an explicit
-  per-finding human choice; HIGH/CRITICAL are never auto-fixed. Autonomy
-  survives only in the code-review fix loop. Spec Review carries a per-finding
-  MANDATORY GATE (issue #777).
-- Mid-step gates are bypassed by resume-from-step routing when an earlier
-  auto-checkpoint marks the step done: every MUST-execute gate needs its own
-  resumability step or durable completion record consulted by
-  uf_unleash_detect_resume (quick-tier pre-flight gate).
-- One-iteration fix-loop shape: pass all findings verbatim in ONE prompt-only
-  uf_delegate_command to cobalt-crush-dev with the twin-sync obligation and
-  fresh soft gate (make check) before re-dispatch, then re-dispatch every
-  included reviewer with fresh pre-flight results; deferrable findings may be
-  accepted as advisories.
+## issue-triage-20261102T013215-jay-flowers
 
-### Dispatch & Resumability
+When triaging Router Pattern (intent-level tool collapse) proposals, validity hinges on three structural signals: (1) the target sequence is judgment-free — every branch is a lookup on a structured result (determinism pack DE-005); (2) the proposed tool boundaries fall on verified platform constraints — which operations are LLM-only MCP calls versus plugin-native child-session spawning, and whether granularity respects the 1,800s per-run timeout ceiling (per-task/per-batch, never whole-phase); and (3) scope is gated — spike-first phases and cross-repo contingencies deferred with explicit "only if needed" conditions rather than committed. Issue #757 (uf.unleash Step 6 per-task lifecycle collapse) exhibits all three: its phase boundaries (decision-tail collapse, batch spawn, cross-repo option) track the @opencode-ai/plugin SDK constraints exactly, making the feasibility claims objective rather than aspirational. Weak-signal variants to reject or clarify: proposals that name a tool but leave the boundary undefined, or that absorb judgment steps (conflict resolution, batch composition) into the tool against DE-006.
 
-- Direct dispatch: dispatch_review_runs is called exactly once per review — no
-  child driver session (the 1,145-line council payload driver was eliminated Oct
-  14, commit 877d5e7); consolidate_dispatch finalizes verdicts.
-- uf_unleash_detect_resume is authoritative: envelope writtenAt ordering;
-  dispatch artifacts beat checkpoint claims, and filesystem state alone (all
-  tasks [x], tests green) overstates completeness. A review step is complete
-  only when a passing current-branch artifact exists at or after the implemented
-  head commit (recorded head_sha vs HEAD).
-- Override gap: human resolutions recorded as overrides do not mark spec review
-  complete — resume re-runs it and fresh findings must be reconciled against
-  durable override records (no spec-defined matching key); such gates need
-  explicit resume semantics.
-- Stale-fork recovery (capture_review_diff base no longer an ancestor of HEAD;
-  committed tree yields an empty fallback diff): fetch upstream; inspect gaps
-  (git log HEAD..upstream/main); intersect changed files (comm -12 of both diff
-  --name-only lists); merge upstream/main (merge, not rebase, when pushed);
-  re-capture the diff; re-run make check on the merged tree.
-- Verification-only phases: prove the tree byte-identical to the prior
-  green-checkpoint state and reuse that make check evidence (explicit basis
-  note) instead of re-running the suite.
+## issue-triage-20261102T013220-jay-flowers
 
-### Delegation & Fallbacks
+Triage of Router Pattern (intent-level tool collapse) proposals maps directly onto the determinism pack's rule ladder: DE-005 mandates collapsing judgment-free tool sequences into single intent-level tools; DE-006 requires the proposal to state its judgment boundary (what stays with the LLM); DE-007 requires the implementing tasks.md to carry seam-verification tasks naming the three layers (registration surface with input-schema parity, documented output shape, write→read round-trips) — codified from issue #765 after the #716 migration stream broke at its seams in live use (#732: the @opencode-ai/plugin tool() helper silently ignores non-zod args shapes); and DE-004 operationalizes qualitative size claims like "materially fewer steps" as measurable line/token deltas. Hallmarks of a well-formed collapse proposal: constraints verified against the platform (SDK client exposes no tool-invocation method; per-run timeout ceiling bounds tool granularity), phased decomposition with per-phase spec tiers (OpenSpec opsx/<name> per phase), and acceptance criteria whose done-state requires only the feasible phase to ship plus a documented spike for the gated phase.
 
-- uf_delegate_command delegates prompt-only to cobalt-crush-dev for
-  speckit/openspec entry commands and implement; keep prompts self-contained and
-  verify the expected artifact afterward.
-- Known break: HOST_MODEL_UNAVAILABLE ("current assistant active variant is
-  unavailable or invalid", retryable=true) never self-heals in-session; bounded
-  retries do not clear it. Fallback: the task tool with subagent_type
-  cobalt-crush-dev and the same self-contained prompt (context, files,
-  constraints, verification, do-not-commit).
-- Degraded convenience tools never gate completion: with delegation or the
-  checkpoint tool broken, persisted artifacts (dispatch artifacts, feature-dir
-  spec files, tasks.md checkboxes) plus idempotent clear_progress are
-  authoritative; invoke_agent/dispatch kept working for divisor-* reviewers.
-- Migration completeness: when a spec mandates migrating N call sites, enumerate
-  them in tasks and verify with a negative grep for the legacy mechanism ("via
-  the Task tool") — PR #745's fix-loop call site survived three review rounds.
-- Worktree parallelism: workers in separate git worktrees cut from the branch
-  point, each with an exclusive comms reservation on its target file, committing
-  only that file; parent cherry-picks via replicator_forge_worktree_merge and
-  scans residue with scan_conflict_markers (git diff --diff-filter=U cannot see
-  markers after a cherry-pick completes).
+## opsxspawn-subtask-classification-params-20261026T023820-jay-flowers
 
-## History
+2026-10-26, branch opsx/spawn-subtask-classification-params: the uf_delegate_command harness timeout can fire AFTER a cobalt-crush-dev child session has already completed its work — in this change's Phase 3 (tasks 3.1 and 3.3) the delegation envelope returned DELEGATE_FAILED retryable while the child had in fact finished; the work landed in the working tree and tests ran green. Before re-delegating any timed-out uf_delegate_command call, always check git status/diff for the expected artifact and run the relevant tests; re-delegating completed work wastes a full child session and can duplicate edits.
 
-- Sep 30 (10-step era): OpenSpec mode skipped clarify/plan/tasks (owned by
-  /opsx-propose); resume checked tasks.md markers; code review preceded
-  retrospective.
-- Oct 6: deterministic dispatch (plan_review_dispatch, parallel invoke_agent,
-  consolidation) replaced LLM-orchestrated councils, whose intermediary driver
-  burned context through the Task tool boundary.
-- Oct 12 (two-tier era): WORKFLOW_TIER branching existed because tiers have
-  different artifact locations (specs/NNN-*/ vs openspec/changes/*/); partially
-  hardcoding /speckit.clarify silently regressed OpenSpec users.
-- Oct 14 (determinism codification): dispatch artifacts proved durable when
-  checkpoints broke — a spec review had exited REQUEST CHANGES (7 HIGH) with no
-  confirming re-run while the filesystem looked complete. The 1,145-line council
-  payload driver was eliminated (commit 877d5e7) for exactly-once
-  dispatch_review_runs + consolidate_dispatch.
-- Oct 15-17 (ceremony removal + delegation migration, PR #745): content
-  descriptions plus tasks.md verbatim text are authoritative over prompt line
-  numbers — indented iteration-data blockquotes are checkpoints, unindented
-  "proceed" ones are transitions; the demo's clear_progress call was kept while
-  its CHECKPOINT sentence was removed.
-- Oct 19-20 (three-tier routing, PR #784): quick tier with risk floors, gh-based
-  issue resolution, branch-keyed route checkpoints; floor enforcement moved from
-  prose MUSTs into the tool.
-- Oct 22-23 (per-finding consent, issue #777): every finding became an explicit
-  human choice; the override-vs-verdict-artifact resume gap surfaced;
-  worktree-parallel doc orchestration, stale-fork recovery, and the
-  one-iteration fix-loop shape all proven in practice.
-- Trajectory: 10-step autonomous -> 8-step consent-gated; invoke_agent fan-out
-  -> exactly-once dispatch_review_runs; two-tier -> three-tier with risk floors;
-  driver session -> direct dispatch.
+## preflight-20261102T212346-jay-flowers
+
+When classifying check failures as branch-caused vs pre-existing via a merge-base worktree baseline, run the branch's check script (resolved from the primary checkout root) with the worktree as cwd, rather than re-running the worktree's copy of the script. Git-excluded script trees (e.g. stealth installs under git-excluded .uf/scripts/) do not exist in a merge-base worktree, so re-running the worktree's copy would fail every baseline and misclassify all failures. Pinning the script and varying only the code under test (via cwd) is exactly the variable causality classification asks about; expose the primary root to scripts through an env var (UF_PREFLIGHT_PROJECT_ROOT) so they can locate their config. Validated in opsx/preflight-project-checks design decision D5 with round-trip coverage (pre-existing and branch-caused classifications both verified against merge base e64a6564).
+
