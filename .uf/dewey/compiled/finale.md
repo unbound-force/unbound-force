@@ -1,90 +1,92 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:39:07Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - finale-20260622T190430-jay-flowers
-  - finale-20260622T190435-jay-flowers
-  - finale-reliability-20260929T194716-jay-flowers
-  - finale-reliability-20260929T194719-jay-flowers
+  - command-files-20261030T212216-jay-flowers
+  - command-porting-20261028T202829-jay-flowers
+  - error-handling-20261025T195217-jay-flowers
+  - extend-fetch-pr-review-context-20261030T010536-jay-flowers
+  - issue-triage-20261102T025951-jay-flowers
+  - issue-triage-20261102T031733-jay-flowers
+  - issue-triage-20261102T032203-jay-flowers
+  - issue-verification-20261016T191149-jay-flowers
+  - review-council-20260811T174015-jay-flowers
+  - review-council-20261102T043643-jay-flowers
+  - review-dispatch-20261102T043646-jay-flowers
+  - review-process-20261027T211146-jay-flowers
+  - review-process-20261104T142418-jay-flowers
+  - test-architecture-20261028T214435-jay-flowers
+  - uf-unleash-20261024T160642-jay-flowers
+  - uf-unleash-20261025T171523-jay-flowers
+  - uf-unleash-20261028T202833-jay-flowers
 topic: finale
 ---
 
-# Finale
+## command-files-20261030T212216-jay-flowers
 
-## Current State (October 2026)
+When inserting a numbered step into an agent command file (e.g., .opencode/commands/speckit.*.md), audit every internal "proceed to step N" cross-reference in the same file, not just the trailing step numbers. Observed in quick/sibling-evidence-agent-guidance: inserting step 5 (sibling repository references) into speckit.specify.md renumbered steps 5-9 to 6-10, and the mechanical update of the validation-results pointer ("proceed to step 8" → "proceed to step 9") left it self-referential — it sits inside step 9 (Specification Quality Validation) while the intended target is step 10 (Report completion). The reliable procedure when renumbering: resolve each pointer to its semantic target first (name the step, not just its number), then apply the new number; a pointer that resolves to the step containing it is always wrong.
 
-### Branch & Push Safety
+## command-porting-20261028T202829-jay-flowers
 
-- /uf.finale never commits to `main`: it operates on the feature
-  branch, verifies no secrets are present in the tree, and returns
-  to `main` after completion.
-- Staging is explicit via `uf_finale_stage`, honoring the repo's
-  never-`git add -A` / `git add .` practice.
-- Untracked `openspec/changes/` artifacts MUST be committed with the
-  implementation edit, not left behind.
-- Commit authorship uses `normalizeModelName`; git trailers are
-  validated against `[a-zA-Z0-9._-]+`.
+Porting a verified personal global command into a UF repo's command set is a repeatable five-surface pattern, verified end to end on port-uf-rebase-pr (branch opsx/port-uf-rebase-pr, 2026-10-28, originating issue #851). First, stage the source command inside the repo as git-excluded scratch input (.local-sources/ via .git/info/exclude, never a deliverable) because delegated child sessions cannot read paths outside the workspace root. Second, port following the repo's canonical command conventions — uf.review-pr.md shaped frontmatter description, protect block, session-resume guard, argument validation before any tool call, phased execution, and a guardrails section. Third, replace hand-rolled git choreography with the deterministic plugin tools (git_fetch, git_rebase, git_rebase_abort, git_push_force_with_lease) per determinism pack DE-001 rather than paraphrased bash. Fourth, mirror the command byte-identically into internal/scaffold/assets/opencode/commands/ and register it in scaffold_test.go's expectedAssetPaths so uf init deploys it and the embedded-asset drift tests stay green. Fifth, update every documentation surface in the same change — AGENTS.md command table row and Project Structure command-count bump, docs/usage.md, docs/architecture.md, and a CHANGELOG entry carrying (Spec: openspec/changes/<name>/, Fixes: #NNN) per the repo's changelog convention. Destructive-operation safety rules ride along with the port unchanged: force-push only with --force-with-lease and only to the PR head branch, fail closed on ambiguous conflict resolution, and never merge, approve, or close the PR.
 
-### PR Creation & Context
+## error-handling-20261025T195217-jay-flowers
 
-- PRs are created via `uf_finale_create_pr`, which writes the body
-  to a temp file to avoid shell injection.
-- Step 5 sub-steps are lettered a-h: a=fork detection, b=generate
-  title, c=PR template detection, d=generate body, e=review-council
-  findings, f=show for approval, g=create, h=report URL; inserting
-  a sub-step requires re-sequencing all subsequent letters.
-- Confirmation gates (Steps 3 and 5f) carry a VISIBILITY DIRECTIVE:
-  the agent MUST print the full proposed text as plain assistant
-  output BEFORE invoking a tool that renders only summary content.
-- Originating-issue threading: `.openspec.yaml` `originating_issue`
-  emits `Closes #N` in the PR body; a branch-scoped route decision's
-  `issue_number` takes precedence on `/uf.unleash`-routed branches.
-- The github-pr-assign skill auto-assigns new PRs and closed issues
-  to jflowers.
+Failure-envelope hardening must audit sibling tools and validate full tokens, not just finiteness. Two gaps surfaced across the uf-finale count-path fixes (rebase-upstream-before-push PR #812, then issue #821): (1) fixing uf_finale_base_state's catch-to-zero left the identical pattern alive in sibling uf_finale_push_state — both tools count git rev-list --count output and both feed gate-deciding values (behindBy / diverged), but only the first was hardened, so the silent zero survived one tool over until a separate issue was filed. When hardening a failure envelope, grep sibling tools for the same coercion/catch pattern and fix them in the same increment. (2) The recorded recipe "Number.isFinite check mapping parse failures to the same failure code" is insufficient alone: parseInt is prefix-tolerant (parseInt('2x', 10) returns 2, which is finite), so partially-numeric stdout passes a finiteness check — the trimmed token must match /^\d+$/ before parseInt runs. Verified on quick/fix-push-state-catch-to-zero (unbound-force, 2026-10-25): the parseRevCount helper implements full-token digit validation and routes both exec throws and unparseable output through retryable PUSH_SYNC_COUNT / BASE_SYNC_COUNT envelopes, with the '2x' case pinned by a regression test and the consuming command's soft-gate branch (plus scaffold mirror) wired in the same increment.
 
-### CI Polling
+## extend-fetch-pr-review-context-20261030T010536-jay-flowers
 
-- CI status is polled via `uf_finale_ci_poll`.
-- A POST-CI MOMENTUM CHECKPOINT follows the CI-watch step: mark the
-  step complete, proceed immediately WITHOUT user-facing output, and
-  defer all reporting to the final summary. This counters the
-  post-compression failure mode where agents treat "report results"
-  as a stopping point.
+Code-review council outcome for the extend-fetch-pr-review-context change (branch opsx/extend-fetch-pr-review-context, reviewed 2026-10-29/30 at head 661a7ef3 against upstream/main 8ca8f892, 28 files +4744/-469): APPROVE WITH ADVISORIES on the first iteration — 4 successful reviewer assessments (architect, curator, guard, testing; the adversary run failed with a retryable provider error and was correctly non-voting), 13 advisories (4 MEDIUM, 9 LOW), zero blocking findings. The MEDIUM advisories cluster into two themes future workers should carry forward: (1) derived-field degradation semantics — /uf.fix-ci's IS_FORK = HEAD_REPOSITORY != BASE_REPOSITORY misclassifies same-repo PRs as forks when base_repository degrades to the empty string on non-github.com PR urls (GHES), flipping fork-aware remote resolution, and the FR-013 spec delta never received the zero-checks carve-out (empty stdout + "no checks reported" stderr marker at exit 1 → passing) that the implementation, tests, command prose, tool description, and CHANGELOG all carry, so the spec record would reintroduce the regression if re-implemented from; (2) DRY debt — the gh availability/auth prologue now exists in three near-identical copies across fetchPrReviewContext/fetchPrChecks/fetchFailedRunLogs (six sites counting the scaffold mirror), and the findGhArgv test helper in three suites instead of the shared gh-spawn-mock harness. These were accepted as non-blocking at PR time; the FR-013 back-port and the IS_FORK degraded-input guard are the two most follow-up-worthy. The mid-pipeline resume itself validated the durable-state pattern: checkpoint + review-council progress files let the code review resume at the Divisor dispatch without re-running the pre-flight, gaze, or context phases (delegation 16 of the change).
 
-### Unleash-Summary Artifact
+## issue-triage-20261102T025951-jay-flowers
 
-- `uf_finale_pr_context` reads
-  `.uf/artifacts/unleash-summary/<sanitized-branch>.json`, written
-  by `write_unleash_summary` since Oct 16 (commit 2531531, issue
-  #707) — the formerly-null PR context defect is closed.
+Triage gotcha for Constitution Principle VI (Deterministic Execution) prose→tool extraction issues: diff the issue's description of current behavior against the actual command prose before rating it VALID. In unbound-force/unbound-force#675 (create_fix_branch tool for uf.review-pr), the issue cites uf.review-pr.md lines 829-993, but that range now holds the Step 8 review-posting section — the fix-branch workflow sits at ~640-828 — and the issue misstates a load-bearing detail: it says the fix branch is created "from PR head" (tool description, procedure bullet, and the "PR head SHA not found" error example), while the command creates it from the base branch (git checkout <baseRefName> then git checkout -b) for pre-existing CI failures, per the commit template "pre-existing on <baseRefName> and unrelated to PR #<PR_NUMBER>". Because the only behavior-parity acceptance criterion covers sanitization, tests written from the issue would assert the wrong branch point and pass green — a test that masks a behavior regression. Rule: parity criteria in extraction issues MUST enumerate every preserved observable behavior (branch point, dirty-tree guard, collision check), and drifted line references are a stale-description signal warranting a content diff before VALID.
 
-### Base Sync
+## issue-triage-20261102T031733-jay-flowers
 
-- Base remote resolution prefers `upstream`, else `origin`; the
-  remote HEAD symbolic ref is used with `main` as fallback, and
-  ahead/behind counts are reported.
-- Template section 4 branches on `BASE_SYNC_FETCH` or
-  `BASE_SYNC_COUNT`; the gate is soft — a freshness check never
-  blocks the finale.
+When triaging Constitution Principle VI prose→tool extraction issues, verify the proposed tool's input contract against the outputs of the gather-tools already in the pipeline before treating the issue's sketched signature as complete. Issue #667 (generate_pr_body) lists template detection as a tool responsibility while omitting templateSections from its args — but uf_finale_pr_context already returns templateSections, unleashSummary (whatWasBuilt/howToVerify), diffStat, commitLog, and originatingIssue, and the uf.finale.md section-6c prose also consumes Known Issues and How-to-Test/Demo content the sketch omits. The spec phase must reconcile to avoid duplicating template detection across two tools (DRY) and to cover the full body contract. Corollary: line ranges cited in month-old issues drift (issue #667 cited uf.finale.md 392-454; after later landings the prose sits at 232-254 of a 399-line file) — verify against the current working tree and pin spans with text anchors at spec time (corroborates learning spec-authoring-20261019T223602).
 
-## History
+## issue-triage-20261102T032203-jay-flowers
 
-- Template extraction cut `uf.finale.md` from 1,104 to 333 lines
-  (~70% reduction) by moving mechanical choreography — staging, PR
-  creation, CI polling, context reads — into executable tooling,
-  per the determinism gate.
-- The base-sync step then regrew the template from 333 to 391 lines
-  (commits e072f2a-7e11c6b), adding the section 4 soft gate and
-  BASE_SYNC_COUNT consumption wiring.
-- Issue #707's null PR context was closed when the unleash-summary
-  artifact producer landed Oct 16 (commit 2531531).
-- Reliability hardening (Sept 29) introduced the VISIBILITY
-  DIRECTIVE (Steps 3 and 5f, plus /uf.review-council Step 7f) and
-  the POST-CI MOMENTUM CHECKPOINT to survive context compression.
-- Scaffold drift practice (June 22): `.opencode/commands/finale.md`
-  has an embedded copy at
-  `internal/scaffold/assets/opencode/commands/finale.md`; verify
-  byte-identity with `go test -race -count=1 -run
-  TestEmbeddedAssets_MatchSource ./internal/scaffold/` — the
-  targeted run avoids integration-test timeouts on Dewey/Ollama.
+Prose→tool extraction triage: a zero-match grep for the issue's proposed tool name does not prove the work is unimplemented — the capability can ship under a different name, a different plugin, and a different tool count, so the established "confirm the proposed tool is absent from the plugin" check yields a false not-implemented signal. Precedent: unbound-force #666 proposed wait_for_ci + check_mergeability in the uf-workflow plugin (filed 2026-10-05 under epic #659); name-grep returns zero matches, yet a later phase of the same epic (finale-token-reduction, CHANGELOG "Closes: #659") shipped the capability as ONE tool — uf_finale_ci_poll in the uf-finale plugin — folding mergeability in as a pre-check, with uf.finale.md Step 7 rewritten to call it and unit/golden/smoke/Go-contract tests in place. Refined verification sequence: (1) grep the consuming command file for the cited prose (the gh commands and result fields the issue quotes) — if the prose is gone, something replaced it; (2) capability-grep the plugin source for those commands and fields (ci_poll, mergeable, "gh pr checks"), never the proposed name alone; (3) check the parent epic's closure trail — openspec/changes/*/.openspec.yaml originating_issue and CHANGELOG "Closes: #N" footers; (4) the reviewing agent's own live tool registry can corroborate a differently-named shipped tool. Decision rule, contrasting siblings #667/#668 where cited prose residue remains (VALID, re-measured per DE-004): when the cited prose is fully replaced AND the capability is present under any name, the issue is delivered — close as completed/superseded rather than routing it to work.
+
+## issue-verification-20261016T191149-jay-flowers
+
+Issue-linkage instructions in completed task records can go stale mid-iteration when a sibling change closes the target issue. In the unleash-deterministic-tools review (2026-10-16), task 8.3 required PR #745 to emit `Closes #707` and called #707 "the open unleash-summary persistence request", but `gh issue view` showed #707 closed as COMPLETED at 12:06:55Z that day — before the docs issues (13:06Z) and the round-2 fix loop (15:27Z) — most plausibly via the sibling persist-unleash-summary change targeting the same issue. GitHub closing keywords no-op on already-closed issues. When reviewing or composing PR bodies with `Closes #N` linkage, verify the issue's state/stateReason/closedAt at review/composition time, not just at task-authoring time; if the issue already closed, reword the reference to `Refs #N` and note the prior closure rather than reopening.
+
+## review-council-20260811T174015-jay-flowers
+
+When running the /uf.review-council pipeline, do NOT halt between steps to wait for user confirmation. The pipeline has no explicit gate points requiring user input. Continue through all steps (spec review, implementation, code review, retrospective, demo) without stopping unless there is a genuine blocking condition like a REQUEST CHANGES verdict requiring user decision. Halting at invented gates wastes user time and breaks flow.
+
+## review-council-20261102T043643-jay-flowers
+
+In the unbound-force pipeline, originating-issue state terminates at PR creation, not at review time. /uf.unleash tier routing records issue_number in branch-scoped checkpoint state and OpenSpec changes may carry originating_issue in .openspec.yaml, but /uf.finale consumes both solely to emit `Closes #N` in the PR body. The review-context skill's Protocol 2 (Issue Linking) is explicitly conditional — its consumer table marks /uf.review-council as "Protocol 2 conditional (explicit PR number only)" and the protocol self-skips for local reviews without a PR body, which is exactly the pre-PR /uf.review-council path inside /uf.unleash Step 6 — and even when it fires, gh fetch failures continue without blocking (advisory, not a gate). divisor-guard's intent-fidelity checks are grounded in spec artifacts ("the original spec's stated goals and acceptance criteria"), not in the originating GitHub issue. Net effect: the pre-PR review council has no machine-readable path from a branch back to the originating issue's acceptance criteria, so quality verdicts ship without intent validation. Issue #563 proposes closing this gap with an intent-satisfaction check plus required issue-ID threading.
+
+## review-dispatch-20261102T043646-jay-flowers
+
+In unbound-force, the pre-PR review council is blind to originating-issue acceptance criteria by construction. The review-context skill's Protocol 2 (Issue Linking) runs only when a PR body is available — the consumer table marks it "conditional (explicit PR number only)" for /uf.review-council, and its error handling is advisory ("continue without blocking"), so it never gates a verdict. The local pre-PR path (/uf.unleash Step 6 Code Review) has no PR, so Protocol 2 is skipped entirely. Meanwhile the issue number recorded by tier routing (branch-scoped checkpoint state) and .openspec.yaml originating_issue are consumed only by /uf.finale to emit "Closes #N" in the PR body — review dispatch's build_review_prompts carries issue_content in triage mode only. Net effect: the council answers "is this code good?" with spec artifacts as the sole intent source, and the originating issue's ACs reach review only post-PR via /uf.review-pr. Verified against .opencode/skills/review-context/SKILL.md while triaging issue #563.
+
+## review-process-20261027T211146-jay-flowers
+
+Fix-loop blind spot for artifact-metadata findings: in the replicator-version-floor change (2026-10-27), specs-mode review correctly identified the three-way capability-name mismatch — proposal.md declaring New `replicator-version-floor` and Modified `doctor-replicator-group` versus a shipped ADDED delta at specs/doctor-replicator/spec.md against a capability absent from openspec/specs/ — but the round-2 delegated fix run (one judgment run applying all findings at once) repaired the website gate, docs surfaces, the Detail-field spec-visibility gap, and test extensions without reconciling the proposal/delta names, and code round 2 returned APPROVE WITH ADVISORIES without re-flagging it, so the mismatch shipped in the PR (flagged again at PR review). Rename/metadata findings in spec artifacts are invisible to code-focused fix runs and to `openspec validate` (ADDED deltas against new capability directories validate cleanly). Rule: when a specs-mode finding is routed to a fix loop, the next review round must re-verify artifact-name alignment explicitly — enumerate the proposal's New/Modified/Removed capability names and diff them against both the change's specs/ delta directories and the openspec/specs/ main-specs listing — before returning an approving verdict.
+
+## review-process-20261104T142418-jay-flowers
+
+A PR that closes N issues must be audited for change-record completeness before merge: enumerate every issue in the PR's closes list against the governing change's What Changes, design decisions, FR delta, tasks.md, and the CHANGELOG entries' Spec: references. Verified on PR 949 (review-dispatch-consumer-bounds, 2026-11-03): the PR closed five issues (#941 #945 #943 #946 #942) but the change artifacts documented only the first three; the two extra fixes — a dispatch_review_runs summary error suffix (#946) and a uf.review-pr self-authored verdict mapping (#942) — shipped as mid-branch commits whose CHANGELOG entries lacked the Spec: reference the change's own task 4.2 specified, with task 4.2 already checked complete. Behavioral changes to review tooling (tool output contracts, verdict-to-event mappings) are audit-trail obligations: an unrecorded change to how review verdicts post cannot be distinguished from drift in a later audit. The reconciliation audit is a fixed enumeration (closes list × record surfaces) and belongs at review time in the driver command; the remedy itself is doc-only — a bundled-fixes note or What Changes bullet, a task each, and Spec: tails — so accepting such feedback is cheap and correct whenever the shipped code is sound. Complements review-process-20261015 (fix known-wrong citations in the same PR) and code-review-20261027 (audit every parallel instance of a pattern a fix addresses).
+
+## test-architecture-20261028T214435-jay-flowers
+
+A retrospective learning captured during a change's own workflow that recommends a stronger test pattern for that change's deliverable creates an actionable obligation in the introducing change while it is still open — shipping the learning as prose while the code ships the weaker sanctioned path selects that path by omission rather than by decision. Verified on port-uf-rebase-pr post-PR review (2026-10-28): the test-architecture learning committed in the PR names uf.rebase-pr's force-push bounds as its example and directs asserting the load-bearing guardrail phrases 'in the introducing change', but the change landed only expectedAssetPaths registration plus parity/count coverage; symmetric loss of the never-force / never-push-base guardrails from both mirror copies remains invisible to every gate, and no design.md rationale records a deliberate choice of the parity-only path. Reviewer check: when a PR's own newly committed learning cites that PR as its example, diff the learning's recommendation against the PR's test surface before approving — either implement the recommendation in the PR or require an explicit recorded decision (with rationale) for the weaker path.
+
+## uf-unleash-20261024T160642-jay-flowers
+
+Bounded retry loops specified in agent-command prose need durable iteration state. The /uf.unleash spec-review decision gate checkpoints its iteration counter ( {"iteration": N}) so its 3-iteration cap survives session resumes; the build/test fix loop added in PR #815 keeps its counter in conversation state only ("keep the iteration counter"), so each resumed session re-enters with a fresh 3-iteration budget and the advertised "exits after 3 iterations" guarantee holds per session only. When adding a retry loop to command prose, record the iteration count in checkpoint data at each iteration and define resume semantics against the remaining budget.
+
+## uf-unleash-20261025T171523-jay-flowers
+
+A bounded retry loop's mid-loop counter can only live in a checkpoint step whose resume-detection semantics are safe for partial state. In /uf.unleash's build/test fix loop (PR 815 iteration 3 review), loop step 4 directed the quick gate to persist its fixLoopQuick counter "in the calling gate's durable checkpoint data" after every delegated attempt — but the quick gate's only checkpoint step (quick-pre-flight) is a completion claim that uf_unleash_detect_resume pairs with the implement claim (auto-recorded by the preceding whole-change delegation) to mark implement done. Recording it mid-loop makes a resumed session skip the still-failing blocking gate (the exact bypass the quick-pre-flight claim was created to prevent, cf. learning unleash-pipeline-20261020T125036); deferring it to the gate's on-success rule leaves the budget undurable (fresh 3 attempts per resume, violating the spec's cross-session MUST). The phase checkpoint is safe for mid-loop counters because it is verdict-bearing (detect_resume re-enters on a "failed" verdict), and Step 6's code-review-preflight step is safe because it is resume-inert (code-review completion derives from dispatch artifacts). Rule: before wiring loop state into a gate's checkpoint, classify the checkpoint step by its resume-detection role — completion claim, verdict-bearing, or inert — and give completion-claim gates a dedicated inert or verdict-bearing step for mid-loop state (e.g. a budget-only step name detect_resume ignores), or extend detect_resume to read a verdict/counter from the claim's data before trusting it. A durability claim's store enumeration must verify not just that each gate has a data key, but that the key's recording trigger and step semantics survive a mid-loop crash.
+
+## uf-unleash-20261028T202833-jay-flowers
+
+uf.unleash review-step completion is derived from dispatch artifacts, not checkpoint claims. Verified on port-uf-rebase-pr (2026-10-28): the prior session consolidated the code-review council to APPROVE WITH ADVISORIES but ended before recording the code-review checkpoint step, so get_progress reported checkpoint_claims.code_review false with resume_from "code_review"; uf_unleash_detect_resume nonetheless reported every step complete because the dispatch artifact under .uf/artifacts/dispatch/ records the approving verdict with a head SHA equal to current HEAD (code-mode freshness rule). When resuming a pipeline, never re-run a completed review step solely because its checkpoint is missing — probe the dispatch artifacts first, since artifact evidence is authoritative and a missing checkpoint claim is not evidence of incomplete work. The inverse also holds: a checkpoint claim without a matching approving artifact reports the review step incomplete, so record the checkpoint after consolidation to keep both signals aligned.
+
