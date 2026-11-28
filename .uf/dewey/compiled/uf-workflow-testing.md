@@ -1,123 +1,152 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:34:44Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_by: dewey-distill-auto
 sources:
-  - test-fixture-hygiene-20261011T013729-jay-flowers
-  - typescript-plugin-testing-20261012T235625-jay-flowers
-  - uf-workflow-testing-20261015T201843-jay-flowers
-  - uf-workflow-testing-20261015T203359-jay-flowers
-  - uf-workflow-testing-20261015T213217-jay-flowers
-  - uf-workflow-testing-20261016T135623-jay-flowers
-  - uf-workflow-testing-20261016T152656-jay-flowers
-  - uf-workflow-testing-20261016T162810-jay-flowers
-  - uf-workflow-testing-20261016T162816-jay-flowers
-  - uf-workflow-testing-20261016T202420-jay-flowers
-  - uf-workflow-testing-20261016T225128-jay-flowers
-  - uf-workflow-testing-20261016T225130-jay-flowers
-  - uf-workflow-testing-20261017T031909-jay-flowers
-  - uf-workflow-testing-20261017T142218-jay-flowers
-  - plugin-testing-20261022T121717-jay-flowers
+  - determinism-20261029T002846-jay-flowers
+  - determinism-20261029T134605-jay-flowers
+  - issue-triage-20261102T001443-jay-flowers
+  - issue-triage-20261102T025752-jay-flowers
+  - issue-triage-20261102T025755-jay-flowers
+  - issue-triage-20261102T025936-jay-flowers
+  - issue-triage-20261102T031622-jay-flowers
+  - issue-triage-20261102T031652-jay-flowers
+  - issue-triage-20261102T031744-jay-flowers
+  - plugin-architecture-20261017T124831-jay-flowers
+  - test-architecture-20261025T183504-jay-flowers
+  - test-architecture-20261025T201001-jay-flowers
+  - test-architecture-20261028T202245-jay-flowers
+  - test-architecture-20261101T011208-jay-flowers
+  - test-fixtures-20261031T145549-jay-flowers
+  - test-infrastructure-20261102T200850-jay-flowers
+  - test-infrastructure-20261102T212344-jay-flowers
+  - test-infrastructure-20261102T212355-jay-flowers
+  - test-infrastructure-20261102T212357-jay-flowers
+  - test-quality-20261029T132814-jay-flowers
+  - test-quality-20261029T155631-jay-flowers
+  - uf-init-20261029T232441-jay-flowers
+  - uf-workflow-20261026T213500-jay-flowers
+  - uf-workflow-20261026T214955-jay-flowers
+  - uf-workflow-20261027T133936-jay-flowers
+  - uf-workflow-20261030T212220-jay-flowers
+  - uf-workflow-20261102T013217-jay-flowers
+  - uf-workflow-testing-20261030T212246-jay-flowers
+  - uf-workflow-testing-20261031T024144-jay-flowers
 topic: uf-workflow-testing
 ---
 
-# UF Workflow Testing
+## determinism-20261029T002846-jay-flowers
 
-Testing doctrine for the `.opencode/plugins/` uf-workflow tool family: drive real implementations through injected dependencies, pin
-contracts structurally, and keep fixtures honest about branch, encoding, and scenario state.
+From uf-fix-ci spec review (2026-10-28): new /uf.* command specs cannot satisfy the determinism gate (DE-001/DE-005) by routing only git ops and CI polling through plugin tools. The gh-driven choreography — prereq existence checks, PR state fetch/parse, eligibility matrices, fork-aware remote resolution, per-check log enumeration — is exactly the 'mechanical procedural prose' the pack forbids adding where tools are feasible. Feasible tools exist and are frequently unconsidered: fetch_pr_review_context (extendable with state/mergeable/mergeStateStatus/headRepository/baseRepository), uf_finale_base_state + resolve_base_ref (fork-aware remote resolution), uf_finale_ci_poll (CI polling). Proposal Principle VI PASS rationales claiming 'mechanical steps execute through existing tools' must be checked against the full step inventory, not just the git-op subset. Counter-example worth emulating: every repo-factual claim in uf-fix-ci's artifacts verified exactly (scaffold_test.go:1855 'OpenCode commands (11)' comment, loadCommandCopies at command_contract_test.go:377, dispatch-contract test names at :254/:290/:329, openspec/specs baseline {ci, graphthulhu-distribution, review-council}, CHANGELOG '(Spec: ...)/(Docs: ...)' footer format, docs tables at usage.md:255 and architecture.md:529, uf.address-feedback §4.3 council-gate precedent, tasks.md [P] preamble matching the repo-wide template).
 
-## Current State (October 2026)
+## determinism-20261029T134605-jay-flowers
 
-### Driving real implementations
+When a spec invariant defines a constant by reference to another module's value (e.g., RD-FR-028's derived timeout "MUST NOT exceed 1_800_000 milliseconds (the existing TimeoutSchema/validateTimeout bound)"), the depending module needs an executable equality pin expressed as a behavioral drift test: import the referenced schema in the test file only, and assert safeParse(constant).success === true and safeParse(constant + 1).success === false. Test-only imports preserve the production module's purity (no zod dependency leaks into pure derivation modules), and co-locating the pin in the depending module's test file keeps the invariant visible at the seam where it can drift. Transitive pins in other test files (via input schemas that .max() the constant) verify the plugin input surface, not the referenced bound itself — the referenced schema's literal can still drift undetected.
 
-- Tool factories accept injected dependencies — a `GitExec` function plus `cwd` (uf-finale precedent) or `DelegateCommandDependencies`
-  `{client, readText, fileExists}` — so tests drive real tool logic rather than stubbing results. `executeAgentSession` runs via the
-  `fakeClient` pattern (invoke-agent.test.ts): recording session.create/message/prompt/abort fakes, responses cast `as unknown as X`
-  via an identity `fieldsResponse` helper.
-- fakeClient mechanics: the parent-message fake reports role "assistant" plus a VariantSchema-valid variant (default "default") or host
-  resolution fails; the child prompt fake echoes `request.body.model` so `model_mismatch` never trips; `hangPrompt:true` + `timeout:5`
-  exercises real timeout propagation (DELEGATE_FAILED, retryable, one `session.abort`); `hangMessage:true` plus `controller.abort()`
-  after a `setTimeout(0)` tick exercises host-resolution cancellation (DELEGATE_CANCELLED before any create).
-- Filesystem-free checkpoint testing: `vi.mock("node:fs", importOriginal)` overriding
-  existsSync/lstatSync/readFileSync/mkdirSync/writeFileSync. The first-checkpoint path defaults `lstatSync` to throw
-  `Object.assign(new Error(msg), { code: "ENOENT" })` — `isEnoent` checks `err.code`, so a plain `new Error("ENOENT")` does NOT work.
-  The existing-state path mocks `lstatSync` to `{ isSymbolicLink: () => false }` and `readFileSync` to prior ProgressState JSON.
-  `node:fs/promises` is a separate specifier unaffected by the `node:fs` mock — stub via the `readText` dependency.
-- Assert via recorded calls and parsed JSON arguments: `writeFileSync` once with
-  `resolve(cwd, ".uf/progress/<sanitizeSlug(branch)>/uf.unleash.json")` mode 0o600 (parse the JSON string argument for the
-  ProgressState shape); `mkdirSync` recursive+0o700; prompt composition via `calls.prompts[0].body.parts[0].text`; an empty GitExec
-  calls array proves no-checkpoint-on-failure/omission (exec runs only for checkpoint_step on a verified-success run).
-- Harness: an `invokeTool<T>` helper parses tool JSON output into a typed ToolResult discriminated union; separate Error vs non-Error
-  throw-path cases; `vi.useFakeTimers` in try/finally for polling loops; the invocation context supplies all four fields the tool reads
-  (sessionID, messageID, directory, abort) — cast the `tool()` return to `{execute: (args, ctx) => Promise<{output}>}` with a real
-  AbortController signal for cancellation tests.
-- Fakes distinguishing explicitly-passed `undefined` from an absent key use an `"in"` operator check
-  (`"hostVariant" in options ? options.hostVariant : "default"`) — `??` or `||` defaults erase the distinction.
+## issue-triage-20261102T001443-jay-flowers
 
-### Fixture discipline
+CHANGELOG entries that name their unit-test surface — the test file plus the enumerated covered behaviors — make a change's regression-protection claims verifiable from the change record alone. The rebase-upstream-before-push entry (unbound-force/unbound-force CHANGELOG.md, tracked by issue #810) lists `.opencode/test/uf-finale.test.ts` covering upstream remote preference, origin-only fallback, symbolic-ref failure falling back to `main`, the offline `BASE_SYNC_FETCH` envelope, the `BASE_SYNC_COUNT` envelope, and ahead/behind counts; each enumerated behavior maps 1:1 to an actual test in the file's `describe("uf_finale_base_state")` block (verified by grep during triage). Triagers and reviewers can confirm coverage claims with one targeted grep of the named file, and any gap between claimed and actual tests surfaces immediately. Authoring rule: when a change record summarizes new tool behavior, name the test file and the behaviors it pins.
 
-- Every artifact fixture must carry the scenario's branch: dispatch filtering uses `rev-parse --abbrev-ref HEAD` and `artifactJson`
-  defaults the envelope `context.branch`, so a fixture built for the default opsx branch while the fake GitExec reports a speckit
-  branch is silently filtered with no error — masquerading as a derivation bug while being correct mode/branch filtering.
-- Envelope timestamps are RFC3339 strings (`dependencies.now().toISOString()` in `envelopeFor`), so `Date.parse(string)` is correct;
-  numeric epoch-ms would hit the epoch-0 fail-safe fallback (never produced in practice).
-- Path-match mocks rather than counting calls: readState runs twice per invocation (reconcile, then recordAutoCheckpoint) and lstatSync
-  three times (state file x2, progress dir before mkdirSync). Fake `fileExists` keys on absolute paths (`resolve(cwd, ...)` results),
-  proving cwd confinement; after removals, grep tests for deleted identifiers to purge stale fixture metadata.
+## issue-triage-20261102T025752-jay-flowers
 
-### Structural pinning
+Triage "create a plugin tool that encodes X patterns" issues by first searching the plugin suite for an existing in-code implementation of the same deterministic logic. Issue #673 (classify_paths in uf-workflow) proposed re-encoding path-classification patterns whose category taxonomy (security, cli-ux, test-quality, documentation, ci-cd, dependencies, standard) and security_sensitive/user_facing flags already exist as the change-profile computation in .opencode/plugins/review-dispatch/index.ts feeding plan_review_dispatch. The repo's shared-primitives pattern — .opencode/lib/ pure functions such as classifyBranch (branch-classification.ts) and sanitizeSlug (uf-workflow-types.ts) — is the canonical resolution: extract the existing implementation to lib and wrap it, never re-implement. Dual classifiers for the same paths drift; acceptance criteria reading "encode all patterns in the new tool" are the tell that a duplicate is being specified.
 
-- Pins must be structural, not disciplinary: centralize CRLF normalization inside or directly beside the shared matcher
-  (`matchTaskLine`) so one pin covers every current and future consumer; per-consumer normalization drifts (CS-004 pushes the same
-  direction). Enumerate pin sites mechanically — grep `matchTaskLine` call sites — rather than trusting the fix's own test file.
-- Assert computed counts, not absence of failure: `unchecked_count === N` and `step_statuses.implement === false` on a CRLF fixture
-  with open tasks; a missing `\r` strip fails as a false implement-complete (count 0 is indistinguishable from genuinely complete —
-  `null` is the missing-file signal), never an error. `countUncheckedCheckboxes` remains unexported by design; its only access path is
-  `createUnleashDetectResumeTool` via the resume suite's `invokeDetectResume`/`fakeDeps` harness.
-- Single-sourcing refactors (WORKFLOW_TIERS) must grep member literals before claiming "cannot drift": a sibling hand-maintained
-  `z.enum` whose parsed value only feeds literal comparisons is invisible to derived-type protection; addition and rename drift
-  silently.
-- Command-prose pins: pin the tool name AND parameter block (`change_name`, `review_verdicts`, `learnings_stored` for
-  write_unleash_summary vs the deprecated 3-argument persist_unleash_summary) — a bare tool-name Contains assertion passes a
-  stale-signature call. Pin explicit spans ("Then persist the summary" to "## Guardrails") and mechanically checkable scenario counts
-  (ceremony blockquotes 15 to 2); scaffold drift tests enforce byte-identity between `.opencode/commands/` and
-  `internal/scaffold/assets/`, so one embedded assertion pins both.
+## issue-triage-20261102T025755-jay-flowers
 
-### Family test-pattern sets
+When triaging an issue that proposes encoding pattern-matching or classification logic into a new plugin tool, verify whether the same logic already exists elsewhere in the codebase before accepting "encode the patterns in the new tool" acceptance criteria. In unbound-force, path classification (categories, security_sensitive, user_facing, tier) already exists as the change-profile computation inside .opencode/plugins/review-dispatch/index.ts; re-implementing it in a new uf-workflow tool would create two classifiers that drift apart — the exact failure mode the shared-primitives pattern exists to prevent. The correct shape is extracting the existing implementation to .opencode/lib/ as a shared pure function (classifyBranch/matchTaskLine/sanitizeSlug precedent) with the new tool as a thin wrapper. When a member comment corrects an issue's proposed solution, fold the correction into the issue body or acceptance criteria before implementation starts, so a cold-start implementer cannot follow the superseded shape.
 
-- A new member of a tool family sharing a mutation/failure primitive (recordAutoCheckpoint fail-closed catch-alls, corrupt-read outer
-  catch-alls) must copy the family's complete test-pattern set: happy path, contract pins, fail-closed catch-all. The newest member is
-  the one systematically skipped because existing family tests create a false impression of coverage — enumerate every member's
-  catch-all error literal and grep the test tree for each before approving.
+## issue-triage-20261102T025936-jay-flowers
 
-### CRLF and byte-offset discipline
+Triage verification pattern for unbound-force plugin-tool extraction issues: four checks establish VALID. (1) The cited mechanical prose exists in the named command file — grep for the choreography tokens (e.g. "checkout -b", "fix/pr-") rather than trusting line numbers; citations drift as command files evolve (issue #675 cited uf.review-pr.md lines 829-993, but the fix-branch workflow sits at ~700-828 in current HEAD). (2) Judgment boundaries stay in the command per determinism.md DE-006 — human confirmation gates and push decisions remain LLM-controlled while only mechanics move to the tool. (3) Acceptance criteria name the repo's real invariants: the uf-workflow plugin has a dual-copy mirror (.opencode/plugins/uf-workflow/index.ts canonical + internal/scaffold/assets/opencode/plugins/uf-workflow/index.ts embedded, drift-detected), git tools follow the createXxxTool(exec: GitExec, cwd) factory pattern with tests in .opencode/test/uf-workflow.test.ts, and make plugin-test with the 94% coverage floor is the verification path. (4) Sibling issues under the same parent epic (e.g. #659 Phase 2) covering different tools are scope-mates, not duplicates. Minor under-specified parameters (e.g. an optional arg with no described consumer) are plan-time details, not NEEDS-CLARIFICATION blockers, when intent and acceptance criteria are unambiguous.
 
-- Shared line-grammar regexes with `$` anchors reject CRLF lines: in JavaScript `.` excludes `\r` and `$` without the `m` flag matches
-  only end-of-input, so a line ending in `\r` never matches. Normalize at one point (inside the shared matcher).
-- Keep byte-offset arithmetic on raw line lengths: `findTaskLine` strips the trailing `\r` for matching but accumulates `lineStart`
-  from `rawLine.length + 1`, so the flip offset (`lineStart + 3`, covering `- [ ]`'s space byte) stays byte-correct — the flip point
-  precedes any carriage return. Pin a single-byte flip: same total length, exactly one differing byte index.
-- Derive CRLF fixtures from LF fixtures via `content.split("\n").join("\r\n")` (derivation guarantees content parity), complemented by
-  a CRLF-complete fixture asserting count 0 / implement true to prove CRLF neither under- nor over-counts.
+## issue-triage-20261102T031622-jay-flowers
 
-## History
+When triaging gh-backed plugin-tool issues, map the issue's stated test mechanism to the repo's actual harness before accepting the criterion as written. Issue #669 (unbound-force) asks for "Tests added with mock BunShell", but the uf plugins deliberately use Bun.spawn argument arrays — NOT BunShell — for shell-injection safety (documented in .opencode/plugins/review-dispatch/index.ts runGhCommand), and the established mock is the shared Bun.spawn harness at .opencode/test/helpers/gh-spawn-mock.ts (used by the fetch-pr-review-context, fetch-pr-checks, and fetch-failed-run-logs test suites). The terminology imprecision is non-blocking because the intent (mock-based gh tests, no live network) is unambiguous; the correct triage action is to note the mapping so implementers reuse the existing harness instead of introducing a BunShell mock. Reinforcing why the test criterion is a hard gate rather than polish: .opencode/vitest.config.ts enforces a governance-controlled 94 percent statements / 85 percent branches coverage floor over plugins/** and lib/**, so any new uf-workflow tool shipped without mock-based tests fails make plugin-test mechanically — tool-extraction issues under Constitution Principle VI / DE-001 that omit the test criterion are incompletable as written.
 
-- 2026-10-11/12: uf-finale establishes the DI plugin-testing pattern (GitExec/cwd injection, `node:child_process` partial mocks,
-  invokeTool helper, security edge cases) — 572 tests across 23 files, 85%+ branch coverage.
-- 2026-10-15: the `node:fs` mock surface extends the pattern to auto-checkpoint tools; unleash-delegate composes fakeClient with
-  DelegateCommandDependencies to drive real delegation, timeout, and cancellation behavior.
-- 2026-10-16: CRLF defect — parseTasksText and countUncheckedCheckboxes stripped a trailing `\r` but findTaskLine did not, so
-  mark_task_complete returned TASK_NOT_FOUND on CRLF tasks.md files that parse_tasks and detect_resume accepted, violating the
-  documented "the two tools cannot disagree about what counts as a task" invariant (round-2 council 6f909849, artifact 8601976b; HIGH).
-- Pin decay: the round-2 fix pinned only the consumer it repaired (findTaskLine); the count consumer's pin was missed because the
-  resume suite's fixtures happened to be LF-only, surfacing as maintainer feedback item 11 (MEDIUM, /uf.address-feedback on PR 745) — a
-  discipline-dependent, per-consumer prescription. Resolved structurally: matchTaskLine centralization, computed-count pins through the
-  resume harness, CRLF-from-LF fixture derivation.
-- Contract evolution: the #707 write_unleash_summary → uf_finale_pr_context.unleashSummary field agreement
-  (whatWasBuilt/howToVerify/testResults) was initially verified only by JSDoc inspection; two-sided pinning with unrelated fixtures
-  leaves field-name agreement unguarded (a writer rename committed with its own test update keeps every suite green while downstream
-  reads undefined). Closed with an executable connecting test in uf-finale.test.ts feeding the writer's actual output into the reader
-  and asserting the consumed fields populate. Grammar-disagreement tests follow the same lesson: route every CRLF fixture through all
-  consumers of the shared grammar (parse, count, mark).
-- 2026-10-17: family catch-all enumeration, mechanical site enumeration, and enum single-sourcing generalize the structural lesson;
-  2026-10-22 adds the "in"-operator refinement for presence/absence assertions in fakes.
+## issue-triage-20261102T031652-jay-flowers
+
+Plugin-tool extraction issues that predate a landed extraction refactor go quantitatively stale while their DE-005 case strengthens — triage must re-measure, not invalidate. Triage of unbound-force #668 (resolve_conflict, filed 2026-10-05 citing uf.finale.md lines 625-953, ~146 lines, ~550 token savings) found the finale-token-reduction change had since shrunk the command to 399 lines with conflict recovery at section 7b (lines 302-351, ~50 lines), and the residual prose is no longer raw git commands but fixed sequences of already-tested tools (git_fetch → git_merge/git_rebase → abort-or-push → ci_poll) with judgment-free branching — the exact determinism-pack DE-005 sequence-collapse residue. Two triage consequences: (1) re-measure DE-004 efficiency deltas at plan time instead of trusting the issue's numbers; (2) recognize the composition shift — the proposed intent-level tool composes existing GitExec-injected primitives, so the test plan is primarily strategy→result contract tests plus rollback scenarios (merge conflict → git_merge_abort; rebase conflict → git_rebase_abort; force-push failure → merge fallback), reusing the established mockExec: GitExec fake pattern in .opencode/test/uf-workflow.test.ts rather than authoring new git-logic tests.
+
+## issue-triage-20261102T031744-jay-flowers
+
+For unbound-force plugin-tool extraction issues (Constitution Principle VI / DE-001), the acceptance criteria "Tests added" + "make plugin-test passes" are enforceable via the governance-controlled 94% statements coverage floor — but the floor only guarantees statement coverage. Happy-path-only tests satisfy it while leaving the tool's failure envelope (status error + retryable flag) and conditional behaviors (e.g. generate_pr_body's "Closes #N" emitted only when originating_issue is provided) contract-unverified. Triage should route DE-007's three seam layers into the spec's test tasks rather than relying on the floor: (1) registration surface — extend .opencode/test/registration-surface.test.ts and verify dual-copy mirror parity (.opencode/plugins/uf-workflow/ canonical + internal/scaffold/assets/opencode/plugins/uf-workflow/index.ts embedded, drift-detected); (2) documented output shape — extend golden-output-shape.test.ts covering BOTH success and failure envelopes; (3) write→read round-trips — the calling command (uf.finale.md) consuming the returned body. These Layer 1-3 test files are the shipped DE-007 precedent from PR #745 and are the natural extension points for each new uf-workflow tool.
+
+## plugin-architecture-20261017T124831-jay-flowers
+
+Plugin tool factories that validate input via Schema.safeParse(args) plus a hand-rolled issues-to-failure(INVALID_INPUT) envelope replicate that block once per new tool. The unleash-deterministic-tools increment added ten verbatim copies to plugins/uf-workflow/index.ts (uf_delegate_command, uf_unleash_detect_resume, scan_clarifications, resolve_clarification, parse_tasks, mark_task_complete, scan_conflict_markers, format_unleash_exit, format_unleash_demo, write_unleash_summary), violating CS-004's more-than-two-locations extraction rule and doubling every future envelope-policy edit through the byte-identical scaffold mirror. Rule of thumb: when a plugin's third tool factory opens with the same safeParse-to-failure prologue as its siblings, extract a shared parseFailure(result) helper in that same change — the block encodes envelope policy (issue formatting, retryability, error code), which is exactly the kind of knowledge that must not live in N places. Detection heuristic: grep the plugin for `code: "INVALID_INPUT"` and count distinct enclosing execute bodies; each occurrence beyond two is a CS-004 violation that a mirror sync will later double.
+
+## test-architecture-20261025T183504-jay-flowers
+
+Cross-phase interaction bugs — where an earlier pipeline phase creates the preconditions that suppress a later phase's behavior — are invisible to sub-component unit tests that bypass the orchestrator. In unbound-force's uf init, the embedded asset walk scaffolded .specify/memory/constitution.md before initSubTools() ran, which satisfied the bare .specify sentinel and silently suppressed `specify init` on every fresh non-force run for ~2 months. TestInitSubTools_SpecifyInit called initSubTools directly (bypassing Run()'s scaffolding phase) and no TestRun_* test stubbed LookPath for specify, so CI stayed green while the command was broken. The fix's regression coverage is the pattern to copy: (1) pin the delegation contract at the orchestrator level — full scaffold.Run() on a fresh t.TempDir() with LookPath/ExecCmd stubbed (TestRun_SpecifyDelegationOnFreshInit); (2) add a mechanical guard that enumerates the real configuration table and asserts the invariant (no embedded asset maps under any sub-tool sentinel — TestSimpleToolsSentinelsNotScaffolded), so the bug's precondition cannot be silently reintroduced.
+
+## test-architecture-20261025T201001-jay-flowers
+
+When a production data table's entry shape changes (sentinel path, base args, forceFlag), unit tests that mirror the entry via inline struct literals keep passing while exercising a synthetic configuration that matches no real entry — the fixture silently goes stale. In unbound-force fix-init-speckit-sentinel, TestInitSimpleTool_ForceReinitFails was converted to look up the real simpleTools specify entry (task 2.6 rationale: "a stale inline copy that can silently diverge from the table"), but TestInitSimpleTool_SentinelExistsNoForce kept its inline literal and now pins the old bare-.specify / no---force-in-args / forceFlag---force shape against the changed table. Rule: when hoisting or reshaping a production data table, grep the test suite for inline literal mirrors of its entries and convert them to real-table lookups in the same change (or mark them deliberately synthetic) — the lookup is cheap and keeps direct-call unit tests honest about the configuration they actually exercise.
+
+## test-architecture-20261028T202245-jay-flowers
+
+Two coexisting precedents govern regression protection for instruction-artifact (command markdown) content in unbound-force, and they protect different things. Drift-parity tests (TestEmbeddedAssets_MatchSource, TestAssetPaths_MatchExpected) verify equality between the canonical .opencode/ copy and the internal/scaffold/assets/ mirror — not the presence of required content in either. Symmetric degradation (a future edit dropping guardrail or convention text from BOTH copies) passes every parity, registration, and count test. The stronger precedent lives in the same test file: TestSpecReviewPerFindingGateContracts and TestUnleashCommand_ToolRoutingContracts pin site-unique phrases in command markdown (session-resume guards, severity rules, delegation call shapes) with the stated design "Each phrase is site-unique so deleting one wiring fails this subtest"; TestDeterminismPack_DE008SpawnToolParameters and TestDivisorGuard_DelegationDisciplineSpawnParameters extend the pattern to agent and pack files. Meanwhile address-feedback-compression-guards shipped guard content with drift-parity + manual validation only, so both paths are sanctioned. Reviewer check: when a change introduces a command whose guardrails bound destructive git operations (e.g., force-push history rewrite in port-uf-rebase-pr), evaluate whether the pin precedent should apply — assert the load-bearing phrases (protect-block delimiters, session-resume guard, validation regex, force-with-lease-never-force, never-push-base) in the introducing change, because parity tests cannot detect symmetric content loss on safety-critical instruction text.
+
+## test-architecture-20261101T011208-jay-flowers
+
+When a spec moves a MUST's guarantee into a wiring layer by passing a pre-computed outcome into a pure function (e.g., resolveSelection taking a ClassifierOutcome computed by the caller), unit tests on the pure function can only prove the outcome is *ignored* — they cannot detect that the producing subsystem (classifier cascade, engine, network call) was *invoked anyway*. A MUST phrased as "X bypasses the cascade entirely" then has no failing-test vehicle unless the plan adds a wiring-level assertion: a spy on the injected spawn/fetch seams, or an audit-record field that distinguishes "not run" from "result ignored". Verified on the model-matrix-delegation spec review: the landed unit tests passed synthetic selected outcomes alongside explicit params and asserted pack: null, while the wiring task's wording ("resolve the selection through resolveSelection with the classifier cascade for implement/unknown kinds") permitted an eager implementation that would violate the 45s-latency guard with every enumerated test green. Rule of thumb: for every "subsystem must not run" MUST, require an enumerated test that observes the subsystem's invocation seam, not just the selection record's final values.
+
+## test-fixtures-20261031T145549-jay-flowers
+
+When a test builds a fixture by appending bytes to a tool-deployed file, the fixture's validity (e.g., YAML well-formedness of an appended list item) can depend on an unpinned property of the deployed artifact — such as a trailing newline — that no test asserts. Disposition and byte-identity assertions stay green even if that property regresses, so the fixture silently stops modeling the realistic scenario the spec describes while the test comment keeps claiming validity. Guard the precondition at the append site (e.g., bytes.HasSuffix(seeded, []byte("\n")) with t.Fatalf before appending) or drop the well-formedness claim from the comment. Observed in TestRun_ReviewerCapabilitiesPreservedOnRerun (internal/scaffold/scaffold_test.go), which appends a reviewers entry to the deployed .uf/reviewer-capabilities.yaml.
+
+## test-infrastructure-20261102T200850-jay-flowers
+
+Safety properties implemented as error-shape conversions in production adapters are not covered by faked-dependency unit tests — the fake bypasses exactly the conversion logic the property depends on. In the preflight-project-checks review, uf_preflight_declared_checks' runProcessNoShell maps execFile's killed/signal error to timed_out + exit 124, but every timeout test preset ProcessResult.timed_out, so the real conversion had zero coverage (found 2026-11). Pair each documented safety property (timeout cap, output bounding, shell-less exec) with a real-process round-trip case: for timeouts, a sleep script with timeout_seconds: 1 asserting timed_out, exit code 124, and the rendered annotation.
+
+## test-infrastructure-20261102T212344-jay-flowers
+
+Node's execFile callback error object is an implicit runtime contract with two distinct kill shapes: a timeout kill surfaces as error.killed=true with error.signal set and error.code null, while a maxBuffer overflow surfaces as error.code='ERR_CHILD_PROCESS_STDIO_MAXBUFFER' with killed/signal unset (Node 24, Bun 1.4; not 'ENOBUFS'). When production code discriminates failure modes on these shapes (e.g. reporting timed_out vs output-limit), each branch needs its own direct test — a real-process case or a fake that reproduces the exact shape. The shapes are not documented as stable API, and a single mistyped property check silently misclassifies one failure mode as the other without failing any test that only exercises the other branch. In the preflight-declared change, the timeout branch got a real-process round-trip test (sleep + timeout_seconds: 1 → exit 124) but the output-limit branch shipped untested -- and keyed on 'ENOBUFS', a code neither runtime reports, which a real flood test would have exposed at once. Prefer real-process cases (or fakes copied from observed shapes) over shapes assumed from memory.
+
+## test-infrastructure-20261102T212355-jay-flowers
+
+When a library is built around a DI seam for testability (e.g. PreflightDeclaredDependencies with an injectable runProcess), the production adapters that sit AT the seam are the code least covered by the DI-based suite — every test injects a fake, so the adapter itself is only ever exercised by higher-layer tests that mock one level above it. In the preflight-declared change, runProcessNoShell (the production runProcess) contained the subtlest logic in the diff — a three-way error classification (timeout kill vs output-limit kill vs ordinary exit; the output-limit branch keyed on err.code === "ENOBUFS", which Node 24 and Bun 1.4 never report -- they use ERR_CHILD_PROCESS_STDIO_MAXBUFFER) added to fix a review finding — and repo-wide grep showed zero test coverage at any layer; unit tests injected the whole function away, golden tests mocked execFile above it, and round-trips only hit two of the three classes. Rule of thumb: for every injected dependency, ask "what test covers the production implementation of this seam?" If none does, either export the adapter or extract its classification logic into a pure helper and table-test it directly. Fixes made during review loops are especially prone to this gap — the fix lands in the adapter, the tests all sit on the fake side.
+
+## test-infrastructure-20261102T212357-jay-flowers
+
+In the unbound-force plugin test suite, the withBun helper (helpers/bun-runtime.ts) shims Bun.YAML.parse with JSON.parse so tests run under Node. Consequence: any feature whose production path parses YAML is only ever tested against the JSON subset of YAML — comments, unquoted keys, and block-list syntax never reach the production parser, and the deployed YAML template (the canonical day-one input) is never parsed by any test. In the preflight-declared change, all fixtures were JSON.stringify bodies or injected JSON.parse, so the 19-line comment-heavy .uf/preflight.yaml template shipped untested. Precedent for closing the gap: model-matrix-tracked.test.ts reads the deployed matrix text and validates it through parseYamlSubset (a comment-aware subset parser) plus schema validation. When reviewing or writing tests for a YAML-consuming feature in this repo, verify that (a) the deployed template text is parsed by at least one test, and (b) at least one hand-written YAML fixture with comments exercises the production parse path — JSON fixtures alone prove nothing about the grammar the shipped file uses.
+
+## test-quality-20261029T132814-jay-flowers
+
+Enumerated integration-test requirements in tasks.md can be marked complete via level-substitution: a scenario listed under 'Add integration tests' gets covered by pure-function unit tests in a different suite, satisfying each wiring link individually while the composed path stays untested. Observed on opsx/derive-per-run-timeout task 4.3: 'per-entry tiers derive different bases' was satisfied by run-timeout.test.ts unit tests and review-dispatch.test.ts planner tests, while dispatch-review-runs.test.ts (the named integration suite exercising the actual call site) contained zero references to per_run_timeout_tiers. Verification rule: before marking an integration-test task checkbox complete, grep the named integration suite for each enumerated scenario's distinctive input (e.g., per_run_timeout_tiers in dispatch-review-runs.test.ts) — absence means the requirement was level-substituted, not delivered.
+
+## test-quality-20261029T155631-jay-flowers
+
+Dual-sourced derivation inputs need a divergent-values pin. When a pure function's input can be sourced from an invocation argument OR a config object whose defaults are identical (dispatch max_parallel_runs: the invocation input field and the matrix limits field both default to 4), tests at the default value are consistent with every plausible wiring because provenance records only the value actually fed in. Extend the non-default-config pin rule to any argument with a same-named, same-defaulted twin in scope at the call site: one test with the sources diverging (e.g. input 2 vs matrix cap 4) pins the sourcing — asserting both the provenance record and the downstream multiplier (1.15 vs 1.45).
+
+## uf-init-20261029T232441-jay-flowers
+
+make check on opsx/extend-fetch-pr-review-context (2026-10-29) failed at the test stage: cmd/unbound-force TestRunInit_FreshDir reported "expected files processed in [71-75], got 76". Root cause is pre-existing on main: commit 0176f61b (feat(commands): add /uf.fix-ci) added internal/scaffold/assets/opencode/commands/uf.fix-ci.md as the 77th embedded asset but did not bump the main_test.go file-count range, leaving the comment arithmetic (76 total assets, base count 71) and the [71-75] assertion stale by one. Correct model after the addition: 77 assets, base 72, range [72-76]. The failure is environment-gated: it manifests only when all four activation-gated plugin probes succeed (fully-provisioned dev machine: base 72 + 4 = 76 exceeds the stale 75 cap). CI runners complete fewer activation probes, so Local CI on main stays green and the stale range went unnoticed there. Runtime proof: the test fails identically in a detached worktree at the merge-base (09dda515); the branch modified two existing assets and added none (asset count 77 at merge-base and at HEAD). Remediation: bump the range and comment arithmetic in cmd/unbound-force/main_test.go on a separate quick-tier branch per the commit-scope rule (the asset-count growth came from main, not from the feature branch). Reinforces the plugin-scaffold learning: the TestRunInit_FreshDir range must be bumped by the number of new scaffold asset files added.
+
+## uf-workflow-20261026T213500-jay-flowers
+
+Same-PR retrospective learnings are the nearest evidence when a spec, design, or CHANGELOG asserts a runtime capability, and a learning that falsifies the claim leaves the PR internally contradictory until every carrying artifact is corrected in lockstep. Observed on update-run-pipeline-plan (PR 839, 2026-10-26): the spec delta's ADDED requirement, design D3, proposal, command, scaffold mirror, and CHANGELOG all asserted "human gates inside delegated commands surface directly to the human through parented child sessions," while the same PR's learning uf-workflow-20261026T182050 recorded that uf_delegate_command children cannot surface question-tool prompts — a whole-pipeline /uf.unleash delegation hung at the spec-review question gate until the 30-minute cap. Review recipe: when triaging intent-drift feedback on a capability claim, first grep the change's own learnings for observed behavior; a dated, specific learning controls over an unsourced claim (content.md FA-001, VB-004). Fix recipe: correct every artifact carrying the claim in one pass — canonical command, byte-identical scaffold mirror (TestEmbeddedAssets_MatchSource), spec delta, design, proposal, CHANGELOG — because patching only the surface where the contradiction was found leaves the requirement-of-record and the user-facing changelog asserting the falsified behavior. Mechanism note: a delegated child that reaches an interactive gate hangs until the delegation timeout, and re-delegation resumes at that same gate (a loop, not a recovery); the documented recovery is re-anchoring on durable state (get_progress, parse_tasks, git status) and driving the remaining steps in the parent session.
+
+## uf-workflow-20261026T214955-jay-flowers
+
+Instruction text that gates delegation prompt contents on a shorthand phrase must define the phrase at the decision point it controls, and resume claims over a paused-exit variant list must be split by where each variant actually fires. Verified on update-run-pipeline-plan PR 839 review (2026-10-26, feedback item 4): the command, spec delta, design D4, and byte-identical scaffold mirror all carried "delegate /uf.unleash again with the same command_path and no routing context — the child resumes from its durable state" unconditionally across all eleven paused-exit variants. Two defects compound: (1) "no routing context" is undefined in the user-facing command and is misreadable as "omit the work-item description," which sends the re-run child into uf_unleash_route_decision's fallback human question ("What do you want to build?") that cannot surface from a parented child session — the delegation hangs until timeout; (2) tier-routing-dirty-tree and tier-routing-missing-tooling exit before any feature branch or durable checkpoint exists (tier-routing checkpoints only on success), so "resumes from durable state" is false for them — the re-run is a fresh restart needing description + issue refs re-supplied, with the orchestrator selecting the path from its [BLOCKED: <variant>] annotation. A spec scenario that exercises only one variant class (implement-phase-checkpoint) hid the over-broad claim from spec review. Authoring-side recipe (complement to the reviewer-check in uf-workflow-20261026T182020-jay-flowers): when command/spec/design text references a tool's exit variants, (a) define every shorthand inline where it gates behavior, (b) state resume/restart semantics per variant class, verified against where each variant fires in the tool source, and (c) include at least one spec scenario per class so an unconditional claim cannot survive review; sync the correction across command, mirror, spec delta, design, and the filed docs-gate issue body in the same commit (compiled/documentation-pipeline).
+
+## uf-workflow-20261027T133936-jay-flowers
+
+A command that prescribes uf_delegate_command delegations must state the timeout parameter alongside every parameter it names or omits: the tool's default (600,000 ms) is far below whole-pipeline runtimes, and silence ships the default invisibly. Verified on update-run-pipeline-plan (PR 839 council review, 2026-10-27): the rewritten /uf.run-pipeline-plan delegation contract enumerated the parameters to omit (task_classification, checkpoint_step, expected_artifact) but never mentioned timeout, while the same PR's learning uf-workflow-20261026T182050 recorded two whole-pipeline /uf.unleash delegations timing out — one at a question gate, one mid-implement — even at the 30-minute maximum. Reviewer check: for every prescribed delegation in a command under review, compare the delegated workload's expected duration against the delegation tool's timeout contract (default and maximum); an unstated timeout on a long-running delegation is an undocumented trade-off requiring an explicit parameter, a design-risk acknowledgment naming the overrun failure mode and its recovery path, or both. Same-PR learnings recording delegation timeouts are the nearest evidence for expected duration.
+
+## uf-workflow-20261030T212220-jay-flowers
+
+uf-workflow envelope extensions: when a plugin tool adds a field to its JSON result envelope (e.g., child_session_id on uf_delegate_command's DELEGATE_FAILED/DELEGATE_CANCELLED envelopes), extend the shared ToolFailure type in .opencode/lib/uf-workflow-types.ts — or introduce a tool-narrowed subtype — in the same change. Spreading the field in at the call site (`{ ...envelope, child_session_id }` in plugins/uf-workflow/index.ts) leaves the wire contract undocumented in the type system, forces tests into `(result as { child_session_id?: string })` structural casts, and removes compiler protection: a later rename or removal compiles cleanly and is caught only by specific runtime assertions. Observed on branch quick/sibling-evidence-agent-guidance (2026-10-30).
+
+## uf-workflow-20261102T013217-jay-flowers
+
+Feasibility boundary for Router-Pattern lifecycle collapse in the uf-workflow plugin suite (corroborated while triaging unbound-force/unbound-force#757): the @opencode-ai/plugin SDK (1.4.10) exposes no tool-invocation method on its client — Replicator MCP tools (forge worktree create/merge/cleanup, comms reservations) can only be invoked by the LLM, never from plugin code. Plugin code CAN spawn directory-scoped child sessions (executeAgentSession with query.directory — the mechanism behind uf_delegate_command and dispatch_review_runs). Agent runs are bounded by a 1,800s (1,800,000 ms) timeout ceiling, so intent-level tools must stay at per-task or per-batch granularity; whole-phase mega-tools exceed the ceiling. Any lifecycle-collapse design must therefore bracket LLM-driven MCP calls around plugin-native batch execution rather than absorbing the full lifecycle into one tool.
+
+## uf-workflow-testing-20261030T212246-jay-flowers
+
+When threading executor-produced identifiers (e.g., child session ids) into tool failure envelopes, lock the contract with a complete code × presence matrix driven through the real executor plus injected fakes: assert the identifier's exact value on DELEGATE_FAILED and DELEGATE_CANCELLED where the fake client's session.create returned a fixed id ("child-session"), and assert omission (toBeUndefined) on both codes where no child session was ever created (cancelled-before-child and child_create_failed). Both directions are needed because the field is conditionally present by design — presence assertions catch dropped threading, omission assertions catch erroneous always-include regressions. The fake-client pattern (session.create/message/prompt/abort recording fakes, hangPrompt:true for timeout propagation) composes with the real executeAgentSession so the threading is verified end-to-end rather than against a stubbed result.
+
+## uf-workflow-testing-20261031T024144-jay-flowers
+
+When threading an executor-produced identifier (e.g., a child session id) into a tool's failure envelopes, enumerate ALL failure return sites in the tool, not just the executor-failure branch — post-executor failures (artifact verification like EXPECTED_ARTIFACT_MISSING, catch-alls like DELEGATE_ERROR) can fire after the child session existed, and the failure message may direct readers to inspect exactly that child's output while providing no pointer to it. Check the type-doc's presence condition against every failure code the tool can return, and lock both presence AND omission per code with tests. Observed on quick/sibling-evidence-agent-guidance (PR #881, unbound-force): child_session_id was threaded into DELEGATE_FAILED/DELEGATE_CANCELLED envelopes but omitted at EXPECTED_ARTIFACT_MISSING, whose STOP message says "Check the agent output for errors" — while result.childSessionID was in scope at that return site.
+
