@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:37:07Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -13,6 +13,7 @@ sources:
   - gh-cli-20261015T234427-jay-flowers
   - ci-parity-20261019T022441-jay-flowers
   - ci-parity-20261019T111110-jay-flowers
+  - ci-integration-20261019T134429-jay-flowers
 topic: ci-coverage
 ---
 
@@ -106,3 +107,8 @@ topic: ci-coverage
   under-represent CI (10-14); checklists must map changed files to ALL workflows — ci_local, ci_checks, plus 
   security/dependency for manifest touches — every surface covered or explicitly excluded (10-19); every claimed CI 
   surface verified against `.mega-linter.yml` and workflow files before writing it into a parity note (10-19).
+
+## ci-integration-20261019T134429-jay-flowers
+
+Same-run artifact handoff pattern for CI quality reports: upload the coverage profile as a named artifact in the producing job on EVERY trigger event (including PRs) so the wiring is exercised cheaply on every PR run, then consume it from a downstream push-to-main-only job gated on `needs:`. Same run + same commit guarantees the profile's import paths map to identical source. On PR events the consumer job's `if:` evaluates false and the job is skipped (not failed) — pre-flight CI matrices should treat that as an expected-skip, not a pending or failed check. If an upstream gate step fails, the artifact is never uploaded and the consumer is skipped, which is the correct behavior: a failing build should not produce a quality report.
+
