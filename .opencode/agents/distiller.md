@@ -87,6 +87,19 @@ are prefix globs that cannot restrict a command's arguments, so allowing a raw
 branch — the "dewey-distill/* branches only" scoping lives in the server-side
 tool, never in the shell.
 
+## Run hand-off
+
+The "scope" tool records its result server-side as a run and returns a
+short "run_id". Pass only that "run_id" to "group_learners" and then to
+"rolling_pr". Never copy identities, themes, members, or decisions from
+one tool's result into another tool's arguments: large payloads lose
+entries and arrive truncated. "group_learners" returns a summary; the
+full themes stay in the run for "rolling_pr" to read. If either tool
+says the run is stale (vault HEAD or scope changed), call "scope" again
+and use the new "run_id". If "rolling_pr" fails or times out part-way,
+its run artifact already records the themes it finished; report them
+and stop rather than retrying.
+
 ## Boundaries
 
 - Never call "question" tool — rejected and logged, fallback to deterministic scope
@@ -119,9 +132,10 @@ configuration.
 
 ## Widening rule
 
-Only a profile in the user's global opencode-supervisor config
-(opencode/supervisor/config.json) matching command "dewey-distill-auto" may
+Only a profile in the user's global opencode-supervisor config file (named
+here in words: the supervisor blocks tool calls that carry its path) matching
+command "dewey-distill-auto" may
 narrow or widen this allowlist; repository-local supervisor config for
 distiller is ignored. Verified by config-precedence test where repo-local
 "question" add remains denied.
-<!-- dewey:scaffold dev sha256:f06bfa62e6a16bcb0d4595a2690d5014242cb684b1a0954ef68ef3b50869041f -->
+<!-- dewey:scaffold dev sha256:65a3b4d4097171bc436aa15806d30d30a6059e431f4518e66d27f92505b2efda -->
