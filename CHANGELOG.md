@@ -6,6 +6,25 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- warn-stale-agent-model-pins: `uf init` and `uf doctor` now
+  warn when a user-owned `.opencode/agents/*.md` file pins a
+  `model:` its embedded template no longer sets (drift left by
+  the template pin removal in ba55b8eb, which breaks pinned
+  agents with `Model not found` on machines without the
+  provider). The warning names each file and pinned model and
+  states the file is user-owned — `uf init` never edits agent
+  files, so the pin is removed by hand or kept on purpose.
+  `uf doctor` reports the same drift as a Warn-severity
+  advisory in the existing "Scaffolded Files" group (never
+  Fail, Pass when clean). Detection is one shared fail-open
+  helper (`scaffold.FindStaleAgentModelPins`) reused by both
+  surfaces: glob `.opencode/agents/*.md`, parse the
+  frontmatter for a top-level scalar `model:`, compare
+  against the matching embedded template by basename; files
+  without a matching template and glob/read/parse failures
+  are skipped silently. (Spec:
+  openspec/changes/warn-stale-agent-model-pins/proposal.md)
+  (Fixes: #1286)
 - review-head-preflight: PR-mode `/uf.review-pr <N>` and
   `/uf.review-council <N>` now run their local gates against the
   PR's frozen `head_sha` instead of whatever the agent had checked

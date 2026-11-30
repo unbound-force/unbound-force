@@ -483,6 +483,11 @@ func Run(opts Options) (*Result, error) {
 	// Warn about stale command references in agent files.
 	warnStaleCommandRefs(opts.Stdout, opts.TargetDir)
 
+	// Warn about stale model pins in deployed agent files
+	// (SC-FR-017). Advisory and read-only like the warning above:
+	// it never edits agent files and cannot fail the run.
+	warnStaleAgentModelPins(opts.Stdout, opts.TargetDir)
+
 	printSummary(opts.Stdout, opts.DivisorOnly, langExplicit, langDetected, result, subResults)
 	if opts.Stealth {
 		emitStealthSummary(&opts)
