@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:37:24Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -12,6 +12,10 @@ sources:
   - constitution-20261020T001445-jay-flowers
   - constitution-alignment-20261022T180739-jay-flowers
   - constitution-20261023T171911-jay-flowers
+  - constitution-alignment-20261102T024329-jay-flowers
+  - constitution-check-20261028T142736-jay-flowers
+  - constitution-governance-20261102T000209-jay-flowers
+  - constitution-governance-20261102T052138-jay-flowers
 topic: constitution
 ---
 
@@ -99,3 +103,20 @@ topic: constitution
 - **2026-10-25 audit**: website constitution confirmed replaced by the scaffold-default
   org-style document; constitution-check.md's four-principle enumeration remains the
   known open gap.
+
+## constitution-alignment-20261102T024329-jay-flowers
+
+Issue plans can carry stale constitution-principle counts into deliverables. Issue #713 (openspec 1.14.1 upgrade, filed 2026-10-13) agrees in Decision 2 to fix the unbound-force schema.yaml proposal instruction "all three org constitution principles" by writing FOUR — but the live org constitution (v1.4.0, amended 2026-10-14) defines SIX principles (I-VI, including V Security by Default and VI Deterministic Execution), and "four" matches only the hero constitutions (dewey/gaze/replicator each define four per sibling evidence). Implementing Decision 2 as written would replace one stale count with the next and recreate the defect in the forked schema. When triaging or implementing count-bearing fixes sourced from issues authored before or during a constitution amendment, re-verify the count against .specify/memory/constitution.md at implementation time and prefer count-free phrasing ("all org constitution principles") or runtime derivation from the constitution's Core Principles section. New carrier surface: an issue's "Agreed decisions" section feeding an openspec schema.yaml proposal instruction. Extends constitution-20261023T171911-jay-flowers and governance-drift-20261102T000211-jay-flowers (same pattern in Constitution Check sections and the constitution-check agent).
+
+## constitution-check-20261028T142736-jay-flowers
+
+Constitution checks go stale by version. The Unbound Force org constitution v1.4.0 (amended 2026-10-14) carries six principles: I Autonomous Collaboration, II Composability First, III Observable Quality, IV Testability, V Security by Default, VI Deterministic Execution. Proposals whose Constitution Alignment section enumerates only I–IV were written from a pre-V/VI template and fail the Compliance Review gate, which MUST verify alignment with all active principles at each planning phase (observed in the derive-per-run-timeout spec review, 2026-10-28: both omitted assessments would have passed, but the gate record was incomplete). Enumerate principles from the current constitution file at authoring time, never from memory or a prior proposal's section.
+
+## constitution-governance-20261102T000209-jay-flowers
+
+Issue #824 (and the validated compiled/constitution article) misattributes the four-principle enumeration to .opencode/commands/constitution-check.md — that path does not exist; the command file uf.constitution-check.md is a thin orchestrator with no principle list. The enumeration lives in .opencode/agents/constitution-check.md (line 43 "For each of the four org principles (I, II, III, IV)", line 95, line 99 "count, always 4", line 108 decision criteria "All four findings"), to which the command delegates; the cited line numbers 43/95 match the agent file exactly. A fix must also sync the tool-owned scaffold mirror at internal/scaffold/assets/opencode/agents/constitution-check.md per the drift-detection convention (embedded assets MUST match canonical sources). The durable fix per Principle VI / determinism pack DE-001 is deriving the principle list from the constitution document at check time instead of hardcoding a count — the hardcoded count is what let the template go stale through two amendments (V Security by Default in v1.3.0, VI Deterministic Execution in v1.4.0).
+
+## constitution-governance-20261102T052138-jay-flowers
+
+Composability claims in unbound-force operate at two layers that are easy to conflate during triage: heroes (repo-level tools — Gaze, Dewey, Replicator, uf — each a separately installable binary) and personas (agent files deployed by `uf init` — Cobalt-Crush, Mx-F-coach, constitution-check). Constitution Principle II v1.4.0 guarantees independent installability for *heroes* ("Every hero MUST be independently installable"), which is satisfied by the separate binaries; the *agent*-level wording the composability audit in issue #559 quotes comes from VISION.md, and persona-level install granularity genuinely does not exist beyond the `--divisor` carve-out. When triaging or reviewing composability-gap claims, first identify which layer the quoted text targets before classifying a claim as overstated. Related drift hazard: long-lived issues cite line numbers and flag counts that go stale as the codebase evolves (#559 cited scaffold.go L478/L1422 — now L785/L1881 — and three `uf init` flags; there are now five, though `--stealth`/`--check` are not persona-selection flags). Re-verify substance, not coordinates.
+
