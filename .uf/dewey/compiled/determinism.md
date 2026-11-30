@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:30:53Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -27,6 +27,32 @@ sources:
   - determinism-20261023T204408-jay-flowers
   - determinism-20261023T204412-jay-flowers
   - command-design-20261023T211834-jay-flowers
+  - command-prose-20261024T160644-jay-flowers
+  - delegation-contracts-20261103T164615-jay-flowers
+  - determinism-20261026T153203-jay-flowers
+  - determinism-20261028T202241-jay-flowers
+  - determinism-20261029T002846-jay-flowers
+  - determinism-20261029T133158-jay-flowers
+  - determinism-20261029T134605-jay-flowers
+  - determinism-20261029T172409-jay-flowers
+  - determinism-20261030T212232-jay-flowers
+  - determinism-20261101T225411-jay-flowers
+  - determinism-20261101T225413-jay-flowers
+  - determinism-20261102T025753-jay-flowers
+  - determinism-20261102T031652-jay-flowers
+  - determinism-20261102T031657-jay-flowers
+  - determinism-20261102T033521-jay-flowers
+  - determinism-20261103T210017-jay-flowers
+  - determinism-20261104T153529-jay-flowers
+  - determinism-20261104T153533-jay-flowers
+  - determinism-20261104T153536-jay-flowers
+  - determinism-20261104T153538-jay-flowers
+  - forward-aggregate-correlation-id-20261030T211521-jay-flowers
+  - governance-drift-20261102T000211-jay-flowers
+  - intent-drift-20261017T124835-jay-flowers
+  - issue-triage-20261101T225409-jay-flowers-2
+  - issue-triage-20261102T013210-jay-flowers
+  - issue-triage-20261102T013220-jay-flowers
 topic: determinism
 ---
 
@@ -150,3 +176,108 @@ with golden tests. By Oct 23, reviews treated them as the compliant precedent: e
 the tool (e.g. a persistent per-PR destination option under validateDiffPath's
 project-root allowlist) rather than prescribe shell choreography as prose, closing the
 producer gap that address-feedback-diff-path-input had left.
+
+## command-prose-20261024T160644-jay-flowers
+
+When a shared procedure block in command prose carries an exclusion clause, every call site's entry condition must encode the matching filter or the exclusion is unenforceable at that site. In /uf.unleash PR #815, "Pre-existing and environmental failures never enter the loop" is satisfiable at the phase checkpoint (verdict "failed" structurally implies a change-caused failure via the existing verdict rule) and at Step 6 (branch-caused filter stated at the gate), but the quick-tier pre-flight gate routes on "any check fails" with no classification step and no inventory in its checkpoint, so the exclusion cannot be applied there as written.
+
+## delegation-contracts-20261103T164615-jay-flowers
+
+Composition-site completeness for unstated-constraint fixes: when a fix documents a tool-enforced constraint (e.g., a 512-char maxLength that models violate) at the prose sites where agents compose the field, grep the command file for every occurrence of the field name and annotate each site — including templates for sibling tools that "enforce the same parameter contract" by reference, since they carry the identical limit and the identical failure mode. A CHANGELOG note that a template is "unchanged" documents that decision and keeps the sibling sites discoverable at review time.
+
+## determinism-20261026T153203-jay-flowers
+
+When a command-rewrite spec adds mechanical verification prose — paused-exit heading recognition, [BLOCKED: <variant>] annotation, disk-handoff artifact existence checks, gh pr view --json body containment checks with gh pr edit append — while declaring runtime/plugin code changes a Non-Goal, the increment-scoped Principle VI (determinism) trade-off must be documented explicitly. Claiming "no new procedural prose is added where an executable tool path exists" while the spec itself adds prose the plugin could render violates the constitution's conflict-resolution rule (trade-offs that weaken a principle must be acknowledged, not implicit). Correct pattern: state the trade-off in the Principle VI assessment and design, and record extraction of the prose into plugin tooling as a named follow-up change — or widen the current change's scope to include the tooling work.
+
+## determinism-20261028T202241-jay-flowers
+
+A documented DE-001 deferral in a command port scales with the scaffold: when the deferred mechanical prose (argument validation, remote-URL matching, gh existence checks) ships as a tool-owned asset under internal/scaffold/assets/, it deploys to every uf init repo, so a revisit condition written only in design.md prose ('extraction is revisited when a second command needs the same seam') has no owner and no trigger surface. Extend the established correct pattern (learning/determinism-20261026T153203: record extraction as a named follow-up change) with the fleet dimension: for scaffolded command assets, the extraction follow-up must be a tracked issue, and the proposal's Principle VI Constitution Alignment should count each prose-procedure concession explicitly rather than reading as an unqualified PASS. Verified on port-uf-rebase-pr: fetch/rebase/abort/push are delegated to plugin tools, but validation/matching/gh-checks remain prose with only an unowned revisit condition guarding the debt.
+
+## determinism-20261029T002846-jay-flowers
+
+From uf-fix-ci spec review (2026-10-28): new /uf.* command specs cannot satisfy the determinism gate (DE-001/DE-005) by routing only git ops and CI polling through plugin tools. The gh-driven choreography — prereq existence checks, PR state fetch/parse, eligibility matrices, fork-aware remote resolution, per-check log enumeration — is exactly the 'mechanical procedural prose' the pack forbids adding where tools are feasible. Feasible tools exist and are frequently unconsidered: fetch_pr_review_context (extendable with state/mergeable/mergeStateStatus/headRepository/baseRepository), uf_finale_base_state + resolve_base_ref (fork-aware remote resolution), uf_finale_ci_poll (CI polling). Proposal Principle VI PASS rationales claiming 'mechanical steps execute through existing tools' must be checked against the full step inventory, not just the git-op subset. Counter-example worth emulating: every repo-factual claim in uf-fix-ci's artifacts verified exactly (scaffold_test.go:1855 'OpenCode commands (11)' comment, loadCommandCopies at command_contract_test.go:377, dispatch-contract test names at :254/:290/:329, openspec/specs baseline {ci, graphthulhu-distribution, review-council}, CHANGELOG '(Spec: ...)/(Docs: ...)' footer format, docs tables at usage.md:255 and architecture.md:529, uf.address-feedback §4.3 council-gate precedent, tasks.md [P] preamble matching the repo-wide template).
+
+## determinism-20261029T133158-jay-flowers
+
+Feedback adjudication for adjudicated determinism deviations: classify DATA-DRIVEN when the ask maps to a normative declaration the change's enforcement surface omits. Procedure: diff the spec's pinned invocation strings against the contract test's clause inventory — if the spec normatively declares "the pinned invocation" but the test clause pins only choreography fragments, the mitigation claim is only partially real. Anchor the policy half of the ask (e.g., a blocking dependency on the retirement issue) in proposal Dependencies rather than leaving it in review-thread text, which is invisible to proposal-time constitution checks. An adjudicated deviation's interim mitigation is only as strong as the test clauses that pin it; near-term retirement (issue #861-style) raises rather than lowers the pinning urgency, because the retirement rewires exactly the lines the pins would guard while keeping all tests green.
+
+## determinism-20261029T134605-jay-flowers
+
+When a spec invariant defines a constant by reference to another module's value (e.g., RD-FR-028's derived timeout "MUST NOT exceed 1_800_000 milliseconds (the existing TimeoutSchema/validateTimeout bound)"), the depending module needs an executable equality pin expressed as a behavioral drift test: import the referenced schema in the test file only, and assert safeParse(constant).success === true and safeParse(constant + 1).success === false. Test-only imports preserve the production module's purity (no zod dependency leaks into pure derivation modules), and co-locating the pin in the depending module's test file keeps the invariant visible at the seam where it can drift. Transitive pins in other test files (via input schemas that .max() the constant) verify the plugin input surface, not the referenced bound itself — the referenced schema's literal can still drift undetected.
+
+## determinism-20261029T172409-jay-flowers
+
+OpenSpec changes that migrate mechanical prose to deterministic tools MUST include a DE-007 seam-verification task in tasks.md naming the three layers — registration surface, documented output shape, and write-to-read round-trips. Three consecutive changes (unleash-pipeline-hardening 3.4, delegation-skill-enforcement 4.2, spawn-subtask-classification-params 3.3) established the convention; extend-fetch-pr-review-context regressed by covering the substance across per-tool test tasks while omitting the named task. The named task is the mechanically confirmable audit trail — distributed substance does not satisfy DE-007's authoring-time limb. When authoring tasks.md for a prose-to-tool migration, copy the spawn-subtask-classification-params 3.3 phrasing verbatim and adapt the layer pointers.
+
+## determinism-20261030T212232-jay-flowers
+
+Determinism adjudication for guidance prose (Constitution Principle VI / DE-001): command text that routes agents to an existing executable tool satisfies the mandate when it states constraints (prohibitions, fallback paths) over judgment work like research direction — e.g., the sibling-references paragraph points at acquire_sibling_evidence, which internally performs the config discovery, verification, and pinning. It violates DE-001 when it re-implements a fixed procedure (existence check plus deterministic branch plus enumeration) that a single tool invocation already encapsulates. Test: if the surrounding work is judgment (what to research, what is relevant), the prose is a constraint layer; if the prose itself is the procedure with the same output every time, extract it to the tool.
+
+## determinism-20261101T225411-jay-flowers
+
+The rewritten /uf.run-pipeline-plan command (update-run-pipeline-plan change, PR #839) deliberately retains four orchestrator-side mechanical steps as command prose — paused-exit heading recognition, the [BLOCKED: <variant>] todowrite annotation, the disk-handoff verification loop, and the closes-linkage gh pr view / gh pr edit backstop — as a documented DE-001 trade-off recorded in the change proposal's Principle VI section under the determinism pack's Conflict Resolution rule. Issue #842 tracks their extraction into tested uf-workflow plugin tools. Reviewers who encounter mechanical prose in this command should cite #842 as the tracked deferral instead of filing a new determinism violation. Implementation note: the paused-exit variant-to-re-run-class mapping (mid-pipeline vs tier-routing variants) is deterministic routing that belongs inside the recognition tool per DE-006, not re-derived by the orchestrator.
+
+## determinism-20261101T225413-jay-flowers
+
+A follow-up issue that binds a documented determinism concession to actionable work (per learning determinism-20261026T153203 and the compiled determinism knowledge: "the removal issue bound to eliminating the prose itself") is triage-validatable with three checks: (1) every enumerated checkbox is genuinely mechanical under DE-001 (parsing, existence checks, git choreography, output template rendering) rather than judgment; (2) the named target executable surface exists in the repository (for issue #842: the registered uf-workflow plugin plus the .opencode TypeScript test suite with its 94% coverage floor); (3) provenance is complete — originating change, PR, and governing pack rule all cited. Issue #842 — extracting /uf.run-pipeline-plan's paused-exit recognition, [BLOCKED:] annotation, disk-handoff verification, and Closes-linkage backstop — is the shipped example, closing the loop that the 2026-10-26 learning prescribed after PR #839 documented the Non-Goal trade-off.
+
+## determinism-20261102T025753-jay-flowers
+
+In unbound-force/unbound-force, deterministic file-path classification (path regexes → categories including security/cli-ux/documentation/ci-cd/dependencies, plus security_sensitive, user_facing, and tier derivation) already exists as the change-profile computation inside .opencode/plugins/review-dispatch/index.ts. New classification consumers (e.g., issue #673's proposed classify_paths tool) MUST NOT re-implement the patterns — two classifier implementations drift. The correct shape: extract the existing classifier to .opencode/lib/ as a shared pure function (precedent: classifyBranch, matchTaskLine, sanitizeSlug), then expose a thin wrapper over it or fold it into whichever tool needs it.
+
+## determinism-20261102T031652-jay-flowers
+
+When triaging or reviewing proposals to extract deterministic lookup tables from command prose into tools, check the consuming boundary before endorsing a standalone agent-callable lookup tool. The determinism pack (DE-005/DE-006, codified from the Router Pattern per #758/#716) names verdict mapping and severity sorting as lookup-table branching that is mechanical orchestration: it must execute inside intent-level tools as constants or pure functions, and a standalone lookup the agent calls and then acts on re-introduces the orchestration hop the Router Pattern removes. A standalone lookup tool is justified only when a consumer survives outside the consuming tool's path; shared mapping constants belong in .opencode/lib/ as a single source of truth alongside existing projections (e.g., consolidate_dispatch's canonicalDecision) rather than as a second table. Case: unbound-force #671 (standalone map_verdict) vs the re-scoped #664 (post_github_review internal constant).
+
+## determinism-20261102T031657-jay-flowers
+
+Standalone lookup-tool proposals that serve a single deterministic consumer conflict with the Router Pattern (determinism pack DE-005): a judgment-free call-then-use sequence — call the lookup tool, read its structured result, pass it to the next call — is mechanical orchestration that MUST collapse into the consuming tool, with the lookup living inside as a constant or pure function (DE-006 names verdict mapping explicitly as such a routing decision). Triage disposition for these issues: keep the extraction issue open only if a consumer for the lookup survives outside the collapsed path; if it proceeds, require the mapping constants to live in the shared library (e.g., .opencode/lib/) alongside existing projections (such as consolidate_dispatch's canonicalDecision) so a single source of truth is maintained instead of a second divergent table. Observed triaging unbound-force/unbound-force#671 (map_verdict) against #664 (post_github_review internal constant).
+
+## determinism-20261102T033521-jay-flowers
+
+Triage/planning discriminator for unbound-force deduplication issues (evidence: issue #664, verified 2026-11-01): when mechanical procedural prose is shared across command files (CODEOWNERS 3-path probe, review-state fetch, verdict→event mapping, mktemp + gh api --input posting in uf.review-council.md and uf.review-pr.md), the correct resolution is an intent-level plugin tool (Router Pattern), not a skill. A skill keeps the LLM orchestrating a fixed judgment-free sequence — the exact pattern determinism.md DE-005 removes; a tool collapses it, with judgment products (composed review body, inline comments, human gate decisions) as validated parameters and fixed routing (verdict mapping, inline-comment top-15 sorting) as internal constants per DE-006. Fold standalone lookup sub-tools (e.g., #671's map_verdict) into the absorbing tool as internal constants — a standalone lookup tool re-introduces agent-chained calls. Strengthen human gates structurally by making them required parameters (gate_confirmed) so sessions resumed after context compression must re-supply them. Enforce no-behavioral-change with plugin tests (make plugin-test, DE-007 seam verification: registration surface, documented output shape, round-trips), never prose assertions. Gotcha: line-number citations in older issues drift as command files evolve — re-verify duplication with grep at triage time.
+
+## determinism-20261103T210017-jay-flowers
+
+DE-004 line-delta claims go silently stale when a review-fix commit amends instruction text after the counts were recorded. In PR #944 (preflight-declared-output), the skill-size claim "589 -> 598 lines (+9)" appears identically in proposal.md, tasks.md, and CHANGELOG.md, but the final diff nets +10 (+15/-5): the base skill file is 589 lines on main and the head file is 599, so the recorded before/after pair is arithmetically inconsistent with the diff under any counting method (598 - 589 = 9 ≠ 10). The error propagates because each artifact copies the prediction without re-measuring; re-run the line count after the final fix commit and update every copy.
+
+## determinism-20261104T153529-jay-flowers
+
+DE-001 extraction feasibility boundary (PR 949 lesson storage): when a mechanical enumeration loop's terminal calls target a tool on a separate MCP server (dewey_store_learning on the Dewey server), the consuming plugin cannot execute the loop, and the AGENTS.md determinism gate's 'where an executable tool is feasible' qualifier governs — the residual agent-executed loop is an accepted state, not a gate violation. The retirement path is an intent-level batch-store tool on the tool-owning server that takes the proposal array as a validated parameter (one call replacing N), not a partial extraction on the consumer side. Interim resilience must still be prescribed in prose; PR 949's rewritten lesson-storage sections are the precedent: Dewey unavailable -> informational skip with verdict unchanged, artifact read error -> fail closed, empty proposals section -> none submitted, legacy plugin with preview-only proposals -> stranded report, and never store lessons from capped previews or no-provenance retrievals.
+
+## determinism-20261104T153533-jay-flowers
+
+DE-001/DE-005 extraction assessment when a prescribed loop crosses a tool-server boundary: if the loop must call an MCP-server tool (e.g. dewey_store_learning on the Dewey server) that the plugin layer cannot invoke, extraction is infeasible in-repo and the residual is properly classified LOW with a documented retirement path (a future batch-store tool on the owning server), not escalated. Three tests decide the address-feedback disposition for such an item: (1) the AGENTS.md determinism gate binds mechanical procedural prose only 'where an executable tool is feasible' — the feasibility qualifier governs; (2) per learning determinism-20261101T225413, an extraction follow-up is actionable only when the target executable surface exists in the repository — a cross-repo target makes the item AUTHOR-DECIDES, since there is no in-scope branch change to apply and ACCEPT is inapplicable; (3) when the loop implements a spec MUST (PR 949's RD-FR-056 artifact-sourced consumer contract), removing or vagueifying the prescription would contradict the spec — retirement requires a spec amendment alongside the new tool. The correct in-scope action is documenting the accepted residual and retirement path in the feedback reply; keep the exact prescribed prose in the meantime, because deterministic instruction beats vague intent for drift control. Shipped example: PR 949's Lesson storage rewrite, which tool-extracted the read side (read_dispatch_artifact paging) and left only the MCP-boundary store step as prose.
+
+## determinism-20261104T153536-jay-flowers
+
+DE-001 residuals over MCP-bound tools are governed by the AGENTS.md determinism gate's "where an executable tool is feasible" qualifier. When command prose must orchestrate per-item calls to an MCP-server tool — dewey_store_learning once per lesson proposal across the five lesson-storing commands (uf.review-pr, uf.review-council, uf.triage-issue, uf.address-feedback, uf.unleash Steps 4 and 6) — the review-dispatch plugin cannot collapse the loop into an executable tool, so the prose loop is a legitimately accepted residual, not a DE-001 violation (verified on PR 949 feedback item 12: the architect reviewer rated it LOW, stated extraction is infeasible while Dewey owns the storage tool, and named retirement via a future batch-store tool on the Dewey side). The retirement pattern is an intent-level batch tool on the tool-owning MCP-server side, and feedback-time acceptance should be paired with a durable tracking artifact — the change's documentation-gate issue or a cross-repo follow-up on the tool-owning repository — because the originating issue closes with the fixing PR and the review thread becomes the only remaining record of the retirement path.
+
+## determinism-20261104T153538-jay-flowers
+
+DE-001/DE-005 residuals with infeasible extraction resolve to documented deferral, not prose rewording. The uf.review-* lesson-storage sections prescribe a per-entry dewey_store_learning loop that the determinism pack classifies as mechanical instruction, but extraction is infeasible: the store tool lives on the Dewey MCP server, which the review-dispatch plugin cannot invoke, so the AGENTS.md Determinism gate's 'where an executable tool is feasible' qualifier permits the prose. When a spec requirement (RD-FR-056) prescribes the loop as a MUST, rewording the command prose creates spec-command drift across five commands plus scaffold mirrors with zero determinism gain. The proportionate address-feedback resolution is documenting the accepted residual and its retirement path (a future batch-store tool on the tool-owning Dewey side) in the change record or the review reply — the residual should appear in the change's constitution-alignment record, not only in the review thread.
+
+## forward-aggregate-correlation-id-20261030T211521-jay-flowers
+
+Applying the forward-aggregate-correlation-id prose pattern (RD-CF-001) to uf.triage-issue.md: tasks.md labels the dispatch "Section 2.2" and the retrieval "Section 2.3", but in the actual file BOTH the dispatch_review_runs call and the no-provenance consolidate_dispatch retrieval live in Section 2.3 ("Dispatch Review Runs"), with finalization in Section 4.6 — the parenthetical call-site identification in the task text (tool-call names) is the authoritative locator, not the section numbers. Pattern-fidelity check that works well: extract the transient/permanent failure-mode bullets from the edited command and the uf.review-pr.md reference with awk and diff them — the D5 reclassification bullets should be byte-identical across commands. Verification shortcut for command-prose edits: replicate command_contract_test.go's normalizeCommandText (lowercase + whitespace-join) in a python one-liner to confirm asserted phrases survive, then run only the targeted Go test functions rather than full suites when later tasks own test refreshes.
+
+## governance-drift-20261102T000211-jay-flowers
+
+Fixing a hardcoded set enumeration in an instruction template requires sweeping the entire file for count-derived references, not just the cited lines. Verified during #824 triage: unbound-force's constitution-check agent (.opencode/agents/constitution-check.md) hardcodes the org-principle count in four places — the procedure loop (line 43 "For each of the four org principles (I, II, III, IV)"), the output-template repeat marker (line 95), the report summary field (line 99 "count, always 4"), and the ALIGNED decision criteria (line 108 "All four findings"). Patching only the two cited lines would leave the report template and verdict logic computing over a stale cardinality, so a governance verdict can return ALIGNED while silently omitting active principles (V Security by Default and VI Deterministic Execution at constitution v1.4.0). Prefer deriving the enumeration from the canonical document at run time ("for each principle in the org constitution's Core Principles section") per determinism pack DE-001, rather than replacing one stale count with the next.
+
+## intent-drift-20261017T124835-jay-flowers
+
+When a change redefines which signal is authoritative (e.g., checkpoint state → dispatch artifacts in /uf.unleash resumability), sweep every prose surface that states the old authority model — preambles, guard blocks, and mirrored scaffold copies — not just the step that implements the new model. In PR #745, Step 2 was rewritten to the artifact-first resumability model, but the SESSION-RESUME GUARD preamble at the top of the same file still declared "Only checkpoint state is authoritative for resumability", misdirecting the first decision every resumed session makes. Authority statements live in more places than the code that implements them; a grep for the old model's vocabulary (e.g., "checkpoint state is authoritative") across canonical and mirrored copies catches them cheaply at review time.
+
+## issue-triage-20261101T225409-jay-flowers-2
+
+Unbound Force triage pattern for determinism trade-offs: when a merged change keeps mechanical steps as command prose under a documented Non-Goal, the follow-up tracking issue must enumerate each deferred step as a checkbox, cite the governing rule by identifier (determinism.md DE-001), and name the target plugin and test suite — this satisfies the zero-waste rule's requirement that documented trade-offs map to actionable work and gives triage a verifiable citation instead of prompt archaeology. Security corollary from the Adversary domain: the deferred steps typically named in such issues (parsing delegation return text, git status checks, gh pr view/edit choreography) are dual liabilities — DE-001 violations AND unvalidated-input/resilience risks — because prose-instructed parsing drifts after context compression and carries no schema validation or fail-closed error handling; tool extraction remediates both at once. Exemplar: issue #842 tracking PR #839's update-run-pipeline-plan deferral (four extractions into the uf-workflow plugin's TypeScript test suite).
+
+## issue-triage-20261102T013210-jay-flowers
+
+Router Pattern (intent-level tool) collapse proposals can be triaged objectively against determinism DE-005/DE-006 rather than as subjective refactoring taste: the disqualifying question is whether any judgment sits between the chained tool calls, and that judgment-free test is mechanically checkable against the command prose. The well-formed proposal shape (issue #757, unbound-force): verify platform constraints up front (plugin SDK exposes no client tool invocation; the child-session executor is directory-scoped; a per-run timeout ceiling bounds tool granularity) and let the constraints gate phase boundaries — an immediately feasible phase absorbs the deterministic decision tail, a spike precedes the uncertain seam before commitment, and a conditional cross-repo phase is deferred until proven necessary — while explicitly enumerating the genuine judgment that stays with the LLM per DE-006.
+
+## issue-triage-20261102T013220-jay-flowers
+
+Triage of Router Pattern (intent-level tool collapse) proposals maps directly onto the determinism pack's rule ladder: DE-005 mandates collapsing judgment-free tool sequences into single intent-level tools; DE-006 requires the proposal to state its judgment boundary (what stays with the LLM); DE-007 requires the implementing tasks.md to carry seam-verification tasks naming the three layers (registration surface with input-schema parity, documented output shape, write→read round-trips) — codified from issue #765 after the #716 migration stream broke at its seams in live use (#732: the @opencode-ai/plugin tool() helper silently ignores non-zod args shapes); and DE-004 operationalizes qualitative size claims like "materially fewer steps" as measurable line/token deltas. Hallmarks of a well-formed collapse proposal: constraints verified against the platform (SDK client exposes no tool-invocation method; per-run timeout ceiling bounds tool granularity), phased decomposition with per-phase spec tiers (OpenSpec opsx/<name> per phase), and acceptance criteria whose done-state requires only the feasible phase to ship plus a documented spike for the gated phase.
+
