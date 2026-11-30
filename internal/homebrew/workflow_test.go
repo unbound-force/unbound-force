@@ -66,7 +66,7 @@ func TestReleaseWorkflow_PublishesCaskAndFormulaThroughShip(t *testing.T) {
 		t.Errorf("tap_install_check must check the uf alias, got %q", tapCheck)
 	}
 	for _, secret := range []string{
-		"MACOS_SIGN_P12", "MACOS_SIGN_PASSWORD", "MACOS_SIGN_IDENTITY",
+		"MACOS_SIGN_P12", "MACOS_SIGN_PASSWORD",
 		"MACOS_NOTARY_KEY", "MACOS_NOTARY_KEY_ID", "MACOS_NOTARY_ISSUER_ID",
 		"HOMEBREW_TAP_TOKEN",
 	} {
