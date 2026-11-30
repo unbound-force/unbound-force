@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
 // defaultEmbeddingModel is the enterprise-grade embedding model
@@ -858,6 +860,11 @@ func checkScaffoldedFiles(opts *Options) CheckGroup {
 	agentsDir := filepath.Join(opts.TargetDir, ".opencode", "agents")
 	group.Results = append(group.Results, checkDirWithCount(agentsDir, ".opencode/agents/", "agent files", ".md"))
 
+	// Advisory: deployed agent files pinning model: while their
+	// embedded template no longer sets one (SC-FR-018). Never
+	// Fail — see checkStaleAgentModelPins.
+	group.Results = append(group.Results, checkStaleAgentModelPins(opts))
+
 	// Check .opencode/commands/ with file count.
 	commandDir := filepath.Join(opts.TargetDir, ".opencode", "commands")
 	group.Results = append(group.Results, checkDirWithCount(commandDir, ".opencode/commands/", "command files", ".md"))
@@ -1001,6 +1008,68 @@ func stripDCPComments(data []byte) []byte {
 		result = append(result, line)
 	}
 	return []byte(strings.Join(result, "\n"))
+}
+
+// staleAgentModelPinsName is the CheckResult name of the stale
+// model-pin advisory, shared with the tests that verify the check.
+const staleAgentModelPinsName = "stale model pins"
+
+// checkStaleAgentModelPins surfaces deployed agent files whose YAML
+// frontmatter pins model: while the embedded template for the same
+// basename no longer sets one (SC-FR-018). It calls the injectable
+// comparison core scaffold.FindStaleAgentModelPinsFS — the same core
+// the uf init warning reaches through
+// scaffold.FindStaleAgentModelPins — rather than reimplementing the
+// glob, parse, and compare logic, so the two surfaces cannot drift.
+// Deployed-file reads route through the doctor ReadFile seam (the
+// injection every other content-reading check honors); the template
+// side still compares against the scaffold's embedded template set,
+// so injection stays seam coexistence, never reimplementation.
+//
+// The check is advisory and never returns Fail: a pin may be
+// intentional for a provider-specific deployment, so the doctor
+// surfaces drift without blocking on it. Warn severity also keeps
+// uf doctor's exit status unchanged, because Run returns an error
+// only when a check fails. An empty scan reports Pass — whether no
+// stale pins exist or the fail-open helper silently skipped a
+// glob, read, or parse failure — and the two are indistinguishable
+// by design.
+func checkStaleAgentModelPins(opts *Options) CheckResult {
+	// The nil fallback mirrors checkDCPConfig: defaults() already
+	// fills opts.ReadFile with os.ReadFile, so production behavior
+	// is unchanged, while direct check calls with a zero-value
+	// Options still read the real filesystem.
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+	pins := scaffold.FindStaleAgentModelPinsFS(opts.TargetDir, readFile, scaffold.AgentTemplates())
+	if len(pins) == 0 {
+		return CheckResult{
+			Name:     staleAgentModelPinsName,
+			Severity: Pass,
+			Message:  "no stale pins",
+		}
+	}
+
+	entries := make([]string, 0, len(pins))
+	for _, pin := range pins {
+		// pin.File needs no sanitization: a pin is reported only
+		// when its basename resolves against the embedded template
+		// asset set, so it is always one of the tool's own known
+		// file names. pin.Model is arbitrary frontmatter content
+		// and is rendered through the same sanitization core the
+		// uf init warning uses, so a hostile value cannot break
+		// the message into multiple lines or exceed the shared
+		// bound.
+		entries = append(entries, fmt.Sprintf("%s: %s", pin.File, scaffold.SanitizePinnedModel(pin.Model)))
+	}
+	return CheckResult{
+		Name:        staleAgentModelPinsName,
+		Severity:    Warn,
+		Message:     fmt.Sprintf("agent files pin a model their template no longer sets: %s", strings.Join(entries, "; ")),
+		InstallHint: "Remove the pin by hand or keep it on purpose; agent files are user-owned and `uf init` never edits them",
+	}
 }
 
 // checkDirWithCount checks a directory exists and counts files

@@ -674,6 +674,18 @@ func TestCheckScaffoldedFiles_Missing(t *testing.T) {
 	group := checkScaffoldedFiles(opts)
 
 	for _, r := range group.Results {
+		// The stale-model-pin advisory reports Pass in an empty
+		// directory by design (SC-FR-018): no deployed agent files
+		// means no stale pins. A clean advisory carries no
+		// InstallHint (Pass plus a hint renders as the
+		// optional-absent indicator), so it is exempt from both
+		// empty-dir expectations below.
+		if r.Name == staleAgentModelPinsName {
+			if r.Severity != Pass {
+				t.Errorf("%s severity = %v, want Pass in empty dir", r.Name, r.Severity)
+			}
+			continue
+		}
 		if r.Severity == Pass {
 			t.Errorf("%s should not pass in empty dir", r.Name)
 		}
@@ -723,6 +735,337 @@ func TestCheckScaffoldedFiles_LegacyCommandDir(t *testing.T) {
 	}
 	if !strings.Contains(r.InstallHint, "uf init") {
 		t.Errorf("legacy command install hint = %q, want 'uf init'", r.InstallHint)
+	}
+}
+
+// --- stale model pin advisory tests (SC-FR-018) ---
+//
+// These tests pin the doctor surface of the advisory wired into
+// checkScaffoldedFiles: severity, name, message rendering,
+// InstallHint, group membership, and exit-code neutrality. The
+// detection helper (scaffold.FindStaleAgentModelPins) and the shared
+// sanitizer (scaffold.SanitizePinnedModel) are pinned by the scaffold
+// suite in internal/scaffold/agent_model_pins_test.go and are
+// deliberately not duplicated here.
+
+// sanitizedModelMaxRunes mirrors the rune cap of the shared sanitizer
+// the advisory renders pinned values through
+// (scaffold.SanitizePinnedModel): 200 runes including the truncation
+// ellipsis, per SC-FR-017/SC-FR-018. Deliberately a local literal
+// rather than a cross-package import: the spec states the bound, and
+// this suite pins it independently of the scaffold tests that pin the
+// sanitizer itself.
+const sanitizedModelMaxRunes = 200
+
+// TestCheckStaleAgentModelPins_StalePinWarns pins the primary
+// SC-FR-018 scenario: a deployed agent file whose frontmatter pins
+// model while the embedded template for the same basename sets none
+// surfaces a Warn result in the "Scaffolded Files" group naming the
+// file and the pinned model, with an InstallHint explaining the
+// manual remedy.
+func TestCheckStaleAgentModelPins_StalePinWarns(t *testing.T) {
+	dir := t.TempDir()
+	// cobalt-crush-dev.md is an embedded template basename whose
+	// template sets no model:, so this pin is stale by definition.
+	content := "---\n" +
+		"description: \"Adaptive implementation engine.\"\n" +
+		"mode: subagent\n" +
+		"model: google-vertex-anthropic/claude-opus-4-6@default\n" +
+		"---\n\n# Role\n"
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md", content)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	// Through the group builder rather than the check directly: group
+	// membership in "Scaffolded Files" is part of the SC-FR-018
+	// contract.
+	group := checkScaffoldedFiles(opts)
+	if group.Name != "Scaffolded Files" {
+		t.Fatalf("group name = %q, want %q", group.Name, "Scaffolded Files")
+	}
+
+	results := make(map[string]CheckResult)
+	for _, r := range group.Results {
+		results[r.Name] = r
+	}
+	r, ok := results[staleAgentModelPinsName]
+	if !ok {
+		t.Fatalf("stale-pin advisory missing from %q group results", group.Name)
+	}
+
+	if r.Severity != Warn {
+		t.Errorf("stale-pin advisory severity = %v, want Warn", r.Severity)
+	}
+	if !strings.Contains(r.Message, "cobalt-crush-dev.md: google-vertex-anthropic/claude-opus-4-6@default") {
+		t.Errorf("stale-pin advisory message = %q, want it to name the agent file and pinned model", r.Message)
+	}
+	if !strings.Contains(r.InstallHint, "by hand") {
+		t.Errorf("stale-pin advisory InstallHint = %q, want it to carry the manual remedy wording (\"by hand\")", r.InstallHint)
+	}
+}
+
+// TestCheckStaleAgentModelPins_NoStalePinsPasses pins the clean-repo
+// half of the SC-FR-018 advisory: a repo whose deployed agent file
+// sets no model key reports Pass. A clean advisory must carry no
+// InstallHint — Pass plus a hint renders as the optional-absent
+// indicator (see formatIndicator), which would misrepresent a passing
+// check as an absent optional tool.
+func TestCheckStaleAgentModelPins_NoStalePinsPasses(t *testing.T) {
+	dir := t.TempDir()
+	// divisor-guard.md matches an embedded template basename; with no
+	// model key in frontmatter there is no pin to compare.
+	createFile(t, dir, ".opencode/agents/divisor-guard.md",
+		"---\ndescription: \"Intent drift detector.\"\nmode: subagent\n---\n\n# Role\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleAgentModelPins(opts)
+	if r.Name != staleAgentModelPinsName {
+		t.Errorf("advisory name = %q, want %q", r.Name, staleAgentModelPinsName)
+	}
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass with no stale pins", r.Severity)
+	}
+	if r.Message != "no stale pins" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
+	}
+	if r.InstallHint != "" {
+		t.Errorf("clean advisory must not carry an InstallHint, got %q", r.InstallHint)
+	}
+}
+
+// TestCheckStaleAgentModelPins_NonStalePinPasses pins the SC-FR-018
+// distinction between "no pins" and "pins that are not stale": a repo
+// that does contain a model pin the shared comparison does not
+// consider stale still reports Pass. The constructible variant is a
+// user-created custom agent — its basename matches no embedded
+// template, so the shared helper skips it (staleness is defined only
+// relative to a known template).
+//
+// The other non-stale variant — a pin whose template still sets
+// model — still cannot be constructed at the doctor level: the
+// advisory's template side always compares against the embedded
+// template set, and no embedded agent template pins model: today
+// (pinned by the scaffold suite's
+// TestTemplateAgentModelPin_NoEmbeddedTemplatePinsModel). The
+// scaffold suite covers that branch end-to-end through the
+// injectable comparison core
+// (TestFindStaleAgentModelPinsFS_TemplateStillPins); at the doctor
+// level both variants flow into the same empty-collection Pass this
+// test renders.
+func TestCheckStaleAgentModelPins_NonStalePinPasses(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".opencode/agents/my-custom-agent.md",
+		"---\ndescription: \"User-created agent.\"\nmodel: provider/model-id@default\n---\n\n# Role\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleAgentModelPins(opts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass for a pin the comparison does not consider stale", r.Severity)
+	}
+	if r.Message != "no stale pins" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
+	}
+}
+
+// TestDoctorRun_StalePinWarningDoesNotFail pins the SC-FR-018
+// never-Fail semantics end to end through Run: over a repo whose
+// agent file carries a stale model pin, with every other check
+// passing, the advisory renders as a Warn in the report while Run
+// returns no error and a zero Failed count. Run maps summary.Failed
+// to its error return (the TestExitCode "warnings only" contract), so
+// a zero Failed count is the clean exit status users see — the
+// stale-pin warning alone must never produce it.
+func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
+	dir := t.TempDir()
+
+	// Same scaffolded-file and stub setup as TestDoctorRun_AllPass,
+	// with one change: the agents file is a known-template basename
+	// carrying a stale model pin, so the advisory is the warning under
+	// test and nothing else in the repo content can fail the run.
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+		"---\n"+
+			"description: \"Adaptive implementation engine.\"\n"+
+			"mode: subagent\n"+
+			"model: google-vertex-anthropic/claude-opus-4-6@default\n"+
+			"---\n\n# Role\n")
+	createFile(t, dir, ".opencode/commands/test.md", "# Command")
+	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+	createFile(t, dir, ".specify/config.yaml", "# config")
+	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
+	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
+	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf/replicator: %v", err)
+	}
+
+	replicatorOut := "✓ OK\n"
+
+	var buf bytes.Buffer
+	opts := Options{
+		TargetDir: dir,
+		Format:    "text",
+		Stdout:    &buf,
+		LookPath: stubLookPath(map[string]string{
+			"go":         "/usr/local/go/bin/go",
+			"opencode":   "/usr/local/bin/opencode",
+			"gaze":       "/usr/local/bin/gaze",
+			"replicator": "/usr/local/bin/replicator",
+			"podman":     "/usr/local/bin/podman",
+		}),
+		ExecCmd: stubExecCmd(
+			map[string]string{
+				"go version":                             "go version go1.24.3 darwin/arm64",
+				"replicator doctor":                      replicatorOut,
+				"podman --version":                       "podman version 5.3.1",
+				"podman info":                            "host info",
+				"podman machine list --format {{.Name}}": "podman-machine-default",
+			},
+			nil,
+		),
+		ExecCmdTimeout: stubExecCmdTimeout(
+			map[string]string{
+				"replicator doctor": replicatorOut,
+			},
+			nil,
+		),
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	report, err := Run(opts)
+	if report == nil {
+		t.Fatal("Run returned nil report")
+	}
+	if err != nil {
+		t.Fatalf("Run returned error from a stale-pin warning alone: %v", err)
+	}
+	if report.Summary.Failed != 0 {
+		t.Errorf("expected 0 failures, got %d", report.Summary.Failed)
+	}
+
+	// The assertions above must hold against a warning that is
+	// actually present in the report, not its absence.
+	var advisory CheckResult
+	found := false
+	for _, g := range report.Groups {
+		if g.Name != "Scaffolded Files" {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name == staleAgentModelPinsName {
+				advisory = r
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("stale-pin advisory missing from Scaffolded Files group in report")
+	}
+	if advisory.Severity != Warn {
+		t.Errorf("stale-pin advisory severity = %v, want Warn", advisory.Severity)
+	}
+	if !strings.Contains(advisory.Message, "cobalt-crush-dev.md: google-vertex-anthropic/claude-opus-4-6@default") {
+		t.Errorf("stale-pin advisory message = %q, want it to name the agent file and pinned model", advisory.Message)
+	}
+}
+
+// TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel pins the
+// rendering bound the doctor message inherits from the shared
+// sanitizer: a pinned value carrying real newlines and a terminal
+// escape (smuggled through YAML double-quoted escapes so the file
+// stays well-formed YAML) plus a run past the rune cap renders as one
+// line — control characters collapsed to spaces, the value truncated
+// to sanitizedModelMaxRunes runes with an ellipsis — so a hostile
+// frontmatter value cannot break the doctor's line structure or
+// inject terminal escapes.
+func TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel(t *testing.T) {
+	dir := t.TempDir()
+	content := "---\n" +
+		"model: \"evil\\nmodel\\u001b[2J" + strings.Repeat("x", 220) + "\"\n" +
+		"---\n\n# Role\n"
+	createFile(t, dir, ".opencode/agents/divisor-adversary.md", content)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleAgentModelPins(opts)
+	if r.Severity != Warn {
+		t.Fatalf("advisory severity = %v, want Warn for a hostile stale pin", r.Severity)
+	}
+
+	// Expected entry: "evil\nmodel\x1b[2J" + 220 x runes collapses to
+	// "evil model [2J" + 220 x runes, then truncation keeps the first
+	// sanitizedModelMaxRunes-1 content runes and appends the ellipsis.
+	collapsed := "evil model [2J"
+	want := "divisor-adversary.md: " + collapsed +
+		strings.Repeat("x", sanitizedModelMaxRunes-len([]rune(collapsed))-1) + "…"
+	if !strings.Contains(r.Message, want) {
+		t.Errorf("advisory message = %q, want the collapsed, truncated entry %q", r.Message, want)
+	}
+
+	// Single-line guarantee for the whole rendered message.
+	if strings.ContainsAny(r.Message, "\n\r\t\x1b\x7f") {
+		t.Errorf("advisory message still contains control characters: %q", r.Message)
+	}
+}
+
+// TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam pins the
+// doctor ReadFile seam the advisory honors — the same injection
+// every other content-reading check uses: a stubbed opts.ReadFile
+// that fails every deployed-file read fails the scan open to Pass
+// with no stale pins. The Warn-to-Pass flip between real and stubbed
+// reads over the same repo is the proof the stub is actually
+// consulted: a check that bypassed the seam would keep reading the
+// pinned file from disk and stay Warn. Mirrors the os.ErrNotExist
+// simulation pattern the tool-severity tests use.
+func TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam(t *testing.T) {
+	dir := t.TempDir()
+	// The exact repo that warns under real reads: a known-template
+	// basename whose embedded template sets no model, with a
+	// deployed model pin.
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+		"---\n"+
+			"description: \"Adaptive implementation engine.\"\n"+
+			"mode: subagent\n"+
+			"model: google-vertex-anthropic/claude-opus-4-6@default\n"+
+			"---\n\n# Role\n")
+
+	// Baseline under real reads: the advisory must see the pin and
+	// Warn — otherwise the stubbed run below could pass vacuously.
+	realOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	if r := checkStaleAgentModelPins(realOpts); r.Severity != Warn {
+		t.Fatalf("real-read advisory severity = %v, want Warn over the stale-pinned fixture", r.Severity)
+	}
+
+	// Stubbed reads: every deployed-file read fails; the scan fails
+	// open and the observable result flips to Pass.
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  func(string) ([]byte, error) { return nil, os.ErrNotExist },
+	}
+	r := checkStaleAgentModelPins(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("stubbed-read advisory severity = %v, want Pass (fail-open through the ReadFile seam)", r.Severity)
+	}
+	if r.Message != "no stale pins" {
+		t.Errorf("stubbed-read advisory message = %q, want %q", r.Message, "no stale pins")
 	}
 }
 
