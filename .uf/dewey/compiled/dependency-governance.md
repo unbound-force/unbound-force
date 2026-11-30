@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:35:12Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -17,6 +17,10 @@ sources:
   - dependency-management-20261019T211511-jay-flowers
   - dependency-management-20261019T211518-jay-flowers
   - dependency-management-20261019T211521-jay-flowers
+  - artifact-provenance-20261102T052135-jay-flowers
+  - issue-triage-20261102T005719-jay-flowers
+  - issue-triage-20261102T005722-jay-flowers
+  - issue-triage-20261102T005725-jay-flowers
 topic: dependency-governance
 ---
 
@@ -129,3 +133,20 @@ with the exact-value test assertion landing in the same lockstep commit as the c
 The actions/upload-artifact v7.0.2 bump in ci_local.yml was retained and is now properly
 SHA-pinned, satisfying the constitutional requirement for API-verified SHAs with documented
 rollback and validation evidence.
+
+## artifact-provenance-20261102T052135-jay-flowers
+
+Value-drift failure mode of the unbound-force artifact envelope contract (issue #556; complements the #557 required-ness learnings schema-contracts-20261102T051816/17): the envelope's required `version` field — documented as "Hero version (semver)" in schemas/envelope/v1.0.0.schema.json, the envelope README, website docs, and Spec 002 — was populated from an exported package constant `const Version = "1.0.0"` in internal/artifacts/artifacts.go, so every envelope from every release reported 1.0.0 while passing all schema checks. Schema-valid is not provenance-correct: structural validation cannot catch a required field populated from a constant, so triage of metadata defects must verify the value's source, not just field presence. Wiring note for the fix: the release pipeline already injects the binary version via `-X main.version` (.goreleaser.yaml), but internal/ MUST NOT import cmd (go pack AP-007), so the convention-consistent fix is link-time `-X` injection directly into a package-level `var Version = "dev"` in internal/artifacts (const→var is read-compatible; no runtime mutation) or threading through an Options struct (go pack AP-001); a runtime SetVersion(v) mutator reintroduces the global mutable state that AGENTS.md and go pack CS-007 prohibit. Gaze demonstrates the intended pattern via gaze_version in gaze/internal/taxonomy/types.go Metadata.
+
+## issue-triage-20261102T005719-jay-flowers
+
+Spec-phase issues that plan a pinned dependency addition triage as VALID when they commit to the gatekeeping conditions at implementation time (documented rationale, verified target, rollback path, review + CI approval) and defer the exact pin version to work start rather than naming an unverified one — the gatekeeping rule binds pins at implementation, so spec-time deferral is compliant, not vague. Corroborate stated existing-pin versions against the enumerated record locations (package.json + scaffold/embedded mirror + AGENTS.md Technology Stack): stale figures propagate from unarchived spec MUST text — #714 carried "@opencode-ai/plugin 1.4.10" from the review-council-multi-model-fanout SC-FR-003 requirement after the pin moved to 1.19.0 — so an issue that explicitly corrects a stale figure against current manifests (as #799 does, citing both .opencode/package.json and internal/scaffold/assets/opencode/package.json) is evidence of verification, strengthening rather than weakening validity.
+
+## issue-triage-20261102T005722-jay-flowers
+
+Verifying dependency-version claims in unbound-force issues requires checking both manifests — the live `.opencode/package.json` and its scaffold mirror `internal/scaffold/assets/opencode/package.json` (byte parity is a tested drift-detection invariant) — plus AGENTS.md's Technology Stack. Version figures go stale silently when governance-mandated pins are updated: the "1.4.10" figure cited in issue #714 traces to spec requirement SC-FR-003 (review-council-multi-model-fanout), which mandated @opencode-ai/plugin 1.4.10 at authoring time, while both manifests and umbrella #797's verified-facts section now record 1.19.0. Issue #799 demonstrates correct practice: it names both manifest locations, cites the verified figure, and flags the older one as stale. Triage should treat a cited version verified in only one location, or inherited from an older spec FR whose pin has since been governance-updated, as unverified.
+
+## issue-triage-20261102T005725-jay-flowers
+
+Verifying dependency-version claims against repository manifests during issue triage catches stale figures before they propagate into specs. Issue #799 (OpenCode v2 migration strategic spec) self-corrected predecessor #714's stale "@opencode-ai/plugin 1.4.10" figure by verifying 1.19.0 in both .opencode/package.json and the scaffold mirror internal/scaffold/assets/opencode/package.json (the two manifests are byte-identical); triage independently confirmed both carry the 1.19.0 pin, matching umbrella #797's "Verified facts" section. In gatekept repos, the "verified target" condition for pinned dependency additions depends on this current-state verification — predecessor issues are not a reliable source for version figures, and specs that cite them without re-verification bake stale pins into governance artifacts.
+
