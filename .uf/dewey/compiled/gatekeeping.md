@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:35:32Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -19,6 +19,9 @@ sources:
   - ci-governance-20261020T170549-jay-flowers
   - coverage-governance-20261022T192847-jay-flowers
   - gatekeeping-20261022T192853-jay-flowers
+  - gate-integrity-20261102T033528-jay-flowers
+  - gate-integrity-20261102T041749-jay-flowers
+  - gatekeeping-20261028T174501-jay-flowers
 topic: gatekeeping
 ---
 
@@ -134,3 +137,16 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
 - Oct 22 — coverage-floor strengthening exemplar: ts-plugin-coverage-gate raises the plugin statements floor 90→94
   (issue #780), establishing strengthening-via-governance-change as noted-not-flagged and headroom-based floor
   methodology.
+
+## gate-integrity-20261102T033528-jay-flowers
+
+Deduplicating security-control prose (MANDATORY GATE confirmation blocks, session-resume guards, shell-injection-prevention temp-file procedures) out of command files into an on-demand-loaded skill makes gate enforcement contingent on the skill actually loading: a skipped load step, a context-compression event dropping the reference, or a missing skill file silently removes a human-confirmation gate — the same compressed-context instruction loss the session-resume guard exists to defend against (a self-undermining extraction). Shipped gate specs also verify enforcement by structural presence (openspec/changes/harden-implement-gates: a CRITICAL RULE block within 5 lines of the AskUserQuestion instruction), which a 2-line skill reference cannot satisfy. Under Constitution Principle VI / determinism pack DE-003, prescribed gate output must be tool-rendered (precedent: format_unleash_exit, format_unleash_demo); a skill is at most interim documentation. Triage/review rule for dedup issues touching gate or security-procedure text: accept the dedup, but require the extraction target to be a tested tool (or the prose to stay inline at the point of use), an explicit gate-preservation parity acceptance criterion, and a structural-presence or seam test — "make check passes" does not exercise prompt-level gate behavior.
+
+## gate-integrity-20261102T041749-jay-flowers
+
+When triaging an issue that wires a validation-gate CLI into an automated harness or hook (pre-commit, pre-push, CI step, agent validation loop), confirm exit-code propagation is an explicit acceptance criterion. A gate whose non-zero exit is swallowed by the harness loop silently disables enforcement — the wiring appears complete while the gate is a no-op. unbound-force#584 (wiring `uf gate` as `validation_loop.script` on FullSend harnesses) scopes this correctly by listing "Verify exit code semantics work correctly in the harness loop" as a deliverable; treat the absence of an exit-code-semantics check in similar wiring issues as a gate-integrity gap worth flagging at triage.
+
+## gatekeeping-20261028T174501-jay-flowers
+
+Gatekeeping-safe pattern for wiring a configured-but-prose-mediated limit into execution (observed in openspec/changes/derive-per-run-timeout, issue #849): when a governance value (e.g. .uf/review-matrix.yaml limits.per_run_timeout_seconds: 1200) exists in config but never reaches execution because an LLM is expected to copy it into a tool argument, the fix that enforces it is NOT a gate modification — provided the spec (a) leaves the canonical config file byte-untouched, (b) adds only optional schema fields whose code defaults reproduce the pre-existing bounds (ceiling = existing TimeoutSchema maximum, no per-tier overrides by default), (c) states explicitly that wiring raises the effective floor to the already-authorized configured value (strengthening enforcement, per the D11 authorization record), and (d) includes a verification task that git-diffs the canonical config and its scaffold mirror against the base branch plus confirms the schema bound is unchanged. This four-part structure lets a reviewer distinguish "enforcing the configured gate" from "changing the gate" without archaeology, and it is the reusable template for any gate-adjacent execution change.
+
