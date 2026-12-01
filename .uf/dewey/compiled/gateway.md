@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:38:54Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -8,6 +8,9 @@ sources:
   - gateway-4
   - gateway-5
   - auth-1
+  - fullsend-inference-20261102T021655-jay-flowers
+  - fullsend-inference-20261102T021658-jay-flowers
+  - fullsend-inference-20261102T021703-jay-flowers
 topic: gateway
 ---
 
@@ -96,3 +99,16 @@ full TokenManager encapsulating the entire lifecycle. Durable lesson: when extra
 shared infrastructure, trace ALL callers across the codebase, not just the caller that 
 motivated the extraction — the Bedrock dependency was invisible from the Vertex-focused 
 perspective.
+
+## fullsend-inference-20261102T021655-jay-flowers
+
+In Fullsend-managed repos, the WIF settings in .fullsend/config.yaml (inference.project, inference.wif_provider) and the FULLSEND_GCP_WIF_PROVIDER / FULLSEND_GCP_PROJECT_ID secrets route Vertex inference for Claude Code — they are not the OpenAI path. Deleting those secrets or the GCP identity-pool provider mapping breaks every agent run in the affected repos. The self-deployed agentgateway route (requires fullsend v0.47.0+) is OpenAI-only: keep Vertex on per-repo WIF, mount only the OpenAI key in Secret Manager, enforce strict GitHub-OIDC jwtAuth with a repo allowlist, remove x-api-key on every model, and bound spend with localRateLimit plus --max-instances 1. GPT models through the gateway run on pi and Codex; Claude Code is not a supported path for GPT models (Messages-to-OpenAI translation untested). Tracked in unbound-force/unbound-force#730.
+
+## fullsend-inference-20261102T021658-jay-flowers
+
+unbound-force org inference topology (per issue #730 and its correcting comment, corroborated by fullsend v0.46.0/v0.46.1 release notes in unbound-force PR #701): the Fullsend WIF settings (inference.project / inference.wif_provider in .fullsend/config.yaml, the vertex-wif auth route) are the Vertex inference path that Claude Code runs on in all four hero repos (unbound-force, replicator, gaze, dewey) — deleting those secrets or the GCP identity-pool provider breaks every agent run. The self-deployed agentgateway (Cloud Run; gateway route requires fullsend v0.47.0+, and repo pins diverge: v0.47.1/v0.43.0/v0.38.0/v0.38.0) centralizes the OpenAI API key only; only gateway/<model> entries route through it while all other models stay on Vertex with their own credentials. Triage gotcha: when a correcting comment supersedes destructive steps in an issue body (here the "delete WIF secrets/provider" checklist items), reconcile the body before the issue is scheduled — agents working checklists top-to-bottom will execute stale harmful steps.
+
+## fullsend-inference-20261102T021703-jay-flowers
+
+Fullsend inference-auth gotcha (surfaced triaging unbound-force issue #730): the `.fullsend/config.yaml` WIF settings — `inference.project` and `inference.wif_provider`, backed by the `FULLSEND_GCP_PROJECT_ID` and `FULLSEND_GCP_WIF_PROVIDER` repo secrets — carry the Vertex inference route that Claude Code agent runs in all four org repos (unbound-force, replicator, gaze, dewey) depend on; they are not OpenAI credentials even though the repos share one OpenAI account. Corroboration: fullsend v0.46.0 renamed the setup flags `--inference-wif-provider`/`--inference-project` to `--vertex-wif-provider`/`--vertex-project`. Deleting those secrets or the GCP identity-pool provider mapping (as issue #730's original body checklist proposed) would break every agent run. A self-deployed agentgateway replaces only the long-lived OpenAI API key: keep Vertex on WIF, allowlist the repos via strict GitHub-OIDC jwtAuth, remove per-model x-api-key, and route only `gateway/<model>` entries through it. The gateway route requires fullsend v0.47.0+, and org CLI pins diverge (v0.47.1, v0.43.0, v0.38.0, v0.38.0), so per-repo version upgrades are the first prerequisite of any gateway rollout.
+
