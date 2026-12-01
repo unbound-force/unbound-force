@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:39:33Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-01T21:16:21Z
+compiled_by: dewey-distill-auto
 sources:
   - command-contract-tests-20261014T173706-jay-flowers
   - command-contract-tests-20261017T033626-jay-flowers
@@ -10,94 +10,113 @@ sources:
   - command-contract-tests-20261017T181141-jay-flowers
   - command-contract-tests-20261020T114852-jay-flowers
   - command-contract-tests-20261020T165715-jay-flowers
+  - acceptance-criteria-review-20260929T223348-jay-flowers
+  - assertion-depth-20261025T183508-jay-flowers
+  - command-contract-tests-20261029T060642-jay-flowers
+  - command-contract-tests-20261029T115043-jay-flowers
+  - command-contract-tests-20261029T154752-jay-flowers
+  - command-contract-tests-20261029T154757-jay-flowers
+  - command-contracts-20261102T045335-jay-flowers
+  - command-design-20261029T154744-jay-flowers
+  - composability-20261102T052134-jay-flowers
+  - convention-packs-20261031T213220-jay-flowers
+  - feedback-triage-20261029T132012-jay-flowers
+  - gate-automation-20261102T041754-jay-flowers
+  - gh-cli-20261101T213514-jay-flowers
+  - gh-cli-contracts-20261101T213525-jay-flowers
+  - golden-tests-20261031T003547-jay-flowers
+  - golden-tests-20261031T003550-jay-flowers
+  - issue-triage-20261102T031733-jay-flowers
+  - issue-triage-20261102T041008-jay-flowers
+  - issue-triage-20261102T043515-jay-flowers
+  - pre-flight-scope-filter-20260817T195634-jay-flowers
+  - review-dispatch-20261031T003537-jay-flowers
+  - scaffold-pin-tests-20261025T124632-jay-flowers
+  - scaffold-pin-tests-20261025T131744-jay-flowers
+  - scaffold-pin-tests-20261025T131746-jay-flowers
+  - scaffold-pin-tests-20261025T133549-jay-flowers
+  - scaffold-pin-tests-20261025T133552-jay-flowers
+  - scaffold-pin-tests-20261025T145327-jay-flowers
+  - scaffold-pin-tests-20261025T145334-jay-flowers
+  - scaffold-pin-tests-20261025T145340-jay-flowers
+  - scaffold-pin-tests-20261025T171526-jay-flowers
+  - scaffold-pins-20261025T131742-jay-flowers
+  - schema-contracts-20261102T051816-jay-flowers
+  - schema-contracts-20261102T051817-jay-flowers
+  - spec-decomposition-20261017T124833-jay-flowers
+  - spec-traceability-20261104T145213-jay-flowers
+  - test-architecture-20261028T202245-jay-flowers
+  - test-coverage-20261025T183506-jay-flowers
+  - test-fixtures-20261031T145549-jay-flowers
+  - test-maintainability-20261031T003533-jay-flowers
+  - test-quality-20261024T160650-jay-flowers
 topic: command-contract-tests
+synthesis_model: gpt-6.2-sol
 ---
 
 # Command Contract Tests
 
-Go command-contract tests are the only guard for command-to-tool routing: TS-side tool tests
-cover the tool contract but cannot see command prose.
+Go command-contract tests guard command-to-tool routing in Markdown. TS tool tests exercise tool behavior and output but do not see the command prose that tells agents when and how to call the tool. Mirror-parity tests answer a different question: whether the canonical and scaffold copies agree, not whether either still contains the required instructions. A coordinated edit to both copies can pass parity, registration, and count checks while removing a guardrail. [test-architecture-20261028T202245-jay-flowers, command-contract-tests-20261029T060642-jay-flowers, review-dispatch-20261031T003537-jay-flowers]
 
-## Current State (October 2026)
+## Recorded coverage baseline
 
-### What is pinned today
+- The October 2026 baseline recorded `assertCommandCopies` in `internal/scaffold/command_contract_test.go` for `uf.review-council.md`, `uf.triage-issue.md`, `uf.address-feedback.md`, and `speckit.testreview.md`. The suite loads embedded assets; with mirror parity checked separately, one content assertion covers both copies.
+- `TestUnleashCommand_*` in `internal/scaffold/scaffold_test.go` pins `uf.unleash.md` routing. The Step 10 subtest pins all eight `write_unleash_summary` arguments: `change_name`, `tier`, `feature_dir`, `review_verdicts`, `learnings_stored`, `whatWasBuilt`, `howToVerify`, and `testResults`.
+- `resolve_base_ref` and `dispatch_review_runs` gained Go pins (`scaffold_test.go:613–657` in that baseline); `clear_progress` remained unpinned.
+- A golden execution using one site's inputs can pin a field set shared by identical contract sentences without exercising the other sites' input variants. Prefer one case per documented input shape; otherwise describe the requirement and baseline as contract-sentence-scoped, not per-site. The recorded baseline is **44-of-48 with 4-per-variant coverage**.
 
-- `internal/scaffold/command_contract_test.go` pins command content for four command files via
-  `assertCommandCopies`: `uf.review-council.md`, `uf.triage-issue.md`, `uf.address-feedback.md`,
-  `speckit.testreview.md`. It loads embedded assets, so one assertion covers both canonical and
-  mirror copies.
-- `internal/scaffold/scaffold_test.go` (`TestUnleashCommand_*` subtests) pins `uf.unleash.md`
-  tool routing. All 8 `write_unleash_summary` params are pinned (step-10 subtest): `change_name`,
-  `tier`, `feature_dir`, `review_verdicts`, `learnings_stored`, `whatWasBuilt`, `howToVerify`,
-  `testResults`.
-- `resolve_base_ref` and `dispatch_review_runs` have Go pins (scaffold_test.go:613-657);
-  `clear_progress` still does not.
+## Derive the test inventory from the contract
 
-### Derivation rules
+- **Start with the normative text, not the task list.** Decompose an enumerated MUST into one task and one routing pin per site. Grep every `Call \`` occurrence in the command, collect the tools pinned by the Go suites, and diff the sets before accepting a universal coverage claim. Check the deployed artifact for both the mandated route and the forbidden alternative. Bucket names, “remaining X” claims, checked-off tasks, and the subset named in feedback are not inventories. PR #745 demonstrated the failure mode: the first three delegation sites had task and routing coverage, but the code-fix loop was missed. [spec-decomposition-20261017T124833-jay-flowers, command-contract-tests-20261029T060642-jay-flowers]
+- **Enumerate the arguments from the tool's Zod input schema**, not just the routing-critical subset. An omitted required argument on a warn-and-continue path can surface only as runtime `INVALID_INPUT` and silently degrade the consumer; `/uf.finale`, for example, can fall back to no-artifact mode.
+- **Map each scenario and each mandated observable to a concrete lock or a justified exemption.** In #872, RD-CF-001 had behavioral cross-session and Go phrase locks, RD-CF-003 had a registration-schema lock, and RD-CF-002 had mirror parity, but RD-CF-002's forwarding guidance in the registered description had no content lock. Enumerating suites instead of scenarios hid the gap: a `typeof description === 'string'` check cannot catch deletion of a sentence. Use the existing `expect(toolDef.description).toContain(...)` pattern for registered tool prose. For mandated user-facing messages, search tests for the distinctive wording: PR #949 checked `diff_not_found` and, in one suite, path quoting, but neither suite pinned the instruction to copy the path exactly rather than retype it. [review-dispatch-20261031T003537-jay-flowers, spec-traceability-20261104T145213-jay-flowers]
+- **Pin replacements in both directions.** For every removed instruction, assert the absence of a distinctive fragment that does not collide with surviving prose; for every new MUST, assert the positive contract. In the `review-pr-consolidate-dispatch` change, FR-016's test list covered FR-013/FR-015 but left FR-014's single-source proposals and warnings unpinned. A phrase such as `exactly once WITHOUT provenance` is a safer absence target than a generic mention of the old tool call. Treat a spec's test-mandate list as a floor, not a ceiling. [command-contracts-20261102T045335-jay-flowers]
+- **Re-derive the inventory after a fix.** Checking candidate fixes against existing pins helps identify changes to frozen behavior and review scope. But a fix selected because it preserves every pin still needs coverage for its own normative additions: marker fields, checkpoint write shapes, recovery branches, or early exits. Add bounded pins in the same commit, using the post-fix design and command prose. In PR #868, the exhaustion-marker approach preserved the existing pins; that did not prove the newly documented fresh-budget recovery path was reachable. Verify the design narrative, actual reset/clear points, and terminal guidance together: a STOP that persists the capped counter cannot recover by reinvocation if `clear_progress` runs only on success. [feedback-triage-20261029T132012-jay-flowers, command-contract-tests-20261029T154757-jay-flowers]
 
-- Pin derivation is mechanical and complete or it is wrong.
-- Parameter lists come from the tool's zod input schema, never the routing-critical subset.
-  Every unpinned required parameter on a warn-and-continue path is a silent-regression window:
-  a prose regression surfaces only at runtime INVALID_INPUT, where the fallback silently
-  degrades the consumer (`/uf.finale` drops to no-artifact mode).
-- Call sites come from the spec's enumerated union of MUST call sites at authoring time, not
-  the span a review fix touched; feedback-driven pin extension systematically under-covers
-  requirements that drew no feedback in the same diff.
-- Prefer per-span negative assertions ("via the Task tool" absent between two anchors — the
-  `between()` + `strings.Contains` pattern over `assetContent`) over command-wide greps, which
-  dilute the check and false-positive on legitimately unchanged prose.
+## Write assertions that fail at the intended site
 
-### Mechanical enumeration verification
+**Use unique, bounded assertions.** Prefer `between()` on `assetContent` with positive and negative `strings.Contains` assertions inside the consuming step or call block. A command-wide negative can reject legitimate prose elsewhere; a step-wide positive can be satisfied by a sibling call. For multi-gate features, inventory each occurrence, including capitalization and hyphenation variants, and choose a contiguous fragment unique to each site. PR #815's shared lowercase phrase did not independently guard the quick-tier gate, the phase checkpoint, or the capitalized loop block. The same problem applies to checkpoint fields: distinguish `iterations used, 0` from `iterations used so far` rather than sharing an `iteration: [fix-loop iterations` prefix. [test-quality-20261024T160650-jay-flowers, scaffold-pin-tests-20261025T124632-jay-flowers, scaffold-pin-tests-20261025T145334-jay-flowers]
 
-- Never trust bucket naming or a spec's "remaining X" claim: grep every `Call \`` occurrence
-  out of the command markdown, collect pinned tool names from the Go suites, and diff the sets.
-  This settles whether a universal clause ("every invocation the command depends on MUST be
-  pinned") matches the tasks that operationalize it before the spec lands with an unmet
-  normative claim.
+**Check wrapping before counting.** Use single-line grep to verify that each raw `strings.Contains` fragment exists uniquely at the intended site. In PR #815, `total across sessions` matched the exhaustion rule but not the wrapped resume paragraph, so the latter could be deleted without failure. Choose a short fragment such as `never 3 more per resume` or give the site a unique marker. For `strings.Count` over `strings.Join(strings.Fields(text), " ")`, derive the expected count from semantic sites first and verify that every site survives normalization: a blockquote's `>` survives whitespace normalization and can break a phrase at a line boundary. Reflow the prose or choose a wrap-safe fragment; do not count only the sites grep happens to find. Otherwise deletion of the wrapped site can pass, and innocent reflow can fail. [scaffold-pin-tests-20261025T145327-jay-flowers, scaffold-pin-tests-20261025T145334-jay-flowers, command-contract-tests-20261029T154752-jay-flowers]
 
-### Value pinning
+**Give every prompt-only delegation its own shape lock.** A dedicated `scaffold_test.go` subtest, bounded by the call block's own headings, should require `uf_delegate_command`, `prompt:`, and the required `task_classification:`; it should forbid `command_path:` and `via the Task tool`. If checking omission of `checkpoint_step`, use `checkpoint_step:` as well. Bare parameter names can legitimately appear in “omit” instructions; the colon form targets parameter labels. The code-review fix-loop subtest (`scaffold_test.go:430–444` in the cited review) is the precedent. DE-008 makes the shape governance-relevant, and fail-closed runtime enforcement does not protect the prose from dropping the call or stripping an argument. [scaffold-pins-20261025T131742-jay-flowers, test-quality-20261024T160650-jay-flowers, scaffold-pin-tests-20261025T131744-jay-flowers, scaffold-pin-tests-20261025T131746-jay-flowers]
 
-- Phrase-presence pins cannot detect numeric bounds or classification rules embedded in prose.
-  When a command rewrite introduces governance-relevant limits — retry bounds ("at most twice"),
-  default-deny failure classification — pin the exact bound and classification language
-  explicitly, mirroring the one-call mandate and detached-HEAD fail-closed pins. Gate-protected
-  values (review retry limits per AGENTS.md) otherwise drift silently.
+**Preserve coverage when narrowing a negative.** Before sharing or shrinking a span, census all guarded calls and grep the watched token in the extracted span at base and head. Add dedicated locks for calls that inherited the old guard, and record the census in the narrowing comment. Step 5 had three prompt-only shapes—quick-tier whole-change, per-task, and build/test fix-loop. Narrowing the whole-step `command_path:` negative to the per-task block required re-guarding both other sites, not just the new loop. Conversely, while the old span still enclosed the loop, `command_path:` addition was already guarded; dropping the call or stripping `task_classification` were the actual uncovered modes. The bare-token coupling predated the PR; a second omit instruction deepened it. Fix the scope of the assertions, not the wording of legitimate omission instructions. [scaffold-pin-tests-20261025T131746-jay-flowers, scaffold-pin-tests-20261025T133549-jay-flowers, scaffold-pin-tests-20261025T133552-jay-flowers, scaffold-pin-tests-20261025T145340-jay-flowers]
 
-### Baseline readings
+**Separate non-invocation from exact argument matching.** A fake-runner assertion against yesterday's full invocation can silently pass even when the forbidden command ran with today's arguments. The unbound-force scaffold suite encountered this when the `specify init` call changed and again when `--force` was added. Use a stable prefix such as `strings.HasPrefix(call, "specify init")` or an appropriate substring such as `strings.Contains(call, "openspec init")`; pin the exact arguments in positive tests. [assertion-depth-20261025T183508-jay-flowers]
 
-- When multiple command files document an identical tool-output contract sentence, a single
-  golden test executing one site's documented inputs pins the shared field set but leaves the
-  other sites' documented input variants unexercised. State which reading the drift baseline
-  uses: "N sites pinned" can mean N per-site executions or one execution per distinct contract
-  sentence.
-- Prefer one golden case per documented input shape, or phrase requirement and baseline as
-  contract-sentence-scoped. Current baseline: 44-of-48 with 4-per-variant coverage.
+## Pin governance, state, and external invocations
+
+- **Pin values, not just mentions.** Phrase presence is insufficient for numeric bounds and classifications. Pin exact limits such as “at most twice,” default-deny failure rules, one-call mandates, and detached-HEAD fail-closed wording. Gate-protected values such as review retry limits in `AGENTS.md` otherwise drift silently.
+- **Cover entry, body, exit, and summary.** For a multi-gate loop, classify the added sentences into these four groups and pin each behavior-changing sentence at its own site. Entry wiring, delegation, and budget keys are not enough: include resume/readback semantics, fail-closed or fallback classification, each gate's exhaustion exit, green supersession at the recording site, and exit restatements in Guardrails. A generic `superseding` match elsewhere does not guard the recording site, and a span ending at `## Guardrails` cannot protect that section. [scaffold-pin-tests-20261025T145334-jay-flowers, scaffold-pin-tests-20261025T171526-jay-flowers]
+- **Pin checkpoint shape at every writer.** When a `command`/`step` pair uses shallow merges, find all its writers, including completion markers that claim parity with per-iteration writes. In PR #868, the increment bullet and design D8 moved to `{"iteration": N, "budget_exhausted": false}`, but the Phase 4.2 writer and Phase 4 completion marker still used `{"iteration": N}`. A marker-presence pin cannot catch the contradiction or prevent the old flag from surviving a partial overwrite. [command-design-20261029T154744-jay-flowers]
+- **Pin exact external invocations when the spec fixes them.** The field list is part of the contract: in `uf.fix-ci`, `gh pr checks <PR_NUMBER> --json name,state,bucket,link` supplies `link` for run-ID derivation, and the PR metadata's `mergeable`/`mergeStateStatus` fields drive path selection. At the iteration-2 review, `TestCommandContracts_FixCiCommandStructure` pinned 19 invariant groups, `^[0-9]+$`, and `gh run rerun` verbatim, but omitted both FR-002 fetch invocations—the lines issue #861 was scheduled to rewire. Pin the spec's invocation strings, not merely the surrounding choreography. [command-contract-tests-20261029T060642-jay-flowers]
+- **Enumerate forbidden operations by effect and syntax.** The reviewed `uf.fix-ci` merge ban covered `git_merge`, `gh pr merge`, `gh pr approve`, `gh pr close`, and `gh pr review`, but missed raw `git merge` and server-side `gh pr update-branch`. Bound the raw-shell match so it does not also forbid legitimate `git merge-base`. Apply the same content-pin discipline to load-bearing guardrails around destructive Git operations: protect-block delimiters, resume guards, validation regexes, force-with-lease rather than force, and never pushing the base. Parity plus manual validation has precedent, but parity alone cannot catch symmetric content loss. [command-contract-tests-20261029T115043-jay-flowers, test-architecture-20261028T202245-jay-flowers]
+
+## Test at the layer that owns the behavior
+
+- **Prompt versus shell.** The review pipeline evaluates acceptance criteria through Markdown agent instructions, not compiled Go; exercise that logic with prompt-based fixtures. Use `council-review-action`'s `test-pipeline.sh` for shell behavior in `build-prompt.sh` and `run-review.sh`. Assert against files directly with `grep -qF`, rather than piping from `echo`, which can race under `set -o pipefail`. [acceptance-criteria-review-20260929T223348-jay-flowers]
+- **External CLI versus mocks.** Verify the exact subcommand and field list at authoring time, and derive mocks from documented fields or captured output. In `gh` 2.91.0, `pr checks --json` exposes `name`, `state`, `bucket`, and `link`, not `conclusion` or `detailsUrl`; `conclusion` belongs to other surfaces such as `pr view --json statusCheckRollup` and `run view --json` check runs. In #895 the assumed vocabulary propagated from the spec and `uf.finale` prose into `uf_finale_ci_poll` and its mocks. `gh` rejected the request before emitting JSON on every poll, degrading `/uf.finale` to manual polling despite a green suite and a 94% coverage floor. Correct spec, prose, tool, and fixtures together; use the schema-aligned `fetch_pr_checks` as a reference and add a real-CLI smoke test for the exact field list where feasible. [gh-cli-20261101T213514-jay-flowers, gh-cli-contracts-20261101T213525-jay-flowers]
+- **Producer versus curated fixtures.** For #557, Spec 009, the envelope README, and `schemas/envelope/v1.0.0.schema.json` required `context`, while `internal/artifacts.Envelope` used `omitempty` and `WriteArtifact` forwarded nil to `WriteArtifactWithContext`. The parallel schema-generator struct emitted `context` as required; hand-crafted samples included it, so no test saw the real writer omit it. Round-trip actual writer output through validation, use one source of truth for requiredness, and align the writer rather than weakening the spec-mandated provenance field. Also guard fixture preconditions at the point of construction: `TestRun_ReviewerCapabilitiesPreservedOnRerun` can preserve bytes while appending invalid YAML if the deployed seed lacks a trailing newline. Assert `bytes.HasSuffix(seeded, []byte("\n"))` before appending, or drop the claim of YAML validity. [schema-contracts-20261102T051816-jay-flowers, schema-contracts-20261102T051817-jay-flowers, test-fixtures-20261031T145549-jay-flowers]
+- **Command versus consumer.** Wiring `uf gate` into FullSend's `validation_loop.script` or documenting hook use is not sufficient acceptance. Verify the harness actually parses the JSON and distinguishes exit codes `0` (pass), `1` (check failure), and `2` (internal error), as issue #584 requires for the contract introduced in PR #582. [gate-automation-20261102T041754-jay-flowers]
+- **Changed branch versus adjacent gates.** When a no-op becomes observable, test the changed branch combined with upstream gates. In `fix-init-speckit-sentinel`, sentinel plus present binary should report “already configured”; sentinel plus missing binary should still emit no result. The latter is the FR-019 scenario that catches moving the sentinel check ahead of `LookPath`. For Cobra `RunE`, verify the actual output boundary: with root `SilenceUsage` unset, runtime errors print usage. A regression test using `SetOut`/`SetErr` and a tool-less `t.TempDir` should require no `Usage:` on a failing doctor run while preserving usage for `--help` and invalid flags; that distinguishes a targeted `RunE` fix from blanket root suppression. [test-coverage-20261025T183506-jay-flowers, issue-triage-20261102T043515-jay-flowers]
+
+## Maintain golden-test traceability
+
+TS golden-test `file:line` labels in names and census comments are documentation, not assertions. As verified on 2026-10-30, the relevant files were `.opencode/test/golden-output-shape.test.ts` and `.opencode/test/dispatch-review-runs.test.ts`; Go command locks used position-independent fragments. When editing a referenced command, recompute all its labels from the current file, grep each tool, and map every documented site to an actual line. Do not apply a uniform line delta: the #872 review found labels from mixed revisions, including stale anchors above the diff and `format_unleash_exit` anchors off by hundreds of lines. A green suite proves the golden call shape, not its caption. Likewise, verify issue-supplied ranges against the current tree and use textual span anchors in specs: #667's `uf.finale.md` range had shifted from 392–454 to 232–254 by triage. [golden-tests-20261031T003547-jay-flowers, golden-tests-20261031T003550-jay-flowers, test-maintainability-20261031T003533-jay-flowers, issue-triage-20261102T031733-jay-flowers]
+
+## Related authoring and triage checks
+
+- **Reconcile prose-to-tool extractions with existing producers.** In #667, the sketched `generate_pr_body` signature assigned template detection to the new tool but omitted `templateSections`, which `uf_finale_pr_context` already returns alongside `unleashSummary`, `diffStat`, `commitLog`, and `originatingIssue`. Reconcile the proposed input with the producer and the whole command body, including Known Issues and How-to-Test/Demo content, before fixing the signature or its tests. [issue-triage-20261102T031733-jay-flowers]
+- **Separate runtime independence from shared contracts.** Principle II permits graceful runtime degradation—`LookPath` checks, warn-not-fail init, optional language packs, and a Grep fallback if Dewey is absent—while writers and reviewers intentionally share convention packs. `alwaysDeployedPacks` co-deploys core packs so Cobalt-Crush and Divisor use the same rules, including `severity.md`'s MUST-load guidance. Verify today's `uf init` flags directly when triaging install granularity; a `--divisor` carve-out and a proposed `--packs-only` flag are not evidence of zero shared-contract coupling. [composability-20261102T052134-jay-flowers]
+- **Check both guidance and registries when changing packs.** Verify a claimed guidance gap in both `AGENTS.md` and the applicable pack: `go.md` TC-006 recommends table-driven tests but did not require extending an existing table instead of duplicating it, the gap exposed by PR #594. Project-specific Go guidance can also live under `go-custom.md`'s `CR-NNN` Custom Rules. For a new repo-local pack under `.opencode/uf/packs/`, list the exact registry files in the task: add the filename to `knownNonEmbeddedFiles` in `internal/scaffold/scaffold_test.go`, and for governance-style packs update `TestValidateConventionPack_AllPacksValid` in `internal/schemas/packvalidator_test.go`, following the `review-voice.md` skip. [issue-triage-20261102T041008-jay-flowers, convention-packs-20261031T213220-jay-flowers]
+- **Cross-check scope tables against detection.** In tool-to-extension mappings, look for phantom standalone tools (`go vet` and `go build` were CI-discovered, not Phase 2 detections), missing dependency-file counterparts (`go.mod`/`go.sum` versus `pyproject.toml`/`requirements.txt`), and inconsistent breadth within one ecosystem (`golangci-lint` versus `go test`/`go vet`). Each category was independently caught by four to six of nine reviewers across spec and code review. [pre-flight-scope-filter-20260817T195634-jay-flowers]
 
 ## History
 
-- **2026-10-14**: Phrase-presence pins miss numeric bounds and classification rules in prose;
-  pin exact governance-relevant values.
-- **2026-10-17 (PR 745 r2)**: Step-10 `write_unleash_summary` pin checked 5 of 8 params; the
-  demo-body params (`whatWasBuilt`/`howToVerify`/`testResults`), required by
-  `WriteUnleashSummaryInputSchema` and read back by `/uf.finale` from the persisted artifact,
-  were unpinned across the entire Go prose-contract suite. Later fixed: all 8 pinned.
-- **2026-10-17 (PR 745 r4)**: Per-call-site pins added in response to feedback inherit the
-  feedback's blind spots — the spec enumerated four migration surfaces (Steps 2/3 plan/tasks,
-  per-task implement, Step 6 code-fix) but only the feedback-named fix-loop site was pinned;
-  the Step 8 call site was missed across three rounds.
-- **2026-10-17 (opsx/unleash-deterministic-tools)**: 4 delegation sites + 2 formatter
-  invocations were pinned from earlier feedback while 7 of 8 `format_unleash_exit` variants and
-  6 other enumerated tools (`uf_unleash_branch_gate`, `uf_unleash_detect_resume`,
-  `scan_clarifications`, `resolve_clarification`, `parse_tasks`, `mark_task_complete`,
-  `scan_conflict_markers`) remained unpinned until review caught the gap.
-- **2026-10-17 (re-review protocol)**: A learning in observational tense with no fix in the
-  diff and no tracking-issue reference marks an accepted-as-documented residual — a finding for
-  the next round, not a re-raise of a dispositioned item.
-- **2026-10-20 (issue #765)**: Bucket-based enumeration silently omitted `dispatch_review_runs`
-  (Steps 5/9), the Step 6 forge worktree family, `resolve_base_ref`, and `clear_progress` from
-  `uf.unleash.md`; `resolve_base_ref` and `dispatch_review_runs` have since gained pins
-  (scaffold_test.go:613-657), `clear_progress` remains unpinned. Same issue: the 47/47/0
-  baseline counted four `dispatch_review_runs` sites (identical seven-field sentence across
-  `uf.triage-issue.md`, `uf.review-council.md`, `uf.review-pr.md`, `uf.address-feedback.md`) as
-  pinned by the single #735 triage-input golden test while the spec requirement read per-site;
-  re-scoped to 44-of-48 + 4-per-variant.
+- **2026-10-14:** Phrase-presence pins were found insufficient for numeric bounds and prose classifications; pin exact governance-relevant values.
+- **2026-10-17 (PR #745 r2):** The Step 10 `write_unleash_summary` pin covered five of eight parameters. `whatWasBuilt`, `howToVerify`, and `testResults` were required by `WriteUnleashSummaryInputSchema` and read by `/uf.finale` from the persisted artifact, but were unpinned across the Go prose-contract suite. All eight were later pinned.
+- **2026-10-17 (PR #745 r4):** Feedback-driven extension pinned the named fix-loop site rather than the spec's full enumeration of migration surfaces (Steps 2/3 plan/tasks, per-task implement, Step 6 code-fix); the Step 8 call site was missed across three rounds.
+- **2026-10-17 (`opsx/unleash-deterministic-tools`):** Earlier feedback produced pins for four delegation sites and two formatter invocations, but review still found seven of eight `format_unleash_exit` variants and additional enumerated tools unpinned: `uf_unleash_branch_gate`, `uf_unleash_detect_resume`, `scan_clarifications`, `resolve_clarification`, `parse_tasks`, `mark_task_complete`, and `scan_conflict_markers`.
+- **2026-10-17 (re-review protocol):** An observation with no fix in the diff and no tracking-issue reference marks an accepted-as-documented residual: a finding for the next round, not a re-raise of a dispositioned item.
+- **2026-10-20 (issue #765):** Bucket-based enumeration omitted `dispatch_review_runs` (Steps 5/9), the Step 6 forge worktree family, `resolve_base_ref`, and `clear_progress` in `uf.unleash.md`. The first and third later gained Go pins; `clear_progress` remained unpinned. The same issue found that the 47/47/0 baseline counted four sites with the identical seven-field `dispatch_review_runs` sentence (`uf.triage-issue.md`, `uf.review-council.md`, `uf.review-pr.md`, and `uf.address-feedback.md`) as pinned by the single #735 triage-input golden test, even though the requirement read per-site. The baseline was re-scoped to 44-of-48 plus 4-per-variant.
