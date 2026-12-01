@@ -113,7 +113,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@6cfd16ef8c1d55fbe397eb7a1126b9261eebdd00  # v2.6.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@7f39ed8b549cfbe0490ccbaa33afeae14dcfd787  # v2.7.0
     with:
       coverage-artifact: coverage-out
       max-crapload: 30
