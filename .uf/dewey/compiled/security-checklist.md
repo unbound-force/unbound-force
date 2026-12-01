@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:35:49Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -19,6 +19,9 @@ sources:
   - defense-in-depth-20261016T161246-jay-flowers
   - regex-security-20261019T153501-jay-flowers
   - regex-security-20261019T171716-jay-flowers
+  - configuration-security-20261101T134625-jay-flowers
+  - configuration-security-20261102T055926-jay-flowers
+  - review-dispatch-20261102T035426-jay-flowers
 topic: security-checklist
 ---
 
@@ -132,3 +135,16 @@ Path traversal:
   review cycles.
 - **Never adopted.** The proposed "Adversary Security Checklist for new
   endpoints" convention-pack rule was never adopted; not a governing standard.
+
+## configuration-security-20261101T134625-jay-flowers
+
+PR #894 (model-matrix-delegation) demonstrates a reusable config-security pattern for developer-specific credential-bearing overrides: a tracked file carries structure only (enforced by a load-time population check on known credential keys that names the override as remediation), a gitignored override carries values, and the override admits only value-bearing paths via a fail-closed whitelist (structural keys like packs/defaults/agents rejected). The merged result is re-validated against the identical closed Zod schema via a JSON.stringify/JSON.parse round-trip, which simultaneously enforces the closed key set and sanitizes prototypes. Credentials are interpolated only from {env:VAR} references, and all skip/failure reasons name the env variable — never the value. Four independent layers (tracked-population rejection, path whitelist, closed-schema re-validation, env-only interpolation) mean any single-layer bypass still fails closed.
+
+## configuration-security-20261102T055926-jay-flowers
+
+When a scaffold seeds per-developer files that are designed to later carry credentials (override files, local config), ordering the seeding after the ignore-rule deployment is not sufficient — the seeding must be gated on the ignore-rule write's disposition. Observed in init-override-stubs-gitignore-sync (2026-11-02): ensureOverrideStubs runs unconditionally after ensureGitignore in Run()'s non-stealth branch, so a failed .gitignore write (permission denied) in a fresh target still creates the override stubs without their gitignore coverage; the comment "Seed the per-developer override stubs ... after .gitignore" documents ordering but the code never checks giResult before proceeding. Mitigations that made this LOW rather than higher: the seeded stubs are comment-only (credential-free at creation), the failed disposition is loudly reported in the run summary, and any previously scaffolded repo already carried the entries. The general rule for reviewers: for any file whose documented purpose includes carrying secrets, trace the full exposure chain at review time — creation, exclusion (gitignore/info-exclude), and loader-side redaction — and flag missing gates between chain links even when each link is individually correct. The configuration-security-20261101 layered-validation pattern (tracked-structure / override-values / whitelist / env-only) is the authoring-side counterpart: this is its review-side mirror.
+
+## review-dispatch-20261102T035426-jay-flowers
+
+Go's `internal/` directory is a compiler-enforced import-visibility (encapsulation) boundary, not a security boundary — conflating the two breaks security-sensitivity heuristics. In unbound-force (and sibling Go hero repos gaze/dewey/replicator), AGENTS.md mandates ALL business logic under `internal/`, so the review-dispatch `profileDiff()` regex `(^|\/)(cmd|internal)(\/|$)` (`.opencode/plugins/review-dispatch/index.ts`) makes `security_sensitive` true for virtually every Go source change. Downstream effects: `diffTier()` forces the heavy tier (`securitySensitive || lines > 300`), `shouldAugment()` force-augments divisor-adversary, and a HIGH tier-cap advisory fires constantly — destroying the flag's discriminating signal and wasting heavy-tier review budget on trivial diffs (observed: PR #653, byte-copy markdown under `internal/scaffold/assets/`). The `cmd` path segment has the same false-positive problem (every CLI entrypoint is "security-sensitive"). Path-based security heuristics must match security-relevant semantics — secrets/tokens/keys keywords, auth/credential/crypto paths, or genuinely security-critical packages like `internal/gateway/` (LLM proxy, tokens) and `internal/sandbox/` (container isolation) — rather than language visibility conventions. When narrowing such a classifier, keep the precise signals (`/(secret|token|key)/`, `classifyPath`'s security category) and have the change reviewed so it does not under-trigger on genuinely sensitive paths.
+
