@@ -16,6 +16,11 @@ sources:
   - constitution-check-20261028T142736-jay-flowers
   - constitution-governance-20261102T000209-jay-flowers
   - constitution-governance-20261102T052138-jay-flowers
+  - openspec-20261019T134424-jay-flowers
+  - openspec-20261028T142726-jay-flowers
+  - openspec-20261030T194932-jay-flowers
+  - spec-review-20261028T142730-jay-flowers
+  - spec-workflow-20261030T194924-jay-flowers
 topic: constitution
 ---
 
@@ -119,4 +124,24 @@ Issue #824 (and the validated compiled/constitution article) misattributes the f
 ## constitution-governance-20261102T052138-jay-flowers
 
 Composability claims in unbound-force operate at two layers that are easy to conflate during triage: heroes (repo-level tools — Gaze, Dewey, Replicator, uf — each a separately installable binary) and personas (agent files deployed by `uf init` — Cobalt-Crush, Mx-F-coach, constitution-check). Constitution Principle II v1.4.0 guarantees independent installability for *heroes* ("Every hero MUST be independently installable"), which is satisfied by the separate binaries; the *agent*-level wording the composability audit in issue #559 quotes comes from VISION.md, and persona-level install granularity genuinely does not exist beyond the `--divisor` carve-out. When triaging or reviewing composability-gap claims, first identify which layer the quoted text targets before classifying a claim as overstated. Related drift hazard: long-lived issues cite line numbers and flag counts that go stale as the codebase evolves (#559 cited scaffold.go L478/L1422 — now L785/L1881 — and three `uf init` flags; there are now five, though `--stealth`/`--check` are not persona-selection flags). Re-verify substance, not coordinates.
+
+## openspec-20261019T134424-jay-flowers
+
+OpenSpec proposal templates ported across Unbound Force sibling repos must remap the Constitution Alignment section to the consuming repo's constitution. The gaze hero constitution (v1.3.0) has four principles (Accuracy, Minimal Assumptions, Actionable Output, Testability); the org constitution in unbound-force/unbound-force (v1.4.0) has six (Autonomous Collaboration, Composability First, Observable Quality, Testability, Security by Default, Deterministic Execution). PR #752's gaze-ai-report proposal copied the gaze principle set verbatim from gaze's reusable-gaze-ai-report change, producing a Constitution Check that assessed the wrong governing document even though the work itself complied with all six org principles. This repo's sibling proposals head the section "Assessed against the Unbound Force org constitution" — authors and reviewers should verify the principle names in any Constitution Alignment section match the constitution of the repo the spec lives in, especially when a change consumes artifacts authored in a sibling repo.
+
+## openspec-20261028T142726-jay-flowers
+
+OpenSpec proposal Constitution Alignment sections must assess ALL principles in the active org constitution, not copy a sibling change's section. Since v1.4.0 (2026-10-14) the Unbound Force org constitution has six principles (I Direction, II Quality, III Prudence, IV Transparency, V Security by Default, VI Deterministic Execution); older changes carry four-principle assessments, so copying one silently omits V and VI. Verify the principle count in .specify/memory/constitution.md before writing or copying an alignment section.
+
+## openspec-20261030T194932-jay-flowers
+
+OpenSpec proposals in the unbound-force meta repository must enumerate all six active org constitution principles (I Autonomous Collaboration, II Composability First, III Observable Quality, IV Testability, V Security by Default, VI Deterministic Execution) in their Constitution Alignment section — not the four principles used by hero-repository constitutions. The meta repo is governed by the org constitution directly (v1.4.0 added Principles V and VI on 2026-10-14), and the Compliance Review gate MUST verify every active principle at each planning phase. Proposals patterned on the hero four-principle template silently skip V and VI even when the design substantively addresses them; the correct shape is visible in same-subsystem predecessors (fix-review-dispatch-recovery, fix-review-dispatch-correlation-release), and the implementation-time constitution-verification task must enumerate the same full set.
+
+## spec-review-20261028T142730-jay-flowers
+
+Constitution Alignment sections in spec proposals go stale silently after org constitution amendments. The Unbound Force org constitution v1.4.0 (amended 2026-10-14) defines six active principles, but proposals patterned on older or hero-repo four-principle templates assess only I–IV. Observed in derive-per-run-timeout (created 2026-10-28, 14 days post-amendment): its Constitution Alignment section and its verification task both omitted V (Security by Default) and VI (Deterministic Execution), even though the repo's own prior change record (unleash-deterministic-tools D11, 2026-10-17) already cited Principle VI. When authoring or reviewing spec artifacts, verify the alignment section enumerates every currently active principle — and note that a change advancing a newly added principle (e.g., deterministic tool-layer functions replacing prose-mediated configuration copying) gains its strongest alignment argument by citing it.
+
+## spec-workflow-20261030T194924-jay-flowers
+
+Spec proposals authored after an org constitution amendment can carry a stale Constitution Alignment section. The forward-aggregate-correlation-id proposal (created 2026-10-30) assessed only the four pre-amendment principles (I-IV) while the org constitution v1.4.0 (amended 2026-10-14) carries six, omitting V Security by Default and VI Deterministic Execution — the latter directly material to a change that adds instruction prose to commands. The stale enumeration also propagated into tasks.md's constitution-verification task (5.4). Constitution Alignment sections and their verification tasks must be derived from the constitution file's current principle list at authoring time, never from a remembered or templated set.
 
