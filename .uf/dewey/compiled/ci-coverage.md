@@ -14,6 +14,7 @@ sources:
   - ci-parity-20261019T022441-jay-flowers
   - ci-parity-20261019T111110-jay-flowers
   - ci-integration-20261019T134429-jay-flowers
+  - pre-flight-scope-filter-20260817T195621-jay-flowers
 topic: ci-coverage
 ---
 
@@ -111,4 +112,8 @@ topic: ci-coverage
 ## ci-integration-20261019T134429-jay-flowers
 
 Same-run artifact handoff pattern for CI quality reports: upload the coverage profile as a named artifact in the producing job on EVERY trigger event (including PRs) so the wiring is exercised cheaply on every PR run, then consume it from a downstream push-to-main-only job gated on `needs:`. Same run + same commit guarantees the profile's import paths map to identical source. On PR events the consumer job's `if:` evaluates false and the job is skipped (not failed) — pre-flight CI matrices should treat that as an expected-skip, not a pending or failed check. If an upstream gate step fails, the artifact is never uploaded and the consumer is skipped, which is the correct behavior: a failing build should not produce a quality report.
+
+## pre-flight-scope-filter-20260817T195621-jay-flowers
+
+When implementing instruction-only Markdown changes to skills (like the pre-flight scope filter addition), the full spec-review-implement-review pipeline still applies, but the coverage strategy must be explicitly adapted. Instead of traditional unit tests, use a three-tier approach: (1) automated scaffold drift detection via TestEmbeddedAssets_MatchSource to verify source and scaffold copies are byte-identical, (2) automated CI parity via make check to ensure no regressions, and (3) behavioral manual verification with a concrete checklist of items to confirm in the modified file. Constitution Principle IV requires the coverage strategy to be formally documented even for instruction-only changes — the strategy is different from compiled code but must still be defined.
 
