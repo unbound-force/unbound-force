@@ -21,6 +21,10 @@ sources:
   - issue-triage-20261102T005719-jay-flowers
   - issue-triage-20261102T005722-jay-flowers
   - issue-triage-20261102T005725-jay-flowers
+  - issue-triage-20261102T052232-jay-flowers
+  - opencode-v2-migration-20261102T005709-jay-flowers
+  - supply-chain-20261102T024323-jay-flowers
+  - supply-chain-pinning-20261102T052227-jay-flowers
 topic: dependency-governance
 ---
 
@@ -149,4 +153,20 @@ Verifying dependency-version claims in unbound-force issues requires checking bo
 ## issue-triage-20261102T005725-jay-flowers
 
 Verifying dependency-version claims against repository manifests during issue triage catches stale figures before they propagate into specs. Issue #799 (OpenCode v2 migration strategic spec) self-corrected predecessor #714's stale "@opencode-ai/plugin 1.4.10" figure by verifying 1.19.0 in both .opencode/package.json and the scaffold mirror internal/scaffold/assets/opencode/package.json (the two manifests are byte-identical); triage independently confirmed both carry the 1.19.0 pin, matching umbrella #797's "Verified facts" section. In gatekept repos, the "verified target" condition for pinned dependency additions depends on this current-state verification — predecessor issues are not a reliable source for version figures, and specs that cite them without re-verification bake stale pins into governance artifacts.
+
+## issue-triage-20261102T052232-jay-flowers
+
+Unbound Force supply-chain pinning triage: classify by rule surface. Workflow `uses:` references fall under convention pack CI-001 [MUST] (full 40-char commit SHA, verified at authoring time per CI-002; the severity pack lists "unpinned CI action on mutable tag" as a HIGH Adversary example). Containerfile FROM statements fall under Constitution Principle V's content-hash MUST for dependencies downloaded outside package-manager verification — CI-001's docker:// carve-out (digest pinning as SHOULD) is scoped to workflow container references only and does not extend to Containerfiles, so a mutable-tag FROM (including :latest and version tags like :41, which registries can re-point) remains a MUST violation that cannot be downgraded via the carve-out. Issues reporting either class are objective compliance bugs, not enhancement requests. Precedent: the replicator ci-release-preflight OpenSpec change migrated @v4/@v5/@v6 tags to full SHAs, confirming this is an established remediation pattern. When an org-wide audit issue is filed against the meta repo but the offending files live in sibling repos (e.g., containerfile/, vibe-check), recommend splitting into per-repo issues so fixes are actionable where they land; note that portions citing a repo without file/line evidence (vibe-check in issue #560) need their own enumeration step.
+
+## opencode-v2-migration-20261102T005709-jay-flowers
+
+CI dual-runtime verification pattern for the OpenCode v2 migration (umbrella #797, surfaced triaging unbound-force#800 Phase 1): v1 and v2 cannot be installed side by side — both claim the `opencode` command (umbrella-verified fact, cf. learning opencode-v2-migration-20261102T003408-jay-flowers) — so continuous dual-compat verification must use separate matrix legs, each installing exactly one runtime in an isolated job; a single CI job cannot exercise both runtimes. Complementary constraints for the implementing spec: (1) the e2e /uf.review-council smoke depends on OPENCODE_CONFIG_CONTENT, which per the existing gaze-ai-report precedent (ci_local.yml push-to-main gating) is unavailable on fork PRs — "both legs green on main" is the achievable done-when framing, and fork-PR behavior needs explicit skip-with-notice handling (the gaze reusable-workflow pattern); (2) the exact @opencode/cli version pin matches the umbrella risk register's mitigation for v2 pin churn ("exact pin resolved at work start").
+
+## supply-chain-20261102T024323-jay-flowers
+
+Unpinned tool installs undermine regeneration-based upgrade plans. When an upgrade reconciles scaffolded artifacts by regenerating them with a version-sensitive generator — `openspec update` reads `generatedBy` markers and emits version-specific output — an unpinned install of that generator (`npm install -g @fission-ai/openspec@latest`) makes the reconciliation non-reproducible: contributors on different CLI versions produce different assets from the same plan, silently reintroducing the drift the upgrade exists to fix. Constitution Principle V treats name-addressed pins as insufficient and `@latest` as fully mutable. Triage rule: when an issue's current-state section flags an unpinned install, check whether any plan phase depends on that tool's version; if so, the issue should scope in pinning or content-integrity verification, or explicitly record the exclusion as a decision — as written, the reproducibility gap is an oversight, not a choice.
+
+## supply-chain-pinning-20261102T052227-jay-flowers
+
+Unbound Force supply-chain pinning rule scope (surfaced by issue #560 triage): Constitution Principle V covers two distinct pinning surfaces with different rule mappings. Workflow `uses:` references are governed directly by the MUST "CI pipelines MUST pin actions and reusable workflows by commit SHA, not mutable tags" and by convention-pack CI-001 [MUST] (full 40-char SHA). Containerfile `FROM` base images are governed by the constitution's broader clause "Dependencies MUST be verified by content hash (SHA256 or equivalent) when downloaded outside a package manager's built-in verification" — CI-001's `docker://` exclusion is workflow-container-scoped and does not extend to Containerfiles, so mutable FROM tags (`:latest`, `fedora:41`) are constitutional violations even though CI-001's text is silent on Containerfiles. When both gap types appear in one build pipeline (unpinned actions in the workflow that builds images from mutable FROM bases), the severity pack's compound escalation rule applies: assess them as a single supply-chain attack surface on the published images, not as independent findings. Triage corollary: an issue filed in the meta repo that names only sibling-repo files cannot be closed by fixes in this repo — split into per-repo issues and keep the meta issue as an org-level umbrella.
 
