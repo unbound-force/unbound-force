@@ -1,5 +1,5 @@
 ---
-tier: validated
+tier: draft
 compiled_at: 2026-10-25T16:27:09Z
 compiled_by: rits/zai-org/glm-5-3
 sources:
@@ -100,6 +100,11 @@ sources:
   - review-dispatch-20261023T204409-jay-flowers
   - review-dispatch-20261023T204414-jay-flowers
   - review-dispatch-20261024T160425-jay-flowers
+  - review-dispatch-20261028T231758-jay-flowers
+  - review-dispatch-20261030T194258-jay-flowers
+  - review-dispatch-20261101T134627-jay-flowers
+  - review-dispatch-20261101T210122-jay-flowers
+  - review-dispatch-20261102T174752-jay-flowers
 topic: review-dispatch
 ---
 
@@ -267,3 +272,24 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   producing step; quick/address-feedback-diff-path-producer added section 1.4 calling
   `fetch_pr_review_context` (commit 3c4bb53) with a call-site authority note (DE-005 end state is
   follow-up).
+
+## review-dispatch-20261028T231758-jay-flowers
+
+When asserting integration wiring for a computed value, a typeof-only check cannot catch silent fallbacks. In the derive-per-run-timeout change, dispatch_review_runs records prompt_bytes from a promptSizeMap.get(agent) ?? 0 lookup; the dispatch-path test asserted only typeof prompt_bytes === "number", so a key-mismatch regression zeroing the prompt term (the exact under-provisioning failure mode from issue #849) would pass every test — the formula-consistency recomputation from recorded provenance fields holds for any prompt_term_ms value. The fix pattern already existed in the same change's redispatch test: assert prompt_bytes equals Buffer.byteLength of the persisted prompt file. Rule of thumb: when production code contains a `?? default` fallback on a map/object lookup that feeds a recorded metric, the integration test must pin the exact value against the real source, never just its type.
+
+## review-dispatch-20261030T194258-jay-flowers
+
+When extending the per-run timeout derivation (RD-FR-028/029, .opencode/lib/run-timeout.ts) with a new mode-dependent input (e.g., review-dispatch-diff-manifest's manifestMode retrieval allowance, RD-FR-036), the signal must also be persisted among the run's work signals for the redispatch recovery path: redispatch_failed_runs re-derives timeouts from persisted prompt bytes and plan-entry tier without re-running prompt assembly (.opencode/plugins/review-dispatch/index.ts:6508-6519), so a mode signal wired only through the fresh-dispatch flow is silently lost on re-runs and the re-dispatched run is under-timed — the exact failure the allowance exists to prevent. Any future derivation input with mode-dependent semantics needs both the dispatch-path wiring and a persisted-signal (or re-derivation) story plus a recovery-path test.
+
+## review-dispatch-20261101T134627-jay-flowers
+
+When a manifest-delivered review diff's single chunk exceeds the read_diff_chunk display cap (~64KB — e.g. a 77KB new-file chunk), the persisted full tool output is a single JSON-escaped line that line-based tools cannot usefully read. Working technique: read the patch file itself with the Read tool's offset/limit in slices of ≤400 lines (larger slices get display-truncated), and derive new-file line numbers arithmetically from the hunk header — for a `@@ -0,0 +1,N @@` new-file hunk starting after the diff header, new-file line = patch line − (header offset); in PR #894's patch, model-matrix.ts content began at patch line 130, so new-file line = patch line − 130. Use the grep tool anchored to `^+` patterns on the patch file to locate function definitions and hunk boundaries cheaply (unanchored patterns can match very long diff lines and error out), and remember other review-diff-*.patch files in the same temp dir will match too — filter to the exact manifest path.
+
+## review-dispatch-20261101T210122-jay-flowers
+
+Manifest-delivered diff reviews (RD-FR-032) can verify canonical-to-embedded byte-identity cryptographically from the diff itself: compare a modified canonical file's post-image blob hash in its `index <old>..<new>` line against a new-file mirror's `index 0000000..<new>` line — equal hashes prove the pair byte-identical without reading either file. In the model-matrix-scaffold-deployment review (issue #889) both deployed pairs verified this way (meta-prompt.md -> 44803a20, meta-prompt-custom.md -> 8788256f), with the repo's drift tests as primary enforcement and the hash match as independent confirmation. Caveat: hash equality proves identity only for the diff's snapshot; it does not replace drift tests for detecting future divergence. (Lesson proposal from divisor-guard, #889 review-council dispatch.)
+
+## review-dispatch-20261102T174752-jay-flowers
+
+When a new vitest describe suite consumes fixtures from a sibling suite, hoisting one shared fixture to module level while copy-defining another in the same PR leaves inconsistent sharing discipline. In split-host-resolution-failure-classes (PR #920), `hostLookupClient` was correctly hoisted so the RD-FR-037 and RD-FR-038 suites share it, but `emptyStandardProfileDeps` was re-implemented suite-locally with a JSDoc comment pointing at the advisor-fallback suite's identical empty-profile matrix — a copy whose comment names its origin is a drift risk, because a future change to the origin fixture will not propagate to the copy. Audit every fixture a new suite borrows and hoist them together in the same edit.
+
