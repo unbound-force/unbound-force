@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:35:49Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-01T21:36:18Z
+compiled_by: dewey-distill-auto
 sources:
   - security-20260512T201635-jay-flowers
   - ai-attribution-20260623T195627-jay-flowers
@@ -19,12 +19,16 @@ sources:
   - defense-in-depth-20261016T161246-jay-flowers
   - regex-security-20261019T153501-jay-flowers
   - regex-security-20261019T171716-jay-flowers
+  - configuration-security-20261101T134625-jay-flowers
+  - configuration-security-20261102T055926-jay-flowers
+  - review-dispatch-20261102T035426-jay-flowers
 topic: security-checklist
+synthesis_model: gpt-6.2-sol
 ---
 
 # Security Checklist
 
-## Current State (October 2026)
+## Current State (November 2026)
 
 ### Credential and Token Handling
 
@@ -36,6 +40,14 @@ topic: security-checklist
   credential refresh output (gateway.go:570-571).
 - Caution: `internal/gateway` has no request body-size limit on main — do
   not assume one exists when reviewing gateway changes.
+
+### Credential-Bearing Configuration
+
+- Keep structure in the tracked config and values in a gitignored per-developer override. In PR #894 (`model-matrix-delegation`), a load-time check rejects populated known credential keys in the tracked file and names the override as remediation; the override accepts only allowlisted value-bearing paths and rejects structural keys such as `packs`, `defaults`, and `agents` [configuration-security-20261101T134625-jay-flowers].
+- Round-trip the merged config through `JSON.stringify` and `JSON.parse` before re-validating it against the same closed Zod schema: the round-trip sanitizes prototypes, and schema validation enforces the closed key set. Interpolate credentials only from `{env:VAR}` references, and name the environment variable, never its value, in skip and failure messages [configuration-security-20261101T134625-jay-flowers].
+- Keep the four checks independent so the design fails closed even if one is bypassed: tracked-file population rejection, override-path allowlisting, closed-schema re-validation, and env-only interpolation [configuration-security-20261101T134625-jay-flowers].
+- Gate creation of files intended to carry credentials on confirmed Git ignore coverage (`.gitignore` or `info-exclude`); running the seeding step after the ignore step is not enough. Review the whole exposure chain — file creation, Git exclusion, and loader-side redaction — and check the gates between steps even when each step is correct on its own [configuration-security-20261102T055926-jay-flowers].
+- In `init-override-stubs-gitignore-sync`, the non-stealth branch of `Run()` called `ensureOverrideStubs` after `ensureGitignore` without checking `giResult`, so a permission-denied `.gitignore` write in a fresh target could leave override stubs without ignore coverage. The finding was LOW because the stubs were comment-only at creation, the run summary prominently reported the failure, and previously scaffolded repos already had the ignore entries [configuration-security-20261102T055926-jay-flowers].
 
 ### Injection Prevention
 
@@ -81,6 +93,12 @@ Path traversal:
   shell commands (`"cd /workspaces/"+wsName`); relaxing the regex opens a
   command-injection vector (security-20260512).
 
+### Review Dispatch: Security Sensitivity
+
+- Go's `internal/` is a compiler-enforced import-visibility boundary, not a security boundary. In unbound-force and sibling Go repos gaze, dewey, and replicator, `AGENTS.md` requires all business logic under `internal/`, so the `profileDiff()` regex `(^|\/)(cmd|internal)(\/|$)` in `.opencode/plugins/review-dispatch/index.ts` marks virtually every Go source change `security_sensitive`. The `cmd` segment similarly flags every CLI entry point [review-dispatch-20261102T035426-jay-flowers].
+- When the flag is set, `diffTier()` selects the heavy tier (`securitySensitive || lines > 300`) and `shouldAugment()` force-augments `divisor-adversary`. Broad path matching also makes the HIGH tier-cap advisory fire repeatedly, weakening the signal and wasting heavy-tier review budget on trivial changes such as the byte-copy Markdown under `internal/scaffold/assets/` in PR #653 [review-dispatch-20261102T035426-jay-flowers].
+- Classify paths by security relevance, not Go directory conventions: use secrets, tokens, and keys as keyword signals; auth, credential, and crypto paths; and genuinely security-critical packages such as `internal/gateway/` (LLM proxy and tokens) and `internal/sandbox/` (container isolation). When narrowing the classifier, preserve `/(secret|token|key)/` and `classifyPath`'s security category, and have the change reviewed for missed sensitive paths [review-dispatch-20261102T035426-jay-flowers].
+
 ### Untrusted-Content Handling in Dispatch
 
 - Reviewer prompts embed untrusted content in delimited blocks with a
@@ -104,11 +122,14 @@ Path traversal:
   (uf-workflow-types.ts:98-125).
 - Credentials via stdin; atomic token clear on failed refresh
   (provider.go:245-253); log 0600 (gateway.go:570-571).
+- Credential-bearing config: reject credentials in tracked config, allowlist value-only override paths, re-validate merged config against the same closed schema after a JSON round-trip, and interpolate credentials only from environment references without reporting their values [configuration-security-20261101T134625-jay-flowers].
+- Scaffolded secret-bearing files: verify that creation is gated on confirmed Git exclusion and that loader-side redaction completes the exposure chain [configuration-security-20261102T055926-jay-flowers].
 - `env:` bindings, no `${{ }}` (release.yml:98-104); shell-free execFileSync
   for git; validated inputs for execSync.
 - resolveRepoRelative (Go) / realpath() with `"/"` prefix checks (Node);
   sandbox: busybox stat probe (detect.go:76,89), keep-id userns
   (config.go:204), sanitizeRe (workspace.go:115).
+- Review routing: do not use `cmd/` or `internal/` alone as a security signal; preserve specific signals and review classifier changes for missed sensitive paths [review-dispatch-20261102T035426-jay-flowers].
 - Four-step dispatch list for new untrusted fields; ReDoS / state /
   round-trip review for regex changes.
 
