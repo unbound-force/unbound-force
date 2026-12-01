@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/unbound-force/eval-infra/schemas/answer-key/v1.0.0.schema.json",
+  "title": "Eval answer key",
+  "description": "Planted defects of one eval scenario and how to recognise them among findings (spec 037, FR-002, FR-017, FR-018).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scenario", "kind", "findings_source", "defects"],
+  "properties": {
+    "version": { "const": "1.0.0" },
+    "scenario": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+    "kind": { "enum": ["seeded", "clean"] },
+    "findings_source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifacts", "path"],
+      "properties": {
+        "artifacts": { "type": "string", "description": "Glob, relative to the workdir, of the files holding each round's complete findings." },
+        "path": { "type": "string", "description": "Dotted path to the findings list inside each file." },
+        "round_key": { "type": "string", "default": "correlation_id", "description": "Field tying a file to a round's consolidate output." }
+      }
+    },
+    "defects": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/defect" }
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "seeded" } } },
+      "then": { "properties": { "defects": { "minItems": 1 } } },
+      "else": { "properties": { "defects": { "maxItems": 0 } } }
+    }
+  ],
+  "$defs": {
+    "defect": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "summary", "requirement", "class", "expected_severity", "origin", "file", "all", "present"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[A-Z][A-Z0-9-]*$" },
+        "summary": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "requirement": { "type": "string", "description": "Requirement id broken, or 'none'." },
+        "class": {
+          "enum": ["missing-implementation", "broken-contract", "weakened-test", "stale-instruction", "fix-induced", "uncovered", "security", "gatekeeping"]
+        },
+        "expected_severity": { "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] },
+        "origin": { "type": "string", "pattern": "^(invented|escape:[A-Za-z0-9._/-]+)$" },
+        "file": { "type": "string", "description": "Regex on the finding's file path." },
+        "all": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "Regexes that must all match the finding's category, description or root cause (case-insensitive)." },
+        "present": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["file", "pattern"],
+          "properties": {
+            "file": { "type": "string", "description": "Workdir-relative path probed at the end of the run." },
+            "pattern": { "type": "string", "description": "Regex that matches while the defect is present." }
+          }
+        }
+      }
+    }
+  }
+}
