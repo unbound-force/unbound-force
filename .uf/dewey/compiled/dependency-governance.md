@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:35:12Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-01T21:19:33Z
+compiled_by: dewey-distill-auto
 sources:
   - dependency-governance-20261019T022428-jay-flowers
   - dependency-governance-20261019T022438-jay-flowers
@@ -17,115 +17,102 @@ sources:
   - dependency-management-20261019T211511-jay-flowers
   - dependency-management-20261019T211518-jay-flowers
   - dependency-management-20261019T211521-jay-flowers
+  - artifact-provenance-20261102T052135-jay-flowers
+  - issue-triage-20261102T005719-jay-flowers
+  - issue-triage-20261102T005722-jay-flowers
+  - issue-triage-20261102T005725-jay-flowers
+  - issue-triage-20261102T052232-jay-flowers
+  - opencode-v2-migration-20261102T005709-jay-flowers
+  - supply-chain-20261102T024323-jay-flowers
+  - supply-chain-pinning-20261102T052227-jay-flowers
 topic: dependency-governance
+synthesis_model: gpt-6.2-sol
 ---
 
 # Dependency Governance
 
-## Current State (October 2026)
+## Current State
 
 ### The pin-update exception path
 
-Pinned dependencies (e.g., `.opencode/package.json` plugin-suite pins, currently `@opencode-ai/plugin`
-1.19.0) are triple-protected governance — AGENTS.md Gatekeeping, spec MUSTs, and the Commit Scope rule
-— not convenience metadata. A pin MAY be updated only for a documented security or CI-reliability
-fix, and only when all hold: verified upstream immutable target commit SHA; existing gates remain
-enforced; documented rollback to the previous SHA; reproducible validation evidence; normal review
-and CI approval. Pins MUST NOT become mutable tags or other name-addressed refs. The exception is
-never satisfied by bundling manifest changes into an unrelated feature branch: undeclared changes
-to `package.json` or `go.mod` are gatekeeping violations even when the
-declared spec work is clean. Reviewers always diff a proposal's declared impact list against the
-actual working-tree diff; spec review mode does not exempt dependency changes from scrutiny.
+Pinned dependencies (e.g., the `.opencode/package.json` plugin-suite pins, currently `@opencode-ai/plugin` 1.19.0) are triple-protected governance—AGENTS.md Gatekeeping, spec MUSTs, and the Commit Scope rule—not convenience metadata. A pin MAY be updated only for a documented security or CI-reliability fix, and only when all conditions hold: a verified upstream immutable target commit SHA, existing gates remain enforced, documented rollback to the previous SHA, reproducible validation evidence, and normal review and CI approval. Pins MUST NOT become mutable tags or other name-addressed refs.
+
+Bundling manifest changes into an unrelated feature branch never satisfies the exception. Undeclared changes to `package.json` or `go.mod` are gatekeeping violations even when the declared spec work is clean. Reviewers always compare the proposal’s declared impact list with the actual working-tree diff; spec review mode does not exempt dependency changes from scrutiny.
+
+### Spec-phase triage and pin verification
+
+A spec-phase issue proposing a new pinned dependency is VALID when it commits to documenting the rationale, verifying the target, providing a rollback path, and obtaining review and CI approval at implementation time. The exact pin can be resolved at work start: deferring it is compliant, and preferable to naming an unverified version. [issue-triage-20261102T005719-jay-flowers]
+
+Deferring a future pin does not excuse an unverified claim about the current one. Check the live `.opencode/package.json`, its byte-parity-tested mirror at `internal/scaffold/assets/opencode/package.json`, and the AGENTS.md Technology Stack. Treat a figure checked in only one location, or inherited from an older issue or spec requirement without re-verification, as unverified. [issue-triage-20261102T005719-jay-flowers, issue-triage-20261102T005722-jay-flowers, issue-triage-20261102T005725-jay-flowers]
+
+Issue #714 inherited the stale `@opencode-ai/plugin` 1.4.10 figure from `review-council-multi-model-fanout` requirement SC-FR-003. Issue #799 strengthened its OpenCode v2 migration proposal by identifying that figure as stale and citing both manifests for the 1.19.0 pin; triage independently confirmed both, matching umbrella #797’s “Verified facts.” [issue-triage-20261102T005719-jay-flowers, issue-triage-20261102T005722-jay-flowers, issue-triage-20261102T005725-jay-flowers]
 
 ### Lockstep record sets
 
-A pin is a multi-record lockstep set: manifest; scaffold/embedded mirror copies
-(inherited by `uf init`); the provenance records (plugin-package-provenance.json); test constants;
-AGENTS.md Technology Stack; and the mandating spec requirement text. The tracked lockfile left the
-set when stop-shipping-plugin-lock stopped shipping it. A bump that migrates manifest, tests, and
-docs but not the
-spec record archives a governance MUST contradicting the shipped pin — reconcile the spec
-requirement in the same change via a MODIFIED requirement or explicit supersession. Enumeration
-claims and upstream-verification lists derive from the throwaway lock the CI scan generates
-(`npx -y npm@11.6.2 install --package-lock-only`): newly added transitive
-packages plus major-version changes of already-present ones are the supply-chain delta, not just
-visible major bumps; license claims come from that generated lock's license field so evidence
-cannot contradict the records it certifies. The same lockstep rule governs value corrections
-inside a
-set (e.g., an engines value): enumerate every surface repeating the value — canonical manifest,
-scaffold mirror, README, AGENTS.md, CHANGELOG, in-flight spec delta text, value-pinning tests —
-grep the repo for the value string, diff every hit against the authoritative source (the
-manifest pin, cross-checked against the generated lock's entry for the binding transitive) and
-every other hit, then land all corrections in
-one lockstep commit staged by explicit path. Values have no independent pin: `MirrorsMatchCanonical`
-enforces only canonical/mirror byte parity, so the same wrong value in both files passes
-`make check` — value and assertion must land atomically.
+A pin is a multi-record lockstep set: manifest; scaffold and embedded mirrors inherited by `uf init`; provenance records (`plugin-package-provenance.json`); test constants; AGENTS.md Technology Stack; and the mandating spec requirement text. The tracked lockfile left the set when `stop-shipping-plugin-lock` stopped shipping it. A bump that migrates the manifest, tests, and docs but not the spec record archives a governance MUST that contradicts the shipped pin. Reconcile the spec requirement in the same change with a MODIFIED requirement or explicit supersession.
+
+Derive enumeration claims and upstream-verification lists from the throwaway lock generated by the CI scan (`npx -y npm@11.6.2 install --package-lock-only`). The supply-chain delta includes newly added transitives and major-version changes to existing ones, not just visible major bumps. Take license claims from the generated lock’s `license` field so the evidence cannot contradict the records it certifies.
+
+The same lockstep rule applies when correcting a value such as `engines`. Enumerate every surface that repeats it: canonical manifest, scaffold mirror, README, AGENTS.md, CHANGELOG, in-flight spec delta text, and value-pinning tests. Grep for the value string, compare every hit with the authoritative source and every other hit, and cross-check the manifest pin against the generated lock’s entry for the binding transitive. Stage by explicit path and land all corrections in one lockstep commit. `MirrorsMatchCanonical` checks only byte parity, so identical wrong values in the canonical file and mirror can pass `make check`. Land the corrected value and its exact-value assertion atomically.
 
 ### Staged override posture
 
-When a maintainer overrides a gatekeeping rule with an honestly declared bump, review posture is
-staged: HIGH (not CRITICAL) at spec-review time pre-disposition — transparent declaration plus
-maintained gates distinguish it from a silent bypass — then MEDIUM after the human override;
-standing overrides make re-review loops waste. The council verdict is the remaining gate. Reviewer
-duties: (1) transitive surface fully enumerated in the design, (2) rollback documented, (3) all
-pin-enforcement gates (drift tests, exact-version assertions, baseline SHA, AGENTS.md Technology
-Stack) moved to the new pin by tasks.
+When a maintainer overrides a gatekeeping rule for an honestly declared bump, use a staged review posture: HIGH, not CRITICAL, at spec review before disposition, because transparent declaration and maintained gates distinguish the change from a silent bypass; then MEDIUM after the human override. A standing override makes repeated review of the same decision unnecessary. The council verdict remains the gate.
+
+Reviewers must ensure that the design fully enumerates the transitive surface, rollback is documented, and implementation tasks move all pin-enforcement gates to the new pin: drift tests, exact-version assertions, baseline SHA, and AGENTS.md Technology Stack.
 
 ### Engine floors
 
-Transitive engine floors are part of the bump. Declare at the manifest level — an `engines` field
-mirrored to scaffold assets so `uf init` consumers inherit it — not documentation-only: npm
-surfaces engines violations as warnings naming the deep transitive (ini@7.0.0), not the repo's
-requirement, giving contributors an unactionable signal.
-- The binding constraint is the transitive's disjunctive range (`^22.22.2 || ^24.15.0 || >=26.0.0`
-  for ini 7.0.0), declared verbatim in manifest and mirror; a single-value `>=min` floor is a
-  strict superset admitting rejected bands (Node 23.x, 25.x, 24.0-24.14).
-- Verify the local runtime against the transitive's declared range, never a self-authored manifest
-  floor (circular; npm's advisory enforcement catches neither).
-- CI `node-version: 22` resolves to v22.23.3 (in range, verified 2026-10-19); older Node sees
-  EBADENGINE warnings, not hard failures.
-- The engines value requires an exact-value assertion in
-  `TestPluginPackageInputs_ExactVersions` (internal/scaffold), the same way
-  dependency versions are pinned; no lockfile ships anymore (stop-shipping-plugin-lock),
-  so the floor is verified against the live runtime, not a lock.
+Transitive engine floors are part of the bump. Declare them in the manifest’s `engines` field and mirror them into scaffold assets so `uf init` consumers inherit them. Documentation alone leaves contributors with npm warnings naming a deep transitive such as `ini@7.0.0`, rather than an actionable statement of the repository’s requirement.
 
-### Workflow SHA discipline
+- Declare the binding transitive’s disjunctive range verbatim in the manifest and mirror. For `ini` 7.0.0, `^22.22.2 || ^24.15.0 || >=26.0.0` is the binding range; `>=22.22.2` admits rejected bands such as Node 23.x, 25.x, and 24.0–24.14.
+- Verify the local runtime against the transitive’s declared range, not the manifest floor you wrote. Checking against that floor is circular, and npm’s advisory enforcement does not catch the mismatch.
+- CI’s `node-version: 22` resolved to v22.23.3, verified in range on 2026-10-19. Older Node versions produce `EBADENGINE` warnings, not hard failures.
+- Pin the exact `engines` value in `TestPluginPackageInputs_ExactVersions` (`internal/scaffold`), just like dependency versions. Since `stop-shipping-plugin-lock`, no lockfile ships; verify the floor against the live runtime, not a lock.
 
-Workflow SHA bumps are constitutional gate modifications: API-verified SHA, documented rollback,
-validation evidence — or a separate CI-reliability change. The retained actions/upload-artifact
-v7.0.2 bump is now properly SHA-pinned in `ci_local.yml`.
+### OpenCode v2 migration: isolated CI runtimes
+
+OpenCode v1 and v2 both claim the `opencode` command and cannot be installed side by side. For Phase 1 (#800 under umbrella #797), continuously verify dual compatibility with separate CI matrix legs, each installing exactly one runtime in an isolated job; a single job cannot exercise both. Resolve the exact `@opencode/cli` pin at work start, as specified by the umbrella’s mitigation for v2 pin churn. [opencode-v2-migration-20261102T005709-jay-flowers]
+
+The end-to-end `/uf.review-council` smoke requires `OPENCODE_CONFIG_CONTENT`, which is unavailable to fork PRs. Use “both legs green on main” as the completion criterion, following the `gaze-ai-report` push-to-main precedent in `ci_local.yml`, and explicitly skip with a notice on fork PRs, following the gaze reusable-workflow pattern. [opencode-v2-migration-20261102T005709-jay-flowers]
+
+### Reproducible scaffold regeneration
+
+If an upgrade reconciles scaffolded artifacts by regenerating them, verify the generator as well as the artifacts. `openspec update` reads `generatedBy` markers and emits version-specific output; installing the generator with `npm install -g @fission-ai/openspec@latest` lets contributors produce different assets from the same plan, reintroducing the drift the upgrade is meant to fix. Constitution Principle V treats name-addressed pins as insufficient, and `@latest` is fully mutable. [supply-chain-20261102T024323-jay-flowers]
+
+When an issue flags an unpinned tool install, check whether any plan phase depends on the tool’s version. If so, scope in pinning or content-integrity verification, or explicitly record why it is excluded. Without a recorded decision, the reproducibility gap is an oversight. [supply-chain-20261102T024323-jay-flowers]
+
+### Workflow SHA and container base-image discipline
+
+Workflow SHA bumps are constitutional gate modifications: require an API-verified SHA, documented rollback, and validation evidence, or handle the bump as a separate CI-reliability change. The retained `actions/upload-artifact` v7.0.2 bump is properly SHA-pinned in `ci_local.yml`.
+
+- **Workflow `uses:` references:** Constitution Principle V requires actions and reusable workflows to be pinned by commit SHA, not mutable tag. CI-001 [MUST] requires a full 40-character commit SHA, verified at authoring time per CI-002. The severity pack lists an unpinned CI action on a mutable tag as a HIGH Adversary example. [issue-triage-20261102T052232-jay-flowers, supply-chain-pinning-20261102T052227-jay-flowers]
+- **Containerfile `FROM` references:** Principle V’s broader MUST requires content-hash verification (SHA256 or equivalent) for dependencies downloaded outside a package manager’s built-in verification. CI-001’s `docker://` carve-out, where digest pinning is a SHOULD, applies only to workflow container references, not Containerfiles. Mutable `FROM` tags, including `:latest` and version tags such as `fedora:41`, remain constitutional violations because registries can repoint them. [issue-triage-20261102T052232-jay-flowers, supply-chain-pinning-20261102T052227-jay-flowers]
+
+Treat both kinds of gap as objective compliance bugs, not enhancements. The replicator `ci-release-preflight` OpenSpec change, which moved `@v4`/`@v5`/`@v6` refs to full SHAs, is an established remediation precedent. [issue-triage-20261102T052232-jay-flowers] When a workflow with unpinned actions builds images from mutable bases, apply the severity pack’s compound escalation rule: assess the combined supply-chain exposure of the published images rather than scoring the findings in isolation. [supply-chain-pinning-20261102T052227-jay-flowers]
+
+If an org-wide audit is filed in the meta repo but the affected files live in sibling repos, keep the meta issue as an umbrella and split fixes into issues in the repos where they can land. Enumerate affected files and lines separately for any repo named without evidence, as with `vibe-check` in #560. [issue-triage-20261102T052232-jay-flowers, supply-chain-pinning-20261102T052227-jay-flowers]
+
+### Artifact provenance: validate the source, not just the schema
+
+Issue #556 exposed value drift distinct from the required-field problem in #557. The artifact envelope’s required `version` field was documented as “Hero version (semver)” in `schemas/envelope/v1.0.0.schema.json`, the envelope README, website docs, and Spec 002. But `internal/artifacts/artifacts.go` populated it from the exported `const Version = "1.0.0"`, so every release reported `1.0.0` while passing schema checks. When triaging provenance defects, verify where the value comes from, not just whether the field exists and validates. [artifact-provenance-20261102T052135-jay-flowers]
+
+The release pipeline already injects the binary version with `-X main.version` in `.goreleaser.yaml`, but `internal/` MUST NOT import `cmd` (Go pack AP-007). Convention-compatible fixes are to inject the release version directly at link time into a package-level `var Version = "dev"` in `internal/artifacts` (read-compatible, with no runtime mutation), or to thread the version through an `Options` struct (AP-001). A runtime `SetVersion(v)` would reintroduce global mutable state prohibited by AGENTS.md and Go pack CS-007. Gaze’s `gaze_version` in `gaze/internal/taxonomy/types.go` `Metadata` illustrates the intended provenance pattern. [artifact-provenance-20261102T052135-jay-flowers]
 
 ## History
 
 ### The 1.19.0 adoption case
 
-The @opencode-ai/plugin 1.4.10 -> 1.19.0 bump (opsx/clarification-marker-superset, 2026-10-19)
-began as a flagged violation: a diff bundling dependency changes with unrelated spec artifacts was
-flagged as commit-scope violation, and the pin was known risky — this toolchain broke consumers on
-unvalidated jumps before (council-review-action pins opencode-ai because 1.16.0+ removed the
-`part.text` JSONL field its parser depends on), and the bump drags the effect beta channel and
-ini 6->7. It was then maintainer-authorized (design D7) and honestly declared: staged override
-posture applied (HIGH at spec-review time), council verdict the remaining gate. Reconciliation
-completed: SC-FR-003 ("Reproducible Plugin Dependencies", which had pinned 1.4.10 with a recorded
-baseline lock SHA256) carries a SUPERSEDED-BY note attributing the update; dedicated commit
-02b593e2; manifests, tests, and AGENTS.md all at 1.19.0. Review of the declared enumeration caught
-a false claim: D7 named only ini/msgpackr/effect while the lock diff also introduced
-@ai-sdk/provider 3.0.8 and json-schema 0.4.0 and refreshed @opencode-ai/sdk, fast-check,
-msgpackr-extract, multipasta, pure-rand, and yaml — establishing the derive-enumeration-from-
-lock-diff rule.
+The `@opencode-ai/plugin` 1.4.10 → 1.19.0 bump (`opsx/clarification-marker-superset`, 2026-10-19) began as a flagged Commit Scope violation: the diff bundled dependency changes with unrelated spec artifacts. The bump also carried known risk: unvalidated toolchain jumps had broken consumers before (`council-review-action` pins `opencode-ai` because 1.16.0+ removed the `part.text` JSONL field its parser depends on), and this jump brought in the `effect` beta channel and moved `ini` from 6 to 7.
+
+The maintainer then authorized and explicitly declared the bump in design D7. The staged override posture applied (HIGH at spec review), with the council verdict as the remaining gate. Reconciliation landed in dedicated commit `02b593e2`: SC-FR-003 (“Reproducible Plugin Dependencies”), which had pinned 1.4.10 with a recorded baseline lock SHA256, received a SUPERSEDED-BY note attributing the update; manifests, tests, and AGENTS.md moved to 1.19.0.
+
+Review caught an incomplete enumeration: D7 named only `ini`, `msgpackr`, and `effect`, while the lock diff also introduced `@ai-sdk/provider` 3.0.8 and `json-schema` 0.4.0, and refreshed `@opencode-ai/sdk`, `fast-check`, `msgpackr-extract`, `multipasta`, `pure-rand`, and `yaml`. This established the rule to derive the enumeration from the lock diff.
 
 ### Engines-field landing
 
-Initial handling documented the ini 7 floor in AGENTS.md only — an engine watch-item with no owning
-task is an unmitigated environment regression. The manifest `engines` field then went through
-approximation cycles: `>=22.22.2` was a superset of ini 7's range, appearing on five-plus surfaces
-with three different values for one constraint inside a single change (PR 761,
-fix-triage-issue-dispatch-docs), while the same PR's AGENTS.md edit claimed the full disjunctive
-range was declared. The final state declares the verbatim OR-range in manifest and scaffold mirror,
-with the exact-value test assertion landing in the same lockstep commit as the corrected value.
+The `ini` 7 floor was initially documented only in AGENTS.md. An engine watch item with no owning task left the environment regression unmitigated. The manifest `engines` field then went through approximation cycles: `>=22.22.2` was a superset of `ini` 7’s range, and PR #761 (`fix-triage-issue-dispatch-docs`) repeated one constraint across five or more surfaces using three different values, even as its AGENTS.md edit claimed the full disjunctive range was declared. The final change put the verbatim OR-range in the manifest and scaffold mirror and landed the exact-value assertion in the same lockstep commit.
 
 ### upload-artifact retention
 
-The actions/upload-artifact v7.0.2 bump in ci_local.yml was retained and is now properly
-SHA-pinned, satisfying the constitutional requirement for API-verified SHAs with documented
-rollback and validation evidence.
+The `actions/upload-artifact` v7.0.2 bump in `ci_local.yml` was retained and properly SHA-pinned, satisfying the constitutional requirement for API-verified SHAs with documented rollback and validation evidence.
