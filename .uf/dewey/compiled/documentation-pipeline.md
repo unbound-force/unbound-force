@@ -174,9 +174,11 @@ follow-up. Unnamed "follow-up issues" have no enforcement path:
 every deferral needs a filed issue by number or a tasks.md item
 owning the filing, with the gap's scope verified by grepping
 the deferred artifacts for the signature text. Issue-filing
-tasks must mandate duplicate searches (label + keyword) across
-target repos' trackers and anchor adjacent-issue scope to
-immutable references; in the Unbound Force trackers, the docs label is `docs` [documentation-pipeline-20261025T164507-jay-flowers, documentation-gate-20261025T171520-jay-flowers].
+tasks must encode both closure requirements in the task line:
+record the filed issue number and apply the target repo's `docs`
+label, because the Curator's duplicate checks search by label and
+keyword (`gh issue list --label docs --search <keyword>`) and cannot
+find an unlabeled issue [documentation-pipeline-20261025T164507-jay-flowers, documentation-gate-20261025T171520-jay-flowers].
 
 For out-of-scope legacy ordinal references, record a name-based conversion as a follow-up comment on the change's documentation-gate issue [documentation-gate-20261102T020105-jay-flowers]. When later work fixes a tracked defect by a different means, cross-reference the issue: #747's stale ordinals were renumbered, but the requested name-based wording was not applied [documentation-gate-20261102T020103-jay-flowers].
 
