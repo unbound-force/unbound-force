@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:37:07Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:41:09Z
+compiled_by: dewey-distill-auto
 sources:
   - ci-1
   - pre-flight-skill-20260623T123057-yvonne-devlin
@@ -13,7 +13,10 @@ sources:
   - gh-cli-20261015T234427-jay-flowers
   - ci-parity-20261019T022441-jay-flowers
   - ci-parity-20261019T111110-jay-flowers
+  - ci-integration-20261019T134429-jay-flowers
+  - pre-flight-scope-filter-20260817T195621-jay-flowers
 topic: ci-coverage
+synthesis_model: gpt-6.2-sol
 ---
 
 # CI Coverage
@@ -34,6 +37,13 @@ topic: ci-coverage
 - The gate is additive — it complements, never weakens, the global 80 percent and 90 percent-internal ratchets in 
   `ci_local.yml`. It fails a changed package that is below its scope threshold, missing from the manifest, multiply 
   matched across scopes, or lacking measured coverage. New `internal/` packages MUST be placed in exactly one scope.
+
+### Same-run artifact handoff for CI quality reports
+
+- Upload the coverage profile as a named artifact in the producing job on every trigger event, including PRs, so each PR run exercises the upload wiring at low cost [ci-integration-20261019T134429-jay-flowers].
+- Consume the artifact in a downstream job that runs only on pushes to main and depends on the producing job via `needs:` [ci-integration-20261019T134429-jay-flowers].
+- Using the same run and commit ensures the coverage profile's import paths map to identical source [ci-integration-20261019T134429-jay-flowers].
+- If an upstream gate step fails, the artifact is not uploaded and the consumer is skipped, so a failing build does not produce a quality report [ci-integration-20261019T134429-jay-flowers].
 
 ### CRAP baseline model & cross-platform causality
 
@@ -64,6 +74,13 @@ topic: ci-coverage
 - Only failing tools need baseline comparison — passing tools are not branch-caused by definition. Unknown 
   classifications conservatively count as branch-caused (no false negatives, occasional false positives; matches 
   `/review-pr`).
+- On PR events, the push-to-main-only quality-report consumer's `if:` evaluates false, so pre-flight CI matrices should classify it as an expected skip, not a pending or failed check [ci-integration-20261019T134429-jay-flowers].
+
+### Coverage strategy for instruction-only skill changes
+
+- Instruction-only Markdown changes to skills, such as the pre-flight scope filter addition, still follow the full spec-review-implement-review pipeline [pre-flight-scope-filter-20260817T195621-jay-flowers].
+- Constitution Principle IV requires a formally documented coverage strategy even when the change is instruction-only and the strategy differs from that for compiled code [pre-flight-scope-filter-20260817T195621-jay-flowers].
+- In place of traditional unit tests, use three tiers: automated scaffold drift detection via `TestEmbeddedAssets_MatchSource` to verify that the source and scaffold copies are byte-identical, automated CI parity via `make check` to catch regressions, and manual behavioral verification using a concrete checklist of what to confirm in the modified file [pre-flight-scope-filter-20260817T195621-jay-flowers].
 
 ### CI parity discipline
 
