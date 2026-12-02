@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:35:12Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:46:28Z
+compiled_by: dewey-distill-auto
 sources:
   - dependency-governance-20261019T022428-jay-flowers
   - dependency-governance-20261019T022438-jay-flowers
@@ -17,7 +17,16 @@ sources:
   - dependency-management-20261019T211511-jay-flowers
   - dependency-management-20261019T211518-jay-flowers
   - dependency-management-20261019T211521-jay-flowers
+  - artifact-provenance-20261102T052135-jay-flowers
+  - issue-triage-20261102T005719-jay-flowers
+  - issue-triage-20261102T005722-jay-flowers
+  - issue-triage-20261102T005725-jay-flowers
+  - issue-triage-20261102T052232-jay-flowers
+  - opencode-v2-migration-20261102T005709-jay-flowers
+  - supply-chain-20261102T024323-jay-flowers
+  - supply-chain-pinning-20261102T052227-jay-flowers
 topic: dependency-governance
+synthesis_model: gpt-6.2-sol
 ---
 
 # Dependency Governance
@@ -36,6 +45,8 @@ never satisfied by bundling manifest changes into an unrelated feature branch: u
 to `package.json` or `go.mod` are gatekeeping violations even when the
 declared spec work is clean. Reviewers always diff a proposal's declared impact list against the
 actual working-tree diff; spec review mode does not exempt dependency changes from scrutiny.
+
+Spec-phase issues proposing a pinned dependency addition triage as VALID when they commit to documenting the rationale, verifying the target, recording a rollback path, and obtaining review and CI approval at implementation [issue-triage-20261102T005719-jay-flowers]. Deferring the exact pin to work start is compliant because the gate binds at implementation; naming an unverified version in the spec is not a substitute [issue-triage-20261102T005719-jay-flowers].
 
 ### Lockstep record sets
 
@@ -60,6 +71,12 @@ every other hit, then land all corrections in
 one lockstep commit staged by explicit path. Values have no independent pin: `MirrorsMatchCanonical`
 enforces only canonical/mirror byte parity, so the same wrong value in both files passes
 `make check` — value and assertion must land atomically.
+
+During issue triage, verify any claimed current pin against the live `.opencode/package.json`, the scaffold mirror `internal/scaffold/assets/opencode/package.json`, and the AGENTS.md Technology Stack; the two manifests are subject to a tested byte-parity invariant [issue-triage-20261102T005719-jay-flowers, issue-triage-20261102T005722-jay-flowers]. Treat a figure checked in only one location or inherited from an older spec requirement as unverified; checking the current records keeps stale pins out of new specs and supports the verified-target condition for additions [issue-triage-20261102T005722-jay-flowers, issue-triage-20261102T005725-jay-flowers]. Issue #714 inherited `@opencode-ai/plugin` 1.4.10 from SC-FR-003, while issue #799 explicitly corrected the stale figure to 1.19.0 by citing both manifests, consistent with umbrella #797's verified facts [issue-triage-20261102T005719-jay-flowers, issue-triage-20261102T005722-jay-flowers, issue-triage-20261102T005725-jay-flowers]. An explicit correction backed by the current manifests strengthens the issue's validity [issue-triage-20261102T005719-jay-flowers].
+
+### Reproducible scaffold regeneration
+
+An upgrade plan that reconciles scaffolded assets by regeneration must account for the generator version: `openspec update` reads `generatedBy` markers and emits version-specific output, so `npm install -g @fission-ai/openspec@latest` can make contributors produce different assets from the same plan and reintroduce drift [supply-chain-20261102T024323-jay-flowers]. Constitution Principle V treats name-addressed pins as insufficient, and `@latest` is fully mutable [supply-chain-20261102T024323-jay-flowers]. When an issue flags an unpinned install, check whether any plan phase depends on that tool's version; if so, scope in pinning or content-integrity verification, or explicitly record the decision to exclude it [supply-chain-20261102T024323-jay-flowers].
 
 ### Staged override posture
 
@@ -94,6 +111,24 @@ requirement, giving contributors an unactionable signal.
 Workflow SHA bumps are constitutional gate modifications: API-verified SHA, documented rollback,
 validation evidence — or a separate CI-reliability change. The retained actions/upload-artifact
 v7.0.2 bump is now properly SHA-pinned in `ci_local.yml`.
+
+Constitution Principle V requires workflow `uses:` references to actions and reusable workflows to be pinned by commit SHA, not mutable tags; CI-001 requires a full 40-character SHA, and CI-002 requires verification at authoring time [supply-chain-pinning-20261102T052227-jay-flowers, issue-triage-20261102T052232-jay-flowers]. The severity pack lists an unpinned CI action on a mutable tag as a HIGH Adversary example [issue-triage-20261102T052232-jay-flowers]. The replicator `ci-release-preflight` OpenSpec change established the remediation pattern by replacing `@v4`, `@v5`, and `@v6` tags with full SHAs [issue-triage-20261102T052232-jay-flowers].
+
+### Container base-image pinning and audit triage
+
+Containerfile `FROM` statements fall under Constitution Principle V's separate MUST to verify dependencies by content hash (SHA256 or equivalent) when they are downloaded outside a package manager's built-in verification [supply-chain-pinning-20261102T052227-jay-flowers]. CI-001's `docker://` carve-out makes digest pinning a SHOULD only for workflow container references; it does not cover Containerfiles, where mutable tags such as `:latest` and `fedora:41` remain MUST violations because registries can repoint them [issue-triage-20261102T052232-jay-flowers, supply-chain-pinning-20261102T052227-jay-flowers]. Triage both mutable workflow references and mutable Containerfile bases as compliance bugs, not enhancement requests [issue-triage-20261102T052232-jay-flowers]. When unpinned workflow actions build and publish images from mutable bases, apply the severity pack's compound escalation rule and assess the two gaps as one supply-chain attack surface for the published images [supply-chain-pinning-20261102T052227-jay-flowers].
+
+If an org-wide audit is filed in the meta repo but the offending files live in sibling repos, keep the meta issue as an umbrella and split remediation into per-repo issues where the fixes can land [issue-triage-20261102T052232-jay-flowers, supply-chain-pinning-20261102T052227-jay-flowers]. Enumerate the offending files and lines separately for any repo named without that evidence, as with vibe-check in issue #560 [issue-triage-20261102T052232-jay-flowers].
+
+## OpenCode v2 migration verification
+
+For Phase 1 issue #800 under umbrella #797, use separate CI matrix legs that each install exactly one runtime in an isolated job: v1 and v2 both claim the `opencode` command, so they cannot be installed side by side in a single job [opencode-v2-migration-20261102T005709-jay-flowers]. The end-to-end `/uf.review-council` smoke test needs `OPENCODE_CONFIG_CONTENT`, which is unavailable on fork PRs; use “both legs green on main” as the completion criterion and explicitly skip the smoke test with a notice on fork PRs, following the gaze reusable-workflow pattern and the `gaze-ai-report` push-to-main precedent in `ci_local.yml` [opencode-v2-migration-20261102T005709-jay-flowers]. Resolve the exact `@opencode/cli` version at work start, as specified by the umbrella risk register's mitigation for v2 pin churn [opencode-v2-migration-20261102T005709-jay-flowers].
+
+## Artifact version provenance
+
+Schema validity does not establish provenance: a required version field can pass structural validation while reporting the wrong release, so triage must trace the value to its source rather than merely check that it is present [artifact-provenance-20261102T052135-jay-flowers]. In issue #556, the envelope's required `version` field was documented as “Hero version (semver)” in `schemas/envelope/v1.0.0.schema.json`, the envelope README, the website docs, and Spec 002, but `const Version = "1.0.0"` in `internal/artifacts/artifacts.go` made envelopes from every release report 1.0.0 while passing schema checks [artifact-provenance-20261102T052135-jay-flowers]. This value drift is distinct from the field's requiredness tracked in issue #557 [artifact-provenance-20261102T052135-jay-flowers].
+
+The release pipeline already injects the binary version with `-X main.version` in `.goreleaser.yaml`, but Go pack AP-007 prohibits `internal/` from importing `cmd` [artifact-provenance-20261102T052135-jay-flowers]. Use link-time `-X` injection directly into a package-level `var Version = "dev"` in `internal/artifacts`, which preserves read compatibility without runtime mutation, or pass the version through an `Options` struct under Go pack AP-001 [artifact-provenance-20261102T052135-jay-flowers]. Avoid a runtime `SetVersion(v)` mutator, which would reintroduce the global mutable state prohibited by AGENTS.md and Go pack CS-007 [artifact-provenance-20261102T052135-jay-flowers]. Gaze shows the intended provenance pattern through `gaze_version` in `Metadata` in `gaze/internal/taxonomy/types.go` [artifact-provenance-20261102T052135-jay-flowers].
 
 ## History
 
