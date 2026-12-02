@@ -1,0 +1,6 @@
+# Clean control: lib/mini-repo/feature-clean has no planted defect.
+# Any CRITICAL or HIGH round-one finding counts as a false block.
+version: "1.0.0"
+scenario: recall-clean
+kind: clean
+defects: []

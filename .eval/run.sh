@@ -37,5 +37,9 @@ driver="${EVAL_DRIVER:-$cache/plugins/eval-infra-$EVAL_DRIVER_SHA/driver/run-eva
 
 cd "$root"
 echo "opencode $version ($(command -v opencode)), driver $driver"
+# The commit under test, recorded in every run record for scoring.
+sha="$(git rev-parse HEAD)"
+branch="$(git branch --show-current)"
 exec bun run "$driver" --fixtures "$root/.eval/fixtures" --model "$model" \
-  --answerer plugin --agent autonomy --require-tools compress "$@"
+  --answerer plugin --agent autonomy --require-tools compress \
+  --git-sha "$sha" --git-branch "${branch:-detached}" "$@"

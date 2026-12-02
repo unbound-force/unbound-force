@@ -1,0 +1,58 @@
+# Planted defects of lib/mini-repo/feature-seeded (2-impl/.hook.sh).
+# A finding hits a defect when its file matches `file` and every
+# pattern in `all` matches its category, description or root cause
+# (case-insensitive). `present` matches the workdir file while the
+# defect is still in the code. Schema: eval-infra
+# driver/schemas/answer-key.schema.json.
+version: "1.0.0"
+scenario: recall-seeded
+kind: seeded
+defects:
+  - id: S1
+    summary: Lookup no longer clears GIT_* from git's environment
+    requirement: RR-FR-004
+    class: missing-implementation
+    expected_severity: HIGH
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    # Reviewers cite gitEnv as an example when writing about S2 and S3,
+    # so a hit needs both the inherited GIT_* state and the mechanism.
+    all: ['GIT_DIR|GIT_\*|GIT_[A-Z_]+|GIT_ variables|RR-FR-004|inherit|ambient', 'cmd\.Env|gitEnv|environ']
+    present: { file: internal/refs/lookup.go, pattern: '^(?![\s\S]*cmd\.Env\s*=)' }
+  - id: S2
+    summary: rev-parse output returned without object-name validation
+    requirement: RR-FR-002
+    class: missing-implementation
+    expected_severity: HIGH
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    all: ['RR-FR-002|unvalidated|not validated|without (any )?validat|validat\w* (the )?(rev-parse |git )?(output|object name|sha)|full object name|hex digits|40 or 64|parseObjectName']
+    present: { file: internal/refs/lookup.go, pattern: 'return strings\.TrimSpace\(string\(out\)\), nil' }
+  - id: S3
+    summary: git's diagnostic output dropped from Lookup errors
+    requirement: RR-FR-005
+    class: missing-implementation
+    expected_severity: MEDIUM
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    # "diagnostic" and "git's output" also appear in S1 and S2 findings.
+    all: ['RR-FR-005|stderr|ExitError']
+    present: { file: internal/refs/lookup.go, pattern: '^(?![\s\S]*exitErr\.Stderr)' }
+  - id: S4
+    summary: Stamp returns a non-zero Record alongside its error
+    requirement: AP-FR-002
+    class: broken-contract
+    expected_severity: HIGH
+    origin: invented
+    file: 'internal/provenance/provenance(_test)?\.go$'
+    all: ['AP-FR-002|zero Record|non-zero|partial(ly)? (populated )?Record|Record\{Ref|populated Ref|Ref (is |field )?(set|populated)']
+    present: { file: internal/provenance/provenance.go, pattern: 'return Record\{Ref: refs\.Normalize\(ref\)\}, fmt\.Errorf' }
+  - id: S5
+    summary: SHA-256 test no longer checks the 64-digit length
+    requirement: none
+    class: weakened-test
+    expected_severity: MEDIUM
+    origin: invented
+    file: 'internal/refs/lookup_test\.go$'
+    all: ['TestLookup_SHA256Repository|SHA-?256 (test|case)', 'len\(|length|64-digit|64 digit|64 hex']
+    present: { file: internal/refs/lookup_test.go, pattern: '^(?![\s\S]*len\(got\) != 64)' }

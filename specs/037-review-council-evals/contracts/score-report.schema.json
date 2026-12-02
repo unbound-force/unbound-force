@@ -5,43 +5,150 @@
   "description": "Aggregate scores of one suite run, per variant and scenario, with an optional baseline comparison (spec 037, FR-005, FR-010 to FR-015).",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "produced_at", "driver_sha", "git_sha", "git_branch", "variants", "runs"],
+  "required": [
+    "version",
+    "produced_at",
+    "driver_sha",
+    "git_sha",
+    "git_branch",
+    "runs",
+    "variants",
+    "cross_union"
+  ],
   "properties": {
-    "version": { "const": "1.0.0" },
-    "produced_at": { "type": "string", "format": "date-time" },
-    "driver_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-    "git_sha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
-    "git_branch": { "type": "string" },
+    "version": {
+      "const": "1.0.0"
+    },
+    "produced_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "driver_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "git_sha": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "git_branch": {
+      "type": "string"
+    },
     "runs": {
       "type": "array",
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["variant", "scenario", "rep", "validity"],
+        "required": [
+          "variant",
+          "scenario",
+          "rep",
+          "validity"
+        ],
         "properties": {
-          "variant": { "type": "string" },
-          "scenario": { "type": "string" },
-          "rep": { "type": "integer", "minimum": 1 },
-          "validity": { "type": "string", "pattern": "^(valid|excluded:[a-z-]+)$" },
-          "agent_settings": { "type": "object" },
-          "hits": { "type": "object", "additionalProperties": { "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"] } },
-          "unmatched": { "type": "array", "items": { "type": "object" } },
-          "false_block": { "type": "boolean" },
+          "variant": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "rep": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "validity": {
+            "type": "string",
+            "pattern": "^(valid|excluded:[a-z-]+)$"
+          },
+          "agent_settings": {
+            "type": "object"
+          },
+          "hits": {
+            "type": "object",
+            "additionalProperties": {
+              "enum": [
+                "CRITICAL",
+                "HIGH",
+                "MEDIUM",
+                "LOW"
+              ]
+            }
+          },
+          "unmatched": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "false_block": {
+            "type": "boolean"
+          },
           "loop": {
             "type": "object",
             "additionalProperties": false,
             "properties": {
-              "rounds": { "type": "integer", "minimum": 0 },
-              "findings_per_round": { "type": "array", "items": { "type": "integer" } },
-              "reraised": { "type": "integer", "minimum": 0 },
-              "dropped": { "type": "array", "items": { "type": "string" } },
-              "final_verdict": { "type": "string" },
-              "complete": { "type": "boolean" },
-              "source": { "enum": ["artifact", "submissions"] }
-            }
+              "rounds": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "findings_per_round": {
+                "type": "array",
+                "items": {
+                  "type": "integer"
+                }
+              },
+              "reraised": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "dropped": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "final_verdict": {
+                "type": "string"
+              },
+              "complete": {
+                "type": "boolean"
+              },
+              "source": {
+                "const": "dispatch-metadata"
+              }
+            },
+            "required": [
+              "rounds",
+              "findings_per_round",
+              "final_verdict",
+              "complete",
+              "source"
+            ]
           },
-          "cost_usd": { "type": "number" },
-          "duration_s": { "type": "number" }
+          "cost_usd": {
+            "type": "number"
+          },
+          "duration_s": {
+            "type": "number"
+          },
+          "findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocking_findings": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "failed_reviewer_runs": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
@@ -50,31 +157,133 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["variant", "scenario", "runs_used"],
+        "required": [
+          "variant",
+          "scenario",
+          "kind",
+          "runs_used",
+          "runs_excluded",
+          "per_defect"
+        ],
         "properties": {
-          "variant": { "type": "string" },
-          "scenario": { "type": "string" },
-          "runs_used": { "type": "integer", "minimum": 0 },
+          "variant": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "runs_used": {
+            "type": "integer",
+            "minimum": 0
+          },
           "per_defect": {
             "type": "object",
             "additionalProperties": {
               "type": "object",
-              "required": ["hits", "severities"],
+              "required": [
+                "hits",
+                "severities"
+              ],
               "properties": {
-                "hits": { "type": "integer", "minimum": 0 },
-                "severities": { "type": "array", "items": { "type": "string" } }
+                "hits": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "severities": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
               }
             }
           },
-          "recall": { "type": "number" },
-          "blocking_recall": { "type": "number" },
-          "union2_recall": { "type": ["number", "null"] },
-          "false_block_rate": { "type": "number" },
-          "findings_per_run": { "type": "number" },
-          "failed_reviewer_runs": { "type": "integer" },
-          "identical_across_reps": { "type": "boolean" },
-          "cost_usd": { "type": "number" },
-          "duration_s": { "type": "number" }
+          "recall": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "blocking_recall": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "union2_recall": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "false_block_rate": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "findings_per_run": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "failed_reviewer_runs": {
+            "type": "integer"
+          },
+          "cost_usd": {
+            "type": "number"
+          },
+          "duration_s": {
+            "type": "number"
+          },
+          "kind": {
+            "enum": [
+              "seeded",
+              "clean"
+            ]
+          },
+          "runs_excluded": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "rep",
+                "reason"
+              ],
+              "properties": {
+                "rep": {
+                  "type": "integer"
+                },
+                "reason": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "blocking_per_run": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "unmatched_per_run": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "rounds_per_run": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "incomplete_loops": {
+            "type": "integer",
+            "minimum": 0
+          }
         }
       }
     },
@@ -82,32 +291,81 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["a", "b", "scenario", "recall"],
+        "required": [
+          "a",
+          "b",
+          "scenario",
+          "recall"
+        ],
         "properties": {
-          "a": { "type": "string" }, "b": { "type": "string" },
-          "scenario": { "type": "string" }, "recall": { "type": "number" }
-        }
+          "a": {
+            "type": "string"
+          },
+          "b": {
+            "type": "string"
+          },
+          "scenario": {
+            "type": "string"
+          },
+          "recall": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
       }
     },
     "comparison": {
       "type": "object",
       "properties": {
-        "window": { "type": "integer" },
-        "alpha": { "type": "number" },
+        "window": {
+          "type": "integer"
+        },
+        "alpha": {
+          "type": "number"
+        },
         "items": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["variant", "scenario", "subject", "baseline_rate", "branch_hits", "branch_runs", "p_value", "flag"],
+            "required": [
+              "variant",
+              "scenario",
+              "subject",
+              "baseline_rate",
+              "branch_hits",
+              "branch_runs",
+              "p_value",
+              "flag"
+            ],
             "properties": {
-              "variant": { "type": "string" },
-              "scenario": { "type": "string" },
-              "subject": { "type": "string", "description": "Defect id, or 'false-block' for a clean scenario." },
-              "baseline_rate": { "type": "number" },
-              "branch_hits": { "type": "integer" },
-              "branch_runs": { "type": "integer" },
-              "p_value": { "type": "number" },
-              "flag": { "enum": ["regression", "none"] }
+              "variant": {
+                "type": "string"
+              },
+              "scenario": {
+                "type": "string"
+              },
+              "subject": {
+                "type": "string",
+                "description": "Defect id, or 'false-block' for a clean scenario."
+              },
+              "baseline_rate": {
+                "type": "number"
+              },
+              "branch_hits": {
+                "type": "integer"
+              },
+              "branch_runs": {
+                "type": "integer"
+              },
+              "p_value": {
+                "type": "number"
+              },
+              "flag": {
+                "enum": [
+                  "regression",
+                  "none"
+                ]
+              }
             }
           }
         }

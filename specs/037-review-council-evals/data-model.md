@@ -29,7 +29,6 @@ enforced by the planting step and re-checked by this probe).
 | `scenario` | string | Fixture name it belongs to |
 | `kind` | enum | `seeded` or `clean` |
 | `defects` | Planted defect[] | Non-empty for `seeded`; empty for `clean` |
-| `findings_source` | object | Where findings come from: `{ artifacts: glob, path: "payload.findings" }` (R1) |
 
 ### Variant
 
@@ -49,7 +48,6 @@ Existing driver run record, extended:
 | `rep` | int | 1-based repetition index (FR-001) |
 | `agent_settings` | JSON | Resolved settings per recorded agent; model per reviewer session (FR-009) |
 | `rounds` | Round[] | From depth-0 `consolidate_dispatch` calls (FR-013) |
-| `collected` | string[] | Paths of artifacts copied out of the workdir |
 | `probes` | map id to bool | Presence probe results at the end of the run |
 | `validity` | enum | `valid`, `excluded:<reason>` (FR-007) |
 
@@ -61,8 +59,8 @@ Existing driver run record, extended:
 | `correlation_id` | string |
 | `verdict` | string |
 | `run_counts` | object (total, success, failed, ...) |
-| `findings` | Finding[] (complete, from the artifact) |
-| `source` | `artifact` or `submissions` (fallback, R1) |
+| `findings` | Finding[] (complete, from `dispatch_review_runs` metadata) |
+| `source` | `dispatch-metadata` (R1) |
 
 ### Run score
 

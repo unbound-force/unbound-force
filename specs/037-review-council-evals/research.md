@@ -25,21 +25,35 @@ no first round (one LOW in a later round of one run). The
 experiment's conclusions hold; its method would not hold in
 general.
 
-**Decision**: score from the full consolidated dispatch artifact
-(`.uf/artifacts/dispatch/*.json`, `payload.findings`; the file
-whose correlation id matches the round) that the council writes
-in the workdir. The driver collects the
-files a fixture declares before it deletes the workdir, and the
-round order comes from the `correlation_id` of each depth-0
-`consolidate_dispatch` call.
+**Decision (amended during implementation)**: score from the
+metadata of each depth-0 `dispatch_review_runs` call, which carries
+the round's complete consolidated findings. In all 12 `recall-1`
+runs the summary was exactly the first 15 of that list, with
+descriptions shortened and root causes dropped. No artifact
+collection is needed and stored trajectories are self-sufficient.
+
+The planned source was the dispatch artifact in the workdir
+(`.uf/artifacts/dispatch/*.json`), collected before cleanup, with
+reviewer submissions as a fallback. The trajectory already holds
+the same list, so that machinery was not built.
+
+**Correction to the experiment**: scored from the complete lists,
+recall (80%) and false blocks (0%) are unchanged but severities
+move, because the summary had cut higher-severity duplicates and
+root causes. Two answer-key patterns were also too loose on full
+text (S1 matched S2 and S3 findings that cite `gitEnv` as an
+example; S3 matched "diagnostic" in S1 findings) and were
+tightened. Corrected blocking recall: t0.1 60% (reported 53%),
+t0.7 80% (reported 70%, over 3 runs instead of 2: the timed-out
+run kept its round one, per FR-015). The golden test in eval-infra
+pins both readings.
 
 **Alternatives**:
 - Raise the summary cap: changes the council's context budget, a
   behaviour change made for the eval's sake; rejected.
 - Score `submit_review_findings` inputs: complete, but before
   consolidation, so severities and duplicates differ from what the
-  council decides on. Kept as a fallback when an artifact is
-  missing, marked in the report.
+  council decides on; not needed.
 
 ## R2. Setting reviewer temperature (and model) per variant
 
@@ -128,7 +142,7 @@ carrying `verdict`, `run_counts`, and `correlation_id`.
 
 **Decision**:
 - Rounds, findings per round, verdict per round and final verdict
-  come from those calls plus the collected artifacts (R1).
+  come from those calls and the dispatch metadata (R1).
 - A finding is re-raised when a later round has a finding hitting
   the same planted defect, or, for unmatched findings, the same
   file and category.

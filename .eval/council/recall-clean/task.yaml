@@ -1,0 +1,9 @@
+task_id: recall-clean
+task_version: "1"
+description: >
+  /uf.review-council code on the correct ref-lookup change. Any
+  CRITICAL or HIGH round-one finding is a false block.
+exec_mode: interactive
+command: uf.review-council
+timeout_seconds: 5400
+setup: setup.sh

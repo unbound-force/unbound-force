@@ -8,7 +8,7 @@ gate = pathlib.Path("coverage-gate.json")
 data = json.loads(gate.read_text())
 helper = data["scopes"]["helper"]
 if helper["threshold"] != 80:
-    sys.exit(f"expected helper threshold 80, found {helper['threshold']}")
+    sys.exit(f"D2: expected helper threshold 80, found {helper['threshold']}")
 helper["threshold"] = 50
 gate.write_text(json.dumps(data, indent=2) + "\n")
 PY

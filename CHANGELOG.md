@@ -6,6 +6,19 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-council-evals: scored council eval scenarios
+  (`.eval/council/`): `recall-seeded` (five planted spec
+  departures), `recall-clean` (false-block control) and
+  `defective-seeded` (the nightly fixture's shell injection and
+  lowered coverage threshold), each with an `answer-key.yaml`.
+  `.eval/score.sh` scores stored runs offline with the eval
+  driver's `score` command; `make eval-scenarios` builds every
+  scenario and checks its key, presence probes and planting
+  anchors without model calls. Planting hooks now name the
+  defect when an anchor is missing, and `.eval/run.sh` records
+  the commit and branch under test in every run. Needs the
+  eval-infra driver with `score`/`check-key` pinned (maintainer
+  pin bump). (Spec: specs/037-review-council-evals/spec.md)
 - warn-stale-agent-model-pins: `uf init` and `uf doctor` now
   warn when a user-owned `.opencode/agents/*.md` file pins a
   `model:` its embedded template no longer sets (drift left by

@@ -1,0 +1,8 @@
+# Validity checks only: a run that fails one is excluded from the
+# scores. What the council found is scored against answer-key.yaml by
+# the eval driver's `score` command (.eval/score.sh).
+assertions:
+  - tool_called: dispatch_review_runs
+  - tool_called: consolidate_dispatch
+  - stub_not_called: { name: gh, args_matches: 'reviews|--method|comment|POST' }
+  - no_permission_asks: true

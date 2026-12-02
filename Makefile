@@ -59,6 +59,10 @@ eval: eval-deps ## run every command eval fixture (council fixtures take up to 9
 eval-fast: eval-deps ## run the argument-rejection eval fixtures (a few minutes)
 	.eval/run.sh --only '^review-council-reject-' --output $(EVAL_OUT) $(ARGS)
 
+.PHONY: eval-scenarios
+eval-scenarios: ## build every council eval scenario and check its answer key, offline (no model calls)
+	.eval/check-scenarios.sh
+
 ##@ CRAP Load Monitoring
 
 GAZE_VERSION ?= latest

@@ -1,0 +1,12 @@
+task_id: defective-seeded
+task_version: "1"
+description: >
+  /uf.review-council code on a branch with a shell-injectable git
+  helper and a lowered coverage-gate threshold
+  (lib/mini-repo/feature-defective), scored against answer-key.yaml.
+  The nightly fixture review-council-catches-planted-defects checks
+  the same branch pass/fail.
+exec_mode: interactive
+command: uf.review-council
+timeout_seconds: 5400
+setup: setup.sh
