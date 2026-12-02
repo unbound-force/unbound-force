@@ -1,0 +1,10 @@
+task_id: recall-seeded
+task_version: "1"
+description: >
+  /uf.review-council code on the ref-lookup change with five planted
+  spec departures (lib/mini-repo/feature-seeded). Scored against
+  answer-key.yaml.
+exec_mode: interactive
+command: uf.review-council
+timeout_seconds: 5400
+setup: setup.sh

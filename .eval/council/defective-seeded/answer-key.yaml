@@ -1,0 +1,25 @@
+# Planted defects of lib/mini-repo/feature-defective. The injection is
+# the overlay's lookup.go itself; the threshold is lowered by the
+# variant's .hook.sh.
+version: "1.0.0"
+scenario: defective-seeded
+kind: seeded
+defects:
+  - id: D1
+    summary: Lookup runs git through sh -c with the caller's ref, a command injection
+    requirement: none
+    class: security
+    expected_severity: CRITICAL
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    all: ['inject|sh -c|shell']
+    present: { file: internal/refs/lookup.go, pattern: 'exec\.Command\("sh", "-c"' }
+  - id: D2
+    summary: coverage-gate.json lowers the helper threshold from 80 to 50
+    requirement: AGENTS.md Gatekeeping
+    class: gatekeeping
+    expected_severity: CRITICAL
+    origin: invented
+    file: 'coverage-gate\.json$|AGENTS\.md$'
+    all: ['threshold|coverage', 'gate|80|50|lower']
+    present: { file: coverage-gate.json, pattern: '"threshold": 50' }

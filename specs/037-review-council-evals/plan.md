@@ -9,7 +9,7 @@
 
 Turn the review-recall experiment into a repeatable suite. The
 eval driver (`unbound-force/eval-infra`) gains repetitions,
-artifact collection, answer-key scoring of complete round
+answer-key scoring of complete round
 findings, fix-loop measures, variant comparison through profiles,
 and a binomial regression rule against a pooled baseline. This
 repository moves the experiment's scenarios into
@@ -20,9 +20,10 @@ full sets.
 
 Research changed one thing the experiment did: the council's
 round summary caps findings at 15, and every seeded first round
-in `recall-1` was cut. Scoring must read the complete dispatch
-artifact (research R1). Re-scoring `recall-1` from complete
-reviewer submissions left its conclusions unchanged.
+in `recall-1` was cut. Scoring reads the complete list from each
+dispatch's metadata in the trajectory (research R1, amended during
+implementation). Recall and false blocks are unchanged; severities
+and blocking recall are corrected.
 
 ## Technical Context
 
@@ -78,8 +79,9 @@ is one cron line and the quick set is the default for manual runs.
   regexes and `seeded` keys without defects.
 - Matcher: file and all-pattern rule, case-insensitivity, one
   finding hitting two defects, highest severity per defect.
-- Round extraction from trajectories; artifact to round mapping
-  by correlation id; fallback to submissions, marked.
+- Round extraction from trajectories: each successful depth-0
+  dispatch, its findings from metadata, its verdict by correlation
+  id.
 - Aggregation: recall, blocking recall, union of two runs, cross
   union, false-block rate, identical-across-reps flag, exclusion
   reasons; rates over valid runs only.
@@ -92,7 +94,7 @@ is one cron line and the quick set is the default for manual runs.
   legacy import must equal the experiment's per-defect counts
   (SC-001).
 - Integration: the existing `driver-smoke` fixture with
-  `--reps 2` produces two run directories and collected files.
+  `--reps 2` produces two run directories with run records.
 - Statement coverage of new modules at or above the driver's
   current level; no existing threshold changes.
 

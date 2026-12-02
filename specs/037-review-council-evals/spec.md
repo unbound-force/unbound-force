@@ -354,9 +354,13 @@ job summary.
 
 ### Measurable Outcomes
 
-- **SC-001**: Scoring the 11 valid `recall-1` runs reproduces
-  the experiment's report: the same per-defect hit counts and
+- **SC-001**: Scoring the `recall-1` runs from what the
+  experiment's scorer read (each round's first 15 findings, with
+  its original patterns and its 11 runs) reproduces the
+  experiment's report: the same per-defect hit counts and
   severities, recall, blocking recall, and false-block rates.
+  Scoring them from the complete findings gives the corrected
+  report (research R1, amended during implementation).
 - **SC-002**: A maintainer gets a scored comparison of a branch
   against `main` by starting one CI job, with no local scripts.
 - **SC-003**: Two suite runs of the unchanged council flag no

@@ -48,6 +48,9 @@ make coverage-gate
 # Static lint of agent/command/skill/pack instruction prose
 make lint-instructions
 
+# Offline check of the council eval scenarios (no model calls)
+make eval-scenarios
+
 # Lint (vet + golangci-lint)
 make lint
 # or: go vet ./... && golangci-lint run
@@ -101,6 +104,9 @@ unbound-force/
 │   ├── package.json                  # Plugin npm manifest (exact pins; no lock tracked)
 │   └── uf/packs/                     # Convention packs
 ├── .eval/                            # End-to-end command evals (fixtures, pinned runtime, run.sh)
+│   ├── council/                      # Scored council scenarios with answer keys (spec 037; not nightly)
+│   ├── score.sh                      # Score stored runs against answer keys (pinned driver)
+│   └── check-scenarios.sh            # Offline scenario build and answer-key check (make eval-scenarios)
 ├── council-review-action/             # AI code review composite GitHub Action
 │   ├── action.yml                    # Composite action definition
 │   ├── scripts/                      # Pipeline scripts (diff, prompt, review, parse)
@@ -189,6 +195,14 @@ imported externally.
   satisfying this repo's own rules (constitution principles,
   MP-014 numbering, coverage-gate format): update it when those
   change
+- **Council scenarios**: `.eval/council/<name>/` are council
+  fixtures with an `answer-key.yaml` (planted defects, matching
+  patterns, presence probes; schema in eval-infra). They run with
+  `.eval/run.sh --fixtures .eval/council --reps N` and are scored
+  offline by `.eval/score.sh`; `make eval-scenarios` checks every
+  scenario builds, its Go tests pass, its key is valid, its
+  probes hold, and planting fails, naming the defect, when an
+  anchor is missing. Run it after changing `.eval/lib/mini-repo/`
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack
