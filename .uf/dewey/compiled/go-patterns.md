@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:38:43Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:54:24Z
+compiled_by: dewey-distill-auto
 sources:
   - go-patterns-1
   - stdin-prompt-1
@@ -9,7 +9,15 @@ sources:
   - go-patterns-20260510T173319-jay-flowers
   - dry-refactoring-20261012T235618-jay-flowers
   - dry-extraction-20261015T161942-jay-flowers
+  - bug-patterns-20261102T043506-jay-flowers
+  - bug-patterns-20261102T043512-jay-flowers
+  - go-patterns-20261102T000955-jay-flowers
+  - go-testing-20261027T182835-jay-flowers
+  - issue-triage-20261102T000959-jay-flowers
+  - schema-drift-20261102T051814-jay-flowers
+  - test-architecture-20261025T200951-jay-flowers
 topic: go-patterns
+synthesis_model: gpt-6.2-sol
 ---
 
 # Go Patterns
@@ -31,6 +39,8 @@ topic: go-patterns
   patch-apply confirmation prompt) still calls fmt.Fscanln(opts.Stdin,
   ...). The convention-pack Fscanln ban was never adopted; no lint
   enforcement exists, so the call site is tracked by audit only.
+- For any “replace X with Y” migration, grep the repository for the old construct in the same change and either fix or explicitly ticket every remaining call site, including those in other layers. [go-patterns-20261102T000955-jay-flowers, issue-triage-20261102T000959-jay-flowers]
+- The D14 task named only the Destroy confirmation, so the Extract confirmation survived until the 2026-10-25 knowledge-base audit and was tracked in issue #822. [go-patterns-20261102T000955-jay-flowers, issue-triage-20261102T000959-jay-flowers]
 
 ### Injectability (function params, exec, constants/platform)
 
@@ -69,6 +79,14 @@ topic: go-patterns
   (.opencode/uf/packs/go.md:17); context MUST name the failed
   operation. ~180 `%w` wraps across internal/ + cmd/ (audit count 179).
 
+### Cobra error handling
+
+- Cobra prints the full usage block after a `RunE` error unless `SilenceUsage` is set on the root or executing command. [bug-patterns-20261102T043506-jay-flowers, bug-patterns-20261102T043512-jay-flowers]
+- In unbound-force issue #577, `uf doctor` returned an error reporting failed checks, but the root command in cmd/unbound-force/main.go did not set `SilenceUsage`, so Cobra printed usage and flags as if the invocation were invalid. [bug-patterns-20261102T043506-jay-flowers, bug-patterns-20261102T043512-jay-flowers]
+- Set `SilenceUsage` at `RunE` entry, after flag parsing, to suppress usage on runtime failures while retaining it for invalid flags. [bug-patterns-20261102T043512-jay-flowers]
+- To suppress runtime usage across subcommands, set `SilenceUsage: true` on the root; `--help` is unaffected, but restoring usage for flag-parse errors requires `FlagErrorFunc`. [bug-patterns-20261102T043506-jay-flowers]
+- Regression-test through the root command: a failing check must return a non-nil error without `Usage:` on stderr, and an invalid flag should still show usage if that behavior is intended. [bug-patterns-20261102T043506-jay-flowers, bug-patterns-20261102T043512-jay-flowers]
+
 ### DRY extraction discipline
 
 - Extract at the third verbatim copy.
@@ -85,6 +103,19 @@ topic: go-patterns
   output from "other" to "main" while tests stayed green
   (dry-extraction-20261015). Reviewer check: diff the helper's
   return type vs the consumer's emitted shape; grep tests per field.
+
+### Test assertions and guard tests
+
+- Before asserting a zero-valued result from a Go map, check presence with the two-value lookup; otherwise a missing key can satisfy the assertion. [go-testing-20261027T182835-jay-flowers]
+- In internal/doctor, the zero value of `Severity` is `Pass`, so a test can pass when a sub-check stops emitting its result; `TestCheckReplicator_AllPass` and `TestCheckReplicator_VersionFloor` show how to check for presence explicitly. [go-testing-20261027T182835-jay-flowers]
+- Guard tests for a production data set should call the shared enumeration helper rather than duplicate the walk: in internal/scaffold, use `assetPaths()` instead of inlining `fs.WalkDir`, so a change to production enumeration cannot leave the test checking a stale set. [test-architecture-20261025T200951-jay-flowers]
+- Describe the raw `embed.FS` enumeration as a conservative superset of the paths `Run()` writes, not an exact match: `Run()` applies devcontainer, activation-gated, and DivisorOnly/pack filters. [test-architecture-20261025T200951-jay-flowers]
+
+### JSON schema and artifact writers
+
+- A runtime field tagged `json:"field,omitempty"` can be omitted even when the canonical JSON Schema lists it as `required`, especially when the schema is generated from a separate mirror struct. [schema-drift-20261102T051814-jay-flowers]
+- In unbound-force/unbound-force#557, the nil-context convenience wrapper let the production writer omit the envelope's `context` field, but the `EnvelopeSchema` mirror and schemas/envelope/v1.0.0.schema.json required it. [schema-drift-20261102T051814-jay-flowers]
+- Test this contract by writing an artifact through the production writer and validating the written file against the canonical schema; hand-authored samples that already include the required field won't catch the omission. [schema-drift-20261102T051814-jay-flowers]
 
 ## History
 
