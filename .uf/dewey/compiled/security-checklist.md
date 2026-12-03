@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:35:49Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T20:09:47Z
+compiled_by: dewey-distill-auto
 sources:
   - security-20260512T201635-jay-flowers
   - ai-attribution-20260623T195627-jay-flowers
@@ -19,7 +19,11 @@ sources:
   - defense-in-depth-20261016T161246-jay-flowers
   - regex-security-20261019T153501-jay-flowers
   - regex-security-20261019T171716-jay-flowers
+  - configuration-security-20261101T134625-jay-flowers
+  - configuration-security-20261102T055926-jay-flowers
+  - review-dispatch-20261102T035426-jay-flowers
 topic: security-checklist
+synthesis_model: gpt-6.2-sol
 ---
 
 # Security Checklist
@@ -36,6 +40,18 @@ topic: security-checklist
   credential refresh output (gateway.go:570-571).
 - Caution: `internal/gateway` has no request body-size limit on main — do
   not assume one exists when reviewing gateway changes.
+
+### Credential-Bearing Configuration
+
+- PR #894 (model-matrix-delegation) demonstrates the tracked-structure, local-values pattern: the tracked file carries structure only, and a load-time check rejects populated known credential keys and names the gitignored override as the remedy. [configuration-security-20261101T134625-jay-flowers]
+- The override uses a fail-closed whitelist of value-bearing paths and rejects structural keys such as `packs`, `defaults`, and `agents`. [configuration-security-20261101T134625-jay-flowers]
+- Revalidate the merged result against the same closed Zod schema after a `JSON.stringify`/`JSON.parse` round-trip: the schema enforces the closed key set, and the round-trip sanitizes prototypes. [configuration-security-20261101T134625-jay-flowers]
+- Interpolate credentials only from `{env:VAR}` references, and name the environment variable, never its value, in skip or failure reasons. [configuration-security-20261101T134625-jay-flowers]
+- Tracked-population rejection, path whitelisting, closed-schema revalidation, and env-only interpolation are independent layers designed to fail closed even if one layer is bypassed. [configuration-security-20261101T134625-jay-flowers]
+- When scaffolding files intended to hold credentials, gate stub creation on the ignore-rule operation confirming coverage; running it first is not enough. [configuration-security-20261102T055926-jay-flowers]
+- In init-override-stubs-gitignore-sync, the non-stealth branch of `Run()` calls `ensureOverrideStubs` after `ensureGitignore` without checking `giResult`, so a permission-denied `.gitignore` write can leave stubs uncovered in a fresh target. [configuration-security-20261102T055926-jay-flowers]
+- The finding was rated LOW because the stubs are comment-only at creation, the failed write is prominent in the run summary, and previously scaffolded repositories already carry the ignore entries. [configuration-security-20261102T055926-jay-flowers]
+- Review the full exposure chain for any file intended to hold secrets: creation, exclusion via `.gitignore` or `info-exclude`, and loader-side redaction; flag missing gates between steps even when each step is correct in isolation. [configuration-security-20261102T055926-jay-flowers]
 
 ### Injection Prevention
 
@@ -98,6 +114,15 @@ Path traversal:
   (shared `extractClarificationQuestion` derivation, raw-match fallback).
   SDK migrations adding zod must not weaken existing runtime guards.
 
+### Security-Sensitivity Classification in Dispatch
+
+- Go’s `internal/` is a compiler-enforced import-visibility boundary, not a security boundary. [review-dispatch-20261102T035426-jay-flowers]
+- In unbound-force and sibling Go repos gaze, dewey, and replicator, AGENTS.md requires all business logic under `internal/`, so the `profileDiff()` regex `(^|\/)(cmd|internal)(\/|$)` in `.opencode/plugins/review-dispatch/index.ts` marks virtually every Go source change as `security_sensitive`; matching `cmd` also treats every CLI entrypoint as security-sensitive. [review-dispatch-20261102T035426-jay-flowers]
+- False positives force the heavy tier through `diffTier()` (`securitySensitive || lines > 300`), force divisor-adversary augmentation through `shouldAugment()`, and repeatedly trigger a HIGH tier-cap advisory, wasting review budget and making the flag less useful. [review-dispatch-20261102T035426-jay-flowers]
+- PR #653 demonstrated the problem with a byte-copy Markdown change under `internal/scaffold/assets/`. [review-dispatch-20261102T035426-jay-flowers]
+- Match paths for what they do, not for Go visibility or layout conventions: use secret, token, and key signals; auth, credential, and crypto paths; and security-critical packages such as `internal/gateway/` for proxy and token handling and `internal/sandbox/` for container isolation. [review-dispatch-20261102T035426-jay-flowers]
+- When narrowing the classifier, retain precise signals such as `/(secret|token|key)/` and the `classifyPath` security category, and have the change reviewed to ensure genuinely sensitive paths still trigger. [review-dispatch-20261102T035426-jay-flowers]
+
 ### Live Checklist
 
 - Trailer model validation + explicit extraction + `unknown-model` fallback
@@ -111,6 +136,9 @@ Path traversal:
   (config.go:204), sanitizeRe (workspace.go:115).
 - Four-step dispatch list for new untrusted fields; ReDoS / state /
   round-trip review for regex changes.
+- For credential-bearing local overrides, check tracked-structure enforcement, the override-path whitelist, closed-schema revalidation, and env-only interpolation. [configuration-security-20261101T134625-jay-flowers]
+- For scaffolded credential-bearing files, verify that ignore coverage gates creation and that the loader redacts secrets. [configuration-security-20261102T055926-jay-flowers]
+- For dispatch classifier changes, check that ordinary Go paths don’t trigger solely because of their directory names and that genuinely sensitive paths still trigger. [review-dispatch-20261102T035426-jay-flowers]
 
 ## History
 
