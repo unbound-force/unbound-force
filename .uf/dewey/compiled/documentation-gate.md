@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:27:44Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:49:10Z
+compiled_by: dewey-distill-auto
 sources:
   - documentation-gate-20261009T171033-jay-flowers
   - documentation-gate-20261010T140558-jay-flowers
@@ -65,7 +65,48 @@ sources:
   - documentation-20261023T202058-jay-flowers
   - documentation-20261023T211827-jay-flowers
   - documentation-gate-20261024T150858-jay-flowers
+  - docs-gate-20261102T045331-jay-flowers
+  - documentation-20261103T164613-jay-flowers
+  - documentation-gate-20261014T220253-jay-flowers
+  - documentation-gate-20261026T105139-jay-flowers
+  - documentation-gate-20261026T105141-jay-flowers
+  - documentation-gate-20261026T153159-jay-flowers
+  - documentation-gate-20261026T212606-jay-flowers
+  - documentation-gate-20261027T001602-jay-flowers
+  - documentation-gate-20261027T011439-jay-flowers
+  - documentation-gate-20261027T133940-jay-flowers
+  - documentation-gate-20261027T154819-jay-flowers
+  - documentation-gate-20261027T154823-jay-flowers
+  - documentation-gate-20261027T182839-jay-flowers
+  - documentation-gate-20261028T174457-jay-flowers
+  - documentation-gate-20261029T172412-jay-flowers
+  - documentation-gate-20261029T182746-jay-flowers
+  - documentation-gate-20261030T212218-jay-flowers
+  - documentation-gate-20261031T133106-jay-flowers
+  - documentation-gate-20261031T221008-jay-flowers
+  - documentation-gate-20261101T215711-jay-flowers
+  - documentation-gate-20261101T221943-jay-flowers
+  - documentation-gate-20261101T225405-jay-flowers
+  - documentation-gate-20261101T233334-jay-flowers
+  - documentation-gate-20261101T233336-jay-flowers
+  - documentation-gate-20261101T233340-jay-flowers
+  - documentation-gate-20261101T233618-jay-flowers
+  - documentation-gate-20261101T233623-jay-flowers
+  - documentation-gate-20261102T001434-jay-flowers
+  - documentation-gate-20261102T001438-jay-flowers
+  - documentation-gate-20261102T001553-jay-flowers
+  - documentation-gate-20261102T013520-jay-flowers
+  - documentation-gate-20261102T211409-jay-flowers
+  - documentation-gate-20261103T191454-jay-flowers
+  - documentation-gate-20261103T191456-jay-flowers
+  - documentation-gates-20261101T221945-jay-flowers
+  - documentation-gates-20261102T023722-jay-flowers
+  - documentation-gates-20261102T055930-jay-flowers
+  - documentation-gates-20261102T133013-jay-flowers
+  - documentation-pipeline-20261101T233833-jay-flowers
+  - issue-triage-20261101T225409-jay-flowers
 topic: documentation-gate
+synthesis_model: gpt-6.2-sol
 ---
 
 # Documentation Gate
@@ -93,6 +134,8 @@ the constitution's Development Workflow section and earlier AGENTS.md revisions
 (specs/030-agents-md-guidance), so tasks citing "the documentation gate" singular skip it —
 Constitution Alignment sections assess only numbered principles and miss it too.
 
+At spec review, when the proposal identifies user-facing behavior or scaffold propagation, grep tasks.md and proposal.md for `unbound-force/website`; no hit means the website obligation has not been explicitly scheduled, even if the task correctly names the current-repo gate [documentation-gate-20261026T153159-jay-flowers, documentation-gate-20261027T154823-jay-flowers]. Flag that omission as a MEDIUM convention gap absent a recorded exemption, and search the website repo across all issue states by feature or command keyword to distinguish an unscheduled filing from a tracker that already exists [documentation-gate-20261027T154819-jay-flowers, documentation-gate-20261026T153159-jay-flowers]. The update-run-pipeline-plan and replicator-version-floor specs both exhibited this omission; the preflight-project-checks change demonstrated the paired filing with unbound-force#926 and website#373 [documentation-gate-20261026T153159-jay-flowers, documentation-gate-20261027T154823-jay-flowers, documentation-gate-20261103T191454-jay-flowers].
+
 ### What triggers the gates (user-facing breadth)
 
 - Any tool registered in a plugin's `server()` is user-facing even if consumed only by sibling
@@ -111,6 +154,11 @@ Constitution Alignment sections assess only numbered principles and miss it too.
   (chore-branch delivery), so extend the docs-gate issue in the same change
   (constitution-check.md's stale "four org principles").
 
+- Classify by the deployed surface, not the change's location, flavor, or routing tier: quick guidance touching canonical packs, scaffold behavior, or tool envelopes can owe both a notable-change entry and website tracking even when AGENTS.md was updated inline [documentation-gate-20261030T212218-jay-flowers].
+- Restoring intended behavior is still an observable workflow change: accept-variantless-parent-model changed review and unleash finalization from failing closed to succeeding, despite living in plugin internals and their mirrors [documentation-gate-20261101T215711-jay-flowers]. Inline command-prose and CHANGELOG updates do not substitute for either tracker; cite both in the PR body [documentation-20261103T164613-jay-flowers].
+- An Added CHANGELOG entry is the change's own user-visibility signal; at review, replace “file one if required” with a verified issue reference or a reasoned exemption, such as a report-format-only change with no stale documentation [documentation-gate-20261103T191456-jay-flowers].
+- Enumerate inputs, output fields, configuration fields, instructions/prose, and changed behavior or semantics of existing tools before deciding what to file or exempt; derive-per-run-timeout task 8.3 initially missed both review-matrix configuration and changed cancelled-run redispatch/refusal behavior [documentation-gate-20261028T174457-jay-flowers].
+
 ### Exemptions and how to claim them auditably
 
 Blanket behavior-neutral instruction-prose exemptions (granted Oct 17 for command-prose rewrites
@@ -126,6 +174,10 @@ unsatisfied — HIGH even when CHANGELOG/AGENTS assessment is complete (unleash-
 variant: "file the issue" checked [x] with no recorded number). Exemption claims must be
 reconciled against the change's own behavior-delta statements and can be outlived — a maintainer
 may file later without updating the record (#789 after a dated "no repo docs issue" exemption).
+
+Test a website exemption against all four constitutional triggers: user-facing behavior, hero capabilities, CLI commands, and workflows [documentation-gate-20261029T172412-jay-flowers]. If the local gate record calls scaffold-mirrored tools a user-facing capability, unchanged command behavior alone does not justify a website exemption; keyword-search open website trackers and reference or consolidate matching scope, or record why each trigger does not apply [documentation-gate-20261029T172412-jay-flowers]. The extend-fetch-pr-review-context change ultimately used website#342 and #310 rather than duplicating them [documentation-gate-20261101T221943-jay-flowers, documentation-gates-20261101T221945-jay-flowers].
+
+**Documentation tracking and editorial significance are separate decisions.** A scaffolded tool can grow the capability surface enough to trigger documentation tracking without introducing a new agent, CLI command or subcommand, architectural migration, hero capability, or user workflow that warrants a blog post or tutorial [documentation-gate-20261101T221943-jay-flowers, documentation-gates-20261101T221945-jay-flowers]. Record the gate result, blog and tutorial decisions, and any consolidation separately with their rationale; #810 records an explicit blog/tutorial no/no for an inline workflow improvement [documentation-gate-20261101T221943-jay-flowers, documentation-gate-20261102T001438-jay-flowers]. A restorative fix likewise owes both trackers but does not introduce a capability relative to the pre-break baseline; put the no-blog/no-tutorial rationale in the issue bodies so downstream writers inherit it [documentation-gate-20261102T211409-jay-flowers].
 
 ### Filing and verification discipline
 
@@ -161,12 +213,44 @@ may file later without updating the record (#789 after a dated "no repo docs iss
   merely pages named in the tracking issue; teaching surfaces often live in command/skill files
   the issue omits.
 
+#### Record and verify the filing
+
+Treat filing as two actions: create or identify the tracker, then thread its number back into the change record while the filing is fresh [docs-gate-20261102T045331-jay-flowers]. The PR #918 precedent names both rules in proposal Impact, records both numbers through the bookkeeping task and notes.md, and cites both issues in PR prose while reserving Closes references for originating feature issues [documentation-gates-20261102T133013-jay-flowers]. When a CHANGELOG entry already cites a tracker pair, check the proposal's Documentation Impact for the same numbers; PR #883 cited #879 and unbound-force/website#348 only in the CHANGELOG, a LOW traceability gap to fix before merge or archive [documentation-gate-20261031T133106-jay-flowers].
+
+Apply `--label docs` at current-repo filing and verify it alongside the issue's existence; unlabeled #728 and #916 had correct scope and recorded numbers but were invisible to the label-keyed duplicate check and docs triage [documentation-gate-20261014T220253-jay-flowers, documentation-gates-20261102T055930-jay-flowers]. An issue labeled only `documentation` has the same discoverability problem, as #834 demonstrated; apply both labels pending standardization, or add the missing `docs` label after filing [documentation-gate-20261026T105141-jay-flowers]. Use recorded numbers to verify known issues and keyword searches to find unknown ones, not label search alone [documentation-gate-20261014T220253-jay-flowers, documentation-gate-20261026T105141-jay-flowers].
+
+A local Dispositions section is not a website tracker: “to be linked” can be honest at initial filing, but resolve the Website row to a verified issue or a reasoned not-applicable decision before council review rather than leaving the constitutional before-merge check unresolved [documentation-gates-20261102T023722-jay-flowers, documentation-gate-20261027T182839-jay-flowers]. Conversely, do not refile from a stale “no website tracking issue known” row: check the originating tasks first and update the body to link the existing tracker, as with #844 and website#337 [documentation-gate-20261101T225405-jay-flowers, issue-triage-20261101T225409-jay-flowers]. After a council fix loop, independently search the website repo across all states for the change name and user-facing keywords; the local #891 citation did not by itself establish a website filing [documentation-gate-20261031T221008-jay-flowers]. For triage, the remaining work on an already-fixed defect is a documentation enhancement, not a bug; expect the website companion in the change artifacts, but do not invalidate the local issue solely because its own body omits the link [documentation-gate-20261101T215711-jay-flowers].
+
+#### Search first and verify scope
+
+Search both targets for on-point coverage before filing; reuse an open tracker when its scope absorbs the actual delta, not merely because it names the same pages [documentation-gate-20261027T154819-jay-flowers, documentation-gate-20261027T001602-jay-flowers, documentation-gate-20261101T221943-jay-flowers]. The interactive clarify change read #739's scope table, found that it covered different workflow deltas, filed #840 and website#335, and named overlapping issues as consolidation points at landing rather than assuming absorption [documentation-gate-20261027T001602-jay-flowers]. Where reuse is appropriate, reference parent-owned dispositions and existing epic work, note any wording that predates the extended contract, and tie unresolved decisions to the sibling tracker rather than duplicating them [documentation-gate-20261101T233618-jay-flowers, documentation-gate-20261101T233623-jay-flowers].
+
+Re-verify fold claims against live open website issues by searching for tool and parameter names, then reading each hit's scope [documentation-gate-20261026T105139-jay-flowers]. The #834 record partitioned parent and sibling scope and identified website#317 as its fold target, but review also found open, unlabeled website#329 from parallel work tracking the same spawn-tool contract and linked from neither #834 nor #317 [documentation-gate-20261101T233618-jay-flowers, documentation-gate-20261101T233623-jay-flowers, documentation-gate-20261026T105139-jay-flowers]. A child reviewer can verify and report that gap but cannot file or edit the issues [documentation-gate-20261026T105139-jay-flowers].
+
+If website content is unavailable at filing, state the scope conditionally; at review, use Dewey's full-text website index to replace the hedge with named pages and feed those names back into the issue [documentation-gate-20261027T011439-jay-flowers]. The `/uf.unleash` review found a product-owner getting-started page, the unleash-in-practice blog post, and a demo deck; a positive hit makes scope concrete, but absence is not conclusive because the index can lag, so recheck at landing [documentation-gate-20261027T011439-jay-flowers].
+
+#### Make the issue a usable scope record
+
+Use the #808 pattern: put the originating change name in the title, list each observable delta separately, map each delta to a concrete per-file content checklist, and distinguish work already done from work still owed [documentation-gate-20261102T001553-jay-flowers]. For workflow-safety changes, spell out the guards, not just the filenames: #810 captured lease-only force pushes after rebase, abort-and-stop on conflicts, and warning-only degradation for base-state check failures [documentation-gate-20261102T001434-jay-flowers]. When an issue says dispositions were updated in the implementing PR, treat it as a verification record and check the actual changelog, documentation step counts, and website tracker rather than assuming the listed work is pending [documentation-gate-20261102T001434-jay-flowers].
+
+Treat the standard disposition files as a starting point, not a fixed inventory: sweep docs/, README.md, and QUICKSTART.md for tool names, command names, and mechanics the change replaces, including in CLI, configuration, setup, and release documentation [documentation-gate-20261029T182746-jay-flowers]. Record the sweep result even when it supports a no-change disposition; the full assessment can also be captured in a follow-up issue comment [documentation-gate-20261029T182746-jay-flowers, documentation-gates-20261101T221945-jay-flowers].
+
+When a tracker’s behavioral premise is superseded before the docs are written, name the old issue and explain the change in the replacement, then close the old tracker; #827 superseded #478 when full Speckit delegation was restored and the same pages needed different guidance [documentation-pipeline-20261101T233833-jay-flowers]. For governance sweeps, check the current artifact and its successor gate records rather than blindly executing a historical version inventory: #762 concerns DE-005/DE-006 at v1.1.0, while v1.4.0 also has DE-007 and DE-008, with #781 separately covering DE-007 [documentation-gate-20261102T013520-jay-flowers]. Either sweep against current rules or explicitly scope the resulting docs to the historical set where the acceptance criteria permit it; an unqualified rule inventory creates a future sync obligation [documentation-gate-20261102T013520-jay-flowers].
+
+#### Reconcile claims against evidence, including outside the diff
+
+Before PR submission, check each new retrospective learning against present-tense claims in the command, scaffold mirror, spec delta, design, CHANGELOG, and filed issue bodies; observed specifics outrank unverified design assumptions unless new evidence overturns them [documentation-gate-20261026T212606-jay-flowers]. PR #839 showed why presence is not accuracy: two whole-pipeline delegations timed out at question gates, with the parent having to relay, while the shipped prose and trackers claimed child prompts reached the operator directly [documentation-gate-20261026T212606-jay-flowers, documentation-gate-20261027T133940-jay-flowers].
+
+Correct every in-repo claim and re-sync the mirror, then explicitly edit and verify both issue bodies out of band; issue edits do not appear in the fix commit [documentation-gate-20261026T212606-jay-flowers, documentation-gate-20261027T133940-jay-flowers]. In PR #839, commit 1c11f8b fixed the in-repo surfaces but left the disproved claim in #838 and website#332 [documentation-gate-20261027T133940-jay-flowers]. Whenever a fix changes the gate task’s issue-body enumeration or corrects a falsified claim, use `gh issue view <N> --repo <repo> --json body` to compare both bodies against the corrected record before approval, and use `gh issue edit <N> --body-file` for the repair [documentation-gate-20261027T133940-jay-flowers].
+
 ### Known open gaps
 
 - uf.agent-brief.md still lists a stale "Website gate" in its 8-rule checklist; the main-repo
   label namespace is unstandardized; learnings do not propagate into new change authoring
   without an enforcing checklist (delegation-skill-enforcement regressed to a two-file
   assessment two days after the canonical shape was documented).
+
+- The stale audit list creates false positives for the deliberately relocated Website gate and false negatives for Determinism gate and Commit scope; it also contradicts the command’s create-mode template, which emits no Website gate [documentation-gate-20261101T233334-jay-flowers, documentation-gate-20261101T233336-jay-flowers, documentation-gate-20261101T233340-jay-flowers]. Prefer referencing or deriving the expected rules from authoritative AGENTS.md and constitution sections; if a list must be restated, drift-test or sweep it on governance changes, update the live command and embedded scaffold together, and track follow-up for every other restatement a rename affects [documentation-gate-20261101T233334-jay-flowers, documentation-gate-20261101T233336-jay-flowers, documentation-gate-20261101T233340-jay-flowers].
 
 ## History
 
@@ -198,3 +282,20 @@ may file later without updating the record (#789 after a dated "no repo docs iss
   blast-radius manifest (#810).
 - **Oct 25 audit**: live verification of the gate stack, label state (website `docs`; main repo
   20 `docs` / 13 `documentation`), and the stale uf.agent-brief.md Website-gate entry.
+
+## Open Conflicts
+
+### Where the tracker pair must be cited
+
+- One position requires both issue numbers in the CHANGELOG's `Docs:` trailer and the proposal's Documentation Impact, not merely in the issue tracker or PR body; the restorative-fix precedent also puts the pair alongside the `Fixes:` reference [docs-gate-20261102T045331-jay-flowers, documentation-gate-20261031T133106-jay-flowers, documentation-gate-20261102T211409-jay-flowers].
+- The PR #918 review treats the CHANGELOG requirement in port-uf-rebase-pr as change-specific: ordinary CHANGELOG entries use the Spec path and Fixes references, while the proposal, bookkeeping task, notes.md, and PR together establish the documentation chain [documentation-gates-20261102T133013-jay-flowers].
+
+### Website issue labels
+
+- One observation describes website trackers such as #302 and #307 as conventionally unlabeled and says not to flag this as a missing-label finding [documentation-gate-20261014T220253-jay-flowers].
+- The restorative-fix decision prescribes `docs` on both the local and website trackers, and the filing guidance recommends `docs` so label-keyed triage and the docs pipeline can discover the issues [documentation-gate-20261102T211409-jay-flowers, docs-gate-20261102T045331-jay-flowers].
+
+### One tracking task or two
+
+- One pattern calls for a single assessment task explicitly covering both repositories, including search-first consolidation and both issue numbers before completion [documentation-gate-20261027T154819-jay-flowers].
+- Another calls for one task per gate, each recording its own issue number at filing, as in dispatch-finalize-determinism tasks 4.4/4.6 [documentation-gate-20261027T182839-jay-flowers].

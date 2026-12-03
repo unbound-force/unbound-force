@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:27:09Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T20:02:52Z
+compiled_by: dewey-distill-auto
 sources:
   - opsxoptional-profile-models-20261004T191022-jay-flowers
   - opsxoptional-profile-models-20261004T191027-jay-flowers
@@ -100,7 +100,13 @@ sources:
   - review-dispatch-20261023T204409-jay-flowers
   - review-dispatch-20261023T204414-jay-flowers
   - review-dispatch-20261024T160425-jay-flowers
+  - review-dispatch-20261028T231758-jay-flowers
+  - review-dispatch-20261030T194258-jay-flowers
+  - review-dispatch-20261101T134627-jay-flowers
+  - review-dispatch-20261101T210122-jay-flowers
+  - review-dispatch-20261102T174752-jay-flowers
 topic: review-dispatch
+synthesis_model: gpt-6.2-sol
 ---
 
 # Review Dispatch
@@ -142,6 +148,9 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
 - `redispatch_failed_runs` verifies persistence with three gates — `runData === null`
   (pre-execution exits), a `persisted` flag (the shared core's writeFile is best-effort), and a
   catch-all for throws — each restoring the archived prior file before reporting.
+- `redispatch_failed_runs` re-derives the per-run timeout (RD-FR-028/029, `.opencode/lib/run-timeout.ts`) from persisted prompt bytes and the plan-entry tier without re-running prompt assembly. [review-dispatch-20261030T194258-jay-flowers]
+  A mode-dependent input such as the `manifestMode` retrieval allowance (RD-FR-036) is silently lost on retries if it is wired only into fresh dispatch, leaving the retry with too little time. [review-dispatch-20261030T194258-jay-flowers]
+  For every new mode-dependent input, wire it into fresh dispatch, persist it among the run's work signals or re-derive it on retry, and test the recovery path. [review-dispatch-20261030T194258-jay-flowers]
 
 ### Dispatch pipeline and provenance
 
@@ -170,6 +179,11 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
 - Conventions: 85% branch-coverage gate — test error return paths (`MAX_PROMPT_BYTES` 4 MiB,
   writeFile catches) up front; scaffold mirror edits land in the same commit; new suites extend
   `helpers/aggregate-dispatch-fixtures.ts` (12c5517).
+- When a map or object lookup uses `?? default` to feed a recorded metric, assert the exact value against its real source, not just its type. [review-dispatch-20261028T231758-jay-flowers]
+  In `dispatch_review_runs`, a key mismatch in `promptSizeMap.get(agent) ?? 0` can record zero `prompt_bytes` and reproduce issue #849's timeout under-provisioning while passing both the type check and recomputation from recorded provenance, which is self-consistent for any `prompt_term_ms`. [review-dispatch-20261028T231758-jay-flowers]
+  Follow the redispatch test's example: assert that `prompt_bytes` equals `Buffer.byteLength` of the persisted prompt file. [review-dispatch-20261028T231758-jay-flowers]
+- When adding a Vitest suite that borrows sibling fixtures, audit all borrowed fixtures and hoist them to module scope in the same edit rather than keeping local copies that can drift. [review-dispatch-20261102T174752-jay-flowers]
+  In PR #920, `hostLookupClient` was correctly hoisted for the RD-FR-037 and RD-FR-038 suites, but `emptyStandardProfileDeps` duplicated the advisor-fallback suite's empty-profile matrix; the JSDoc reference to the original doesn't keep the copy in sync. [review-dispatch-20261102T174752-jay-flowers]
 
 ### Diff handling and reviewer inputs
 
@@ -181,6 +195,13 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   working tree at base or another branch (symptoms: pre-change content on reads, diff-added files
   absent from disk — PR #793); working-tree reads are valid only for inventory questions robust
   to the mismatch.
+- If a manifest-delivered chunk exceeds the `read_diff_chunk` display cap (~64KB, as with a 77KB new-file chunk), the persisted full tool output is a single JSON-escaped line that line-based tools can't usefully read. [review-dispatch-20261101T134627-jay-flowers]
+  Read the patch itself with the Read tool's offset and limit in slices of at most 400 lines to avoid display truncation. [review-dispatch-20261101T134627-jay-flowers]
+  For a new-file hunk headed `@@ -0,0 +1,N @@`, subtract the hunk header's patch line number from the added line's patch line number to get the new-file line number. [review-dispatch-20261101T134627-jay-flowers]
+  Use grep patterns anchored to `^+` to find added definitions without matching very long lines elsewhere, and filter to the exact manifest patch path so sibling `review-diff-*.patch` files don't contaminate the results. [review-dispatch-20261101T134627-jay-flowers]
+- For manifest-delivered reviews (RD-FR-032), compare the canonical file's post-image blob hash in `index <old>..<new>` with the new mirror's post-image hash in `index 0000000..<new>` to verify byte identity in the reviewed snapshot without reading either file. [review-dispatch-20261101T210122-jay-flowers]
+  In issue #889, the diff showed matching hashes for both deployed pairs: `meta-prompt.md` at `44803a20` and `meta-prompt-custom.md` at `8788256f`. [review-dispatch-20261101T210122-jay-flowers]
+  Use the hash match as independent confirmation for that snapshot; drift tests remain the primary enforcement against future divergence. [review-dispatch-20261101T210122-jay-flowers]
 - Changed-files manifests can omit files or list phantom paths (`.uf/dewley/` typo): verify with
   direct reads — glob does not traverse hidden dot-directories, so a glob miss under `.uf/` is
   not evidence of absence.

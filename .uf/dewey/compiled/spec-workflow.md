@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:37:57Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T20:15:10Z
+compiled_by: dewey-distill-auto
 sources:
   - openspec-workflow-20260623T195615-jay-flowers
   - specify-cli-20260811T174019-jay-flowers
@@ -9,7 +9,9 @@ sources:
   - openspec-parallel-markers-20261012T000228-jay-flowers
   - spec-workflow-20261015T182731-jay-flowers
   - spec-workflow-20261022T192854-jay-flowers
+  - spec-workflow-20261031T133102-jay-flowers
 topic: spec-workflow
+synthesis_model: gpt-6.2-sol
 ---
 
 # Spec Workflow
@@ -48,6 +50,9 @@ analyze -> checklist -> implement.
   either act on the learning or amend the rationale to cite it as a
   tracked follow-up. Shipping both leaves an inconsistent change record;
   future contributors trust the design doc over the learning.
+- When a mid-workflow amendment changes a fact restated in other artifacts, sweep the whole change directory, not just the artifact being amended [spec-workflow-20261031T133102-jay-flowers].
+  In unbound-force's `forward-aggregate-correlation-id` change, `tasks.md` task 5.4 added constitution principles V and VI after council review and updated `proposal.md`'s assessment to six principles, but the Context section of `design.md` still read “all four principles PASS” [spec-workflow-20261031T133102-jay-flowers].
+  Before closing the amendment task, grep the change directory for restatements of the amended fact (for example, “principles PASS” and “four principles”) and update every hit [spec-workflow-20261031T133102-jay-flowers].
 
 ### Tier Routing and Risk Floors
 
