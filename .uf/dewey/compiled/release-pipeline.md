@@ -1,10 +1,12 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:41:23Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T20:00:38Z
+compiled_by: dewey-distill-auto
 sources:
   - ci-1
+  - ci-workflows-20261019T134431-jay-flowers
 topic: release-pipeline
+synthesis_model: gpt-6.2-sol
 ---
 
 # Release Pipeline: Cross-Repo Patterns
@@ -25,6 +27,13 @@ gaze 372, unbound-force 399. `council-review-action/`
 (composite GitHub Action in unbound-force) remains the standing
 precedent for cross-repo extraction; replicator's extracted
 Homebrew cask patch script followed it.
+
+### Reusable Workflow Pinning and Verification
+
+When consuming a cross-repo reusable GitHub Actions workflow before its first release tag exists, pin it to the verified merge SHA and record the upstream PR number and the ID of the first post-merge run that exercised the full path in the change's design doc. [ci-workflows-20261019T134431-jay-flowers]
+Defer the CI-003 version comment until the first release tag ships, then add the tag as a trailing comment without changing the pinned SHA. [ci-workflows-20261019T134431-jay-flowers]
+Plan a post-merge verification task for the first run on the target branch to confirm that the new CI gate actually runs: a reusable workflow that skips when a secret is missing can leave the gate silently inert if the org secret is not scoped to the consuming repo. [ci-workflows-20261019T134431-jay-flowers]
+The pattern was verified in unbound-force PR #752, which consumed `unbound-force/gaze reusable_gaze_ai_report.yml@c133b1180f26bf0b2ae433d22f6c7adf9fbff992`, with gaze PR #300 and dogfood run 39239267809 as verification evidence. [ci-workflows-20261019T134431-jay-flowers]
 
 ### Tag Input and env Binding Discipline
 
