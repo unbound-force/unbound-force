@@ -1,11 +1,16 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:40:58Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:52:09Z
+compiled_by: dewey-distill-auto
 sources:
   - ci-1
   - error-handling-20261023T171909-jay-flowers
+  - error-handling-20261025T195210-jay-flowers
+  - error-handling-20261025T195217-jay-flowers
+  - error-handling-20261102T170220-jay-flowers
+  - test-quality-20261029T131608-jay-flowers
 topic: fail-fast
+synthesis_model: gpt-6.2-sol
 ---
 
 # Fail Fast
@@ -24,11 +29,6 @@ explicitly. All claims verified against current code.
   → silent Podman fallback. The proposed warn-on-fallback
   convention rule was never adopted; the closest adopted rule is
   `default.md` CS-006 (errors MUST NOT be silently swallowed).
-- **uf_finale_push_state** (unbound-force
-  `.opencode/plugins/uf-finale/index.ts:381,387`): bare `catch`
-  blocks swallow rev-list count failures, leaving `behindBy` at
-  0 in a success envelope feeding the step-5 push gate (the
-  base_state sibling defect; fixed there in 1f3e52f, live here).
 - **dewey DetermineSanitizeMode** (`sanitize/sanitize.go:324`):
   web/github → warn, everything else → `off`; a new source type
   silently sanitizes as `off` unless the switch is updated.
@@ -54,6 +54,7 @@ explicitly. All claims verified against current code.
   count failures now return a retryable failure envelope
   (`BASE_SYNC_COUNT`) treated as a soft gate, so `behindBy: 0`
   reliably means "current with base".
+- **uf_finale_push_state** (unbound-force, issue #821): the sibling defect left by the base-state fix is now fixed; subprocess failures and invalid count output return a retryable `PUSH_SYNC_COUNT` failure envelope instead of a success envelope with a default zero. [error-handling-20261025T195210-jay-flowers, error-handling-20261025T195217-jay-flowers]
 
 ### The rule
 
@@ -70,11 +71,31 @@ negative — "genuinely zero" is indistinguishable from "count
 failed". Return a failure envelope for decision-essential counts,
 or make the field nullable (`behindBy: number | null`).
 
+When hardening a failure envelope, grep sibling tools for the same catch or zero coercion and fix them in the same increment: both finale tools count `git rev-list --count` output and feed gate decisions through `behindBy` or `diverged`, but PR #812 fixed only the base tool and the push tool needed issue #821. [error-handling-20261025T195217-jay-flowers]
+
+The recipe shipped for both count paths (`BASE_SYNC_COUNT` via PR #812 and `PUSH_SYNC_COUNT` via issue #821). [error-handling-20261025T195210-jay-flowers]
+
+1. Replace the separate swallowing catches with one `try`/`catch` around both count executions and their parsing. [error-handling-20261025T195210-jay-flowers]
+2. Use a strict helper such as `parseRevCount` to require the entire trimmed token to match `/^\d+$/` before calling `parseInt`: `2x` otherwise parses as a finite 2. [error-handling-20261025T195217-jay-flowers] Keep `Number.isFinite` as a second check for digit strings long enough to overflow. [error-handling-20261025T195210-jay-flowers]
+3. Route execution and parsing errors through the same retryable failure envelope, using the distinct code for that tool. [error-handling-20261025T195210-jay-flowers, error-handling-20261025T195217-jay-flowers]
+4. Wire the consumer in the same increment: add a soft-gate branch to the consuming command and its byte-identical scaffold mirror, and name a safe fallback mode in the usage docs. [error-handling-20261025T195210-jay-flowers]
+5. Regression-test a subprocess throw, garbage or empty stdout, and prefix-numeric stdout such as `2x`. [error-handling-20261025T195210-jay-flowers]
+
+The 2026-10-25 sweep found no remaining `parseInt(...) || 0` count coercions in `.opencode/plugins/`; the remaining `parseInt` sites parse regex-captured issue or PR numbers and do not use a gate-deciding zero sentinel. [error-handling-20261025T195210-jay-flowers]
+
 Related encodings: dewey's warn-by-default sanitization (findings
 logged; blocking opt-in via strict mode) and the 5-tier trust
 ordering — authored > curated > validated > draft > untrusted
 (`source/config.go:79`) — whose extension required tracing every
 consumer so untrusted never inherited draft treatment silently.
+
+## Testing fallback and failure handling
+
+To test a fallback-to-defaults branch, set the configured value to something other than the fallback, then corrupt the source so loading throws, and assert both the applied fallback and the operator-visible warning. [test-quality-20261029T131608-jay-flowers] Corrupt the file contents rather than deleting the file: a missing configuration may be treated as absent and defaulted without ever entering the catch branch. [test-quality-20261029T131608-jay-flowers]
+
+In review-dispatch PR #860, set the scratch matrix's `per_run_timeout_seconds` to 1200, corrupt the matrix so `loadPolicies` throws, and invoke `dispatch_review_runs` without `per_run_timeout_ms`. [test-quality-20261029T131608-jay-flowers] Assert that the persisted run's timeout provenance `base_ms` is `600_000`, not `1200_000`, and that the invocation warnings include the degradation message. [test-quality-20261029T131608-jay-flowers] A value-only assertion misses a dropped warning, a warning-only assertion misses a wrong limit, and a fixture already equal to the default cannot distinguish a failed load from a successful one by value. [test-quality-20261029T131608-jay-flowers]
+
+When extracting duplicated catches into a shared classifier, remove explicit sanitization at the old call sites only after verifying that the downstream result constructor sanitizes every message. [error-handling-20261102T170220-jay-flowers] In review-dispatch, `hostResolutionFailureResult` can rely on `failedResult()` as the single sanitization point for dispatch error results because `failedResult()` calls `sanitizeInvocationError()` internally in `.opencode/lib/agent-executor.ts` (L184). [error-handling-20261102T170220-jay-flowers] Exercise every branch that uses the shared helper and assert that the raw Bearer value, URL query string, and home path do not survive. [error-handling-20261102T170220-jay-flowers] The `RD-FR-038` transient test throws an error containing all three and checks for the redaction markers in the surfaced message. [error-handling-20261102T170220-jay-flowers]
 
 ## History
 

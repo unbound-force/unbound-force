@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:35:32Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:52:41Z
+compiled_by: dewey-distill-auto
 sources:
   - governance-20261014T123131-jay-flowers
   - governance-20261014T151521-jay-flowers
@@ -19,7 +19,11 @@ sources:
   - ci-governance-20261020T170549-jay-flowers
   - coverage-governance-20261022T192847-jay-flowers
   - gatekeeping-20261022T192853-jay-flowers
+  - gate-integrity-20261102T033528-jay-flowers
+  - gate-integrity-20261102T041749-jay-flowers
+  - gatekeeping-20261028T174501-jay-flowers
 topic: gatekeeping
+synthesis_model: gpt-6.2-sol
 ---
 
 # Gatekeeping
@@ -88,6 +92,8 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   before merge. On a ratification request: assess valid and DATA-DRIVEN, recommend ACCEPT plus the comment — not
   revert/re-apply or a split chore change (that applies only with no in-artifact authorization); never perform the
   GitHub mutation or reply in the maintainer's stead.
+- Wiring an already-authorized limit into execution is not a gate modification when the configured value previously depended on an LLM copying it into a tool argument and the change preserves the canonical configuration and existing schema bounds. [gatekeeping-20261028T174501-jay-flowers]
+  In `openspec/changes/derive-per-run-timeout` (issue #849), the reusable spec pattern is to leave the canonical config byte-for-byte unchanged; add only optional schema fields whose defaults preserve the existing `TimeoutSchema` maximum and provide no per-tier overrides; explicitly state that wiring raises the effective floor to the already-authorized `.uf/review-matrix.yaml` value `limits.per_run_timeout_seconds: 1200` under D11; and add a verification task that diffs both the canonical config and its scaffold mirror against the base branch and confirms the schema bound is unchanged. [gatekeeping-20261028T174501-jay-flowers]
 
 ### Review Hygiene
 
@@ -107,6 +113,8 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   explicit spec-review step.
 - Evidence hygiene: compute growth percentages from the same units as the reported counts (a token delta over a word
   baseline inflated 44% where the reported words compute to ~34%).
+- When triaging a validation-gate CLI integration into a pre-commit or pre-push hook, CI step, or agent validation loop, require exit-code propagation as an explicit acceptance criterion: a harness that swallows the CLI's nonzero exit silently turns the gate into a no-op. [gate-integrity-20261102T041749-jay-flowers]
+  unbound-force#584, which wires `uf gate` as `validation_loop.script` on FullSend harnesses, makes verification of exit-code semantics in the harness loop a deliverable; flag similar work that omits this check. [gate-integrity-20261102T041749-jay-flowers]
 
 ### Security-Gate Delegation
 
@@ -114,6 +122,12 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
 - A parent command delegating to a child agent that owns a security-relevant gate (council spec auto-fix consent)
   must not contradict the child's gate; the fix pattern moves the gate into the parent with the same three fixed
   options plus a session-resume guard invalidating stale consent. Trace every security gate in delegation chains.
+- Moving MANDATORY GATE confirmation blocks, session-resume guards, or shell-injection-prevention temp-file procedures out of command files into an on-demand skill makes enforcement depend on that skill loading. [gate-integrity-20261102T033528-jay-flowers]
+  A skipped load step, a missing skill file, or context compression that drops the reference can silently remove the human-confirmation gate; the compression failure is the very problem the session-resume guard is meant to prevent. [gate-integrity-20261102T033528-jay-flowers]
+- Some shipped specs verify structural presence: `openspec/changes/harden-implement-gates` requires a CRITICAL RULE block within 5 lines of the `AskUserQuestion` instruction, which a 2-line skill reference cannot satisfy. [gate-integrity-20261102T033528-jay-flowers]
+  Under Constitution Principle VI and determinism pack DE-003, prescribed gate output must be tool-rendered, as in `format_unleash_exit` and `format_unleash_demo`; a skill is at most interim documentation. [gate-integrity-20261102T033528-jay-flowers]
+- Accept deduplication of gate or security-procedure text only if the extraction target is a tested tool or the control prose stays inline at the point of use, with an explicit acceptance criterion that the gate still enforces the same behavior and a structural-presence or seam test. [gate-integrity-20261102T033528-jay-flowers]
+  A passing `make check` does not exercise prompt-level gate behavior. [gate-integrity-20261102T033528-jay-flowers]
 
 ## History
 

@@ -1,7 +1,7 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:32:58Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-02T19:58:29Z
+compiled_by: dewey-distill-auto
 sources:
   - plugin-scaffold-20261007T185850-jay-flowers
   - opencode-plugins-20261008T223708-jay-flowers
@@ -24,12 +24,24 @@ sources:
   - plugin-architecture-20261017T181137-jay-flowers
   - plugin-architecture-20261020T172441-jay-flowers
   - plugin-architecture-20261022T212018-jay-flowers
+  - issue-triage-20261102T032155-jay-flowers
+  - opencode-plugins-20261102T021350-jay-flowers
+  - opencode-plugins-20261103T164609-jay-flowers
+  - opencode-v2-migration-20261102T003408-jay-flowers
+  - opencode-v2-migration-20261102T023542-jay-flowers
+  - opencode-v2-migration-20261102T023545-jay-flowers
+  - plugin-architecture-20261017T124831-jay-flowers
+  - plugin-extraction-20261102T015044-jay-flowers
+  - plugin-tooling-20261030T010344-jay-flowers
+  - plugin-tooling-20261030T140011-jay-flowers
+  - uf-workflow-20261102T013217-jay-flowers
 topic: plugin-architecture
+synthesis_model: gpt-6.2-sol
 ---
 
 # Plugin Architecture
 
-## Current State (October 2026)
+## Current State
 
 ### Factory & DI Conventions
 
@@ -42,6 +54,12 @@ topic: plugin-architecture
 - The SDK recognizes only the `args` key (zod ZodRawShape); a `parameters` key is silently
   ignored — empty schemas, stripped runtime arguments. New tools MUST declare zod `args:`;
   parameterless tools omit the key; parameters arriving empty indicate wrong declaration style.
+- The migration is complete: all 11 parameterized factories use zod `args`, eight in uf-workflow and three in uf-finale. [opencode-plugins-20261102T021350-jay-flowers]
+  Check input-schema parity at the DE-007 registration seam: a stray `parameters:` key emits no registration error, leaving the tool callable but presenting an empty schema to the model. [opencode-plugins-20261102T021350-jay-flowers]
+  Regression signatures include bash fallbacks for `git_push` or `uf_finale_create_pr` (as in PR #733), `uf_finale_ci_poll` returning `INVALID_PR_NUMBER` despite explicit arguments, and missing commit model-name attribution through `uf_finale_commit_context` or `normalize_model_name`. [opencode-plugins-20261102T021350-jay-flowers]
+  See unbound-force/unbound-force#732 for the root cause, #740 for the docs gate, and unbound-force/website#310 for the cross-repo sync. [opencode-plugins-20261102T021350-jay-flowers]
+- The host does not enforce the declared zod `args` shape for object-valued input before `execute()` runs, so revalidate destructured inputs through the shared `parseToolInput` seam. [opencode-plugins-20261103T164609-jay-flowers]
+  For example, a checkpoint input of `phase: 5` should yield an `INVALID_INPUT` that names the expected shape, not a downstream error about a required step named `implement-phase-undefined`. [opencode-plugins-20261103T164609-jay-flowers]
 - Handler output must flow through the structured JSON result envelope — never
   `console.log`/`console.error`: handlers run in the opencode server process sharing the
   TUI's alternate-screen terminal; subprocess stdio piped and captured, never inherited.
@@ -51,6 +69,11 @@ topic: plugin-architecture
 - Extract per-tool validation glue at the third verbatim copy (CS-004 threshold);
   `resolveRepoRelative` (repo-relative traversal-failure envelope) is the precedent —
   grep new sibling factories for the shared failure-message prefix.
+- The unleash-deterministic-tools increment added ten verbatim `Schema.safeParse(args)`-to-`INVALID_INPUT` prologues in uf-workflow; at the third copy, extract a shared `parseFailure(result)` helper so issue formatting, retryability, and the error code are maintained in one place. [plugin-architecture-20261017T124831-jay-flowers]
+  To spot the duplication, grep for `code: "INVALID_INPUT"` and count distinct enclosing `execute` bodies with the same prologue. [plugin-architecture-20261017T124831-jay-flowers]
+- Treat “Mirrors X” comments as duplication warnings: three source copies become six with the byte-identical scaffold mirror, so audit the change’s total new duplication even when it also extracts helpers, and count copies of blocks over roughly 10 lines, including the mirror. [plugin-tooling-20261030T010344-jay-flowers, plugin-tooling-20261030T140011-jay-flowers]
+  In review-dispatch, adding `fetch_pr_checks` and `fetch_failed_run_logs` brought the shared gh availability/auth prologue to three copies even as the same change extracted a test harness under CS-004. [plugin-tooling-20261030T010344-jay-flowers, plugin-tooling-20261030T140011-jay-flowers]
+  Extract a `validateGhCli()`-style helper at the second copy and preserve the thrown error’s `ghCode`: the copied catch incorrectly turned even transient `gh auth status` timeouts into non-retryable `gh_auth_failed`, while the main fetch path treated timeouts as retryable. [plugin-tooling-20261030T010344-jay-flowers]
 
 ### Shared Library & Envelope Types
 
@@ -67,8 +90,11 @@ topic: plugin-architecture
   command-specific composites in uf-finale (startup, stage, PR context, CI poll); both re-export.
 - The uf.finale command template dropped 1,104 -> 333 lines (~70%) at extraction while
   preserving all LLM decision points; it has since regrown to 391 lines (base-sync step).
-- `uf-workflow/index.ts` is now 4,902 lines — it grew rather than split, so the
-  mirror-sync constraints below remain live.
+- At #741 triage, uf-workflow’s `index.ts` was 5,402 lines with 27 `tool({` registration sites, and all parser and artifact symbols named in the issue were present. [plugin-extraction-20261102T015044-jay-flowers]
+- For cohesive extractions from plugin barrels, follow the shipped 12-module `.opencode/lib/` precedent: preserve the byte-identical `lib/` and `plugins/` scaffold mirrors checked by `scaffold_test.go`, update `plugin_activation.go` where applicable, maintain the 94% statements coverage floor for the `.opencode/` vitest suite, and use an OpenSpec change as required by `AGENTS.md`. [plugin-extraction-20261102T015044-jay-flowers]
+- Verify extraction proposals against review-council run and dispatch correlation IDs, line counts, named symbols, and the proposed module pattern; related issues targeting different files, such as #741 and #769, are not duplicates, but should coordinate `.opencode/lib/` boundaries. [plugin-extraction-20261102T015044-jay-flowers]
+- Before validating a tool-creation issue, grep `.opencode/plugins/` and `internal/scaffold/assets/opencode/plugins/` for shipped equivalents: later phases of the same epic can subsume child issues without linking them. [issue-triage-20261102T032155-jay-flowers]
+  Phase 3 of epic #659 shipped the proposed `wait_for_ci` and `check_mergeability` capabilities together as `uf_finale_ci_poll` and closed the epic in the CHANGELOG without referencing #666, leaving that issue targeting prose procedures no longer present in `uf.finale.md`. [issue-triage-20261102T032155-jay-flowers]
 
 ### Dependency Pins
 
@@ -77,6 +103,21 @@ topic: plugin-architecture
   devDependencies only — the scaffolded mirror ships none (lockless install, D2a).
 - Four plugins are registered in `opencode.json` (invoke-agent, review-dispatch, uf-workflow,
   uf-finale); registration is by directory, so `index.ts` must remain the barrel entry point.
+
+### OpenCode v2 Migration
+
+- An unpinned `uf setup` can deliver v2 to hero repos before their v1 plugins are ready, and the two runtimes cannot be installed side by side because both claim `opencode`. [opencode-v2-migration-20261102T023542-jay-flowers]
+  To avoid a forced cutover, export `{ ...Plugin.define({id, setup}), server() }` from one package: v2 uses `define` and `setup`, while v1 reads `server()` starting at 1.18.29. [opencode-v2-migration-20261102T023542-jay-flowers]
+  Both `.opencode/package.json` and `internal/scaffold/assets/opencode/package.json` pin `@opencode-ai/plugin` at 1.19.0, already above the v1 compatibility floor. [opencode-v2-migration-20261102T023542-jay-flowers]
+- Keep zod as the single source of truth for tool arguments and emit v2 JSON Schema with `z.toJSONSchema()`. [opencode-v2-migration-20261102T023542-jay-flowers]
+  Capture `ctx.location.directory` during setup because v2 no longer supplies `directory` in the tool context. [opencode-v2-migration-20261102T023542-jay-flowers]
+  Re-resolve the exact v2.0.x pin when work starts rather than relying on the tracking issue, and document rollback as a plain revert to v1-only behavior: `server()` remains functional and no state is stranded. [opencode-v2-migration-20261102T023542-jay-flowers]
+- Under `make plugin-test`, exercise v1 `server()` with fake clients and v2 with a fake `ctx` and a domain-shaped client (`session.prompt/wait/context`), keeping the 94% statements coverage floor enforceable without a real runtime installed. [opencode-v2-migration-20261102T023545-jay-flowers]
+  Use one real-binary smoke pass per major as one-time manual validation; continuous dual-compatibility verification is tracked separately by the CI v2-leg issue #800. [opencode-v2-migration-20261102T023545-jay-flowers]
+- For dual-emission scaffolds (#801), inject or stub the `runtimeVersion` probe in `internal/scaffold/plugin_activation.go` so drift tests can assert both shapes deterministically in CI rather than relying on whichever runtime happens to be installed. [opencode-v2-migration-20261102T003408-jay-flowers]
+  If the tracker does not name that seam, require it in the implementation spec rather than treating its omission as grounds to invalidate the issue. [opencode-v2-migration-20261102T003408-jay-flowers]
+- Read maintainer decisions alongside the tracker: for #714, a maintainer redirected Decision 4 to Speckit spec #799 and corrected the stale 1.4.10 pin to 1.19.0. [opencode-v2-migration-20261102T023545-jay-flowers]
+  The spec owns the Constitution-IV coverage strategy; the tracker remains the technical test-workstream reference and need not duplicate the measurable coverage criteria. [opencode-v2-migration-20261102T023545-jay-flowers]
 
 ### Cross-Plugin Contracts
 
@@ -92,6 +133,12 @@ topic: plugin-architecture
   end-to-end (issue #707 precedent), but the shared-module extraction has not happened.
 - When an extraction touches scaffold mirrors, live and mirrored copies must remain
   byte-identical, with drift tests verifying identity in the same increment.
+
+### Router-Pattern Lifecycle Boundaries
+
+- Triage of #757 corroborated that the `@opencode-ai/plugin` SDK client at 1.4.10 exposes no tool-invocation method, so Replicator MCP operations such as forge worktree creation, merge, cleanup, and comms reservations must be invoked by the LLM rather than by plugin code. [uf-workflow-20261102T013217-jay-flowers]
+- Plugin code can spawn directory-scoped child sessions through `executeAgentSession` with `query.directory`, as used by `uf_delegate_command` and `dispatch_review_runs`. [uf-workflow-20261102T013217-jay-flowers]
+  Bracket plugin-native execution with LLM-driven MCP calls, and keep intent-level tools at per-task or per-batch granularity: whole-phase tools exceed the 1,800,000 ms agent-run ceiling. [uf-workflow-20261102T013217-jay-flowers]
 
 ### Mirror-Sync Constraints
 
