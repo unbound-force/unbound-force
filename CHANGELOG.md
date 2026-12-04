@@ -1716,6 +1716,23 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- cross-spawn-security-override: pin `cross-spawn` 7.0.6 → 7.1.2
+  with a tool-owned `overrides` entry after the CI throwaway-lock
+  OSV scan ("OSV-Scanner (plugin transitive)") failed on every PR
+  with GHSA-ghv9-86vm-4v8m (CVE-2026-137199, Critical: command
+  injection on Windows when spawning batch files) and
+  GHSA-m6qr-m48x-3xhh (CVE-2026-137198, High: argument injection on
+  Windows via backslashes before a double quote), both fixed in
+  7.1.0. `@opencode-ai/sdk` (pulled in by `@opencode-ai/plugin`
+  1.19.0) declares an exact `cross-spawn` 7.0.6 dependency, so only
+  an override moves the nested copy; 7.1.2 is the latest 7.1.x patch
+  and carries no OSV advisories. The pin lands in both
+  `.opencode/package.json` and the scaffolded mirror, and the
+  provenance record carries the upstream git head and npm integrity
+  hash, verified 2026-12-04. Retire the override once
+  `@opencode-ai/sdk` declares `cross-spawn` >= 7.1.0 itself.
+  Rollback: revert this commit to restore cross-spawn 7.0.6.
+  (Advisories: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh)
 - address-feedback-skip-branch-terminal-state: define the
   skip-branch terminal state at the end of Section 4.6
   (`complete: false` including `reply: "issue_failed"`,
