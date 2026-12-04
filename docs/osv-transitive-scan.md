@@ -142,7 +142,7 @@ The meta repo also repeats this transitive job on the daily schedule
 a push; hero repos copying the recipe should wire their copy into
 their own scheduled workflow the same way.
 
-## Plugin dependency pins (zod 4.6.6, toml 5.0.1)
+## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect, cross-spawn)
 
 The throwaway-lock scan surfaced five HIGH advisories in the review
 plugin's dependencies. PR #957 fixed them in the scaffolded
@@ -165,6 +165,16 @@ attribute injection in `@effect/platform`'s `makeCookie()`) hit
 `@opencode-ai/plugin` 1.19.0. It is pinned the same way: the
 `overrides` entry forces the nested copy onto 4.0.0-beta.103.
 
+Two Windows advisories in `cross-spawn` 7.0.6 followed:
+GHSA-ghv9-86vm-4v8m (Critical — command injection when spawning
+batch files) and GHSA-m6qr-m48x-3xhh (High — argument injection via
+backslashes before a double quote), both fixed in 7.1.0.
+`@opencode-ai/sdk` (a dependency of `@opencode-ai/plugin` 1.19.0)
+declares `cross-spawn` exactly at 7.0.6, so the `overrides` entry
+forces the nested copy onto 7.1.2, the latest 7.1.x patch. Drop the
+override once `@opencode-ai/sdk` declares 7.1.0 or later itself;
+an override would otherwise pin a newer upstream copy back down.
+
 **Picking up the fix in a hero repository.** Re-running `uf init`
 merges the new pins into `.opencode/package.json`: it adds missing
 shipped pins and resets drifted ones to uf's version, keeps any
@@ -180,17 +190,20 @@ as drift. It does not read `overrides`, so confirm the nested copies
 with:
 
 ```bash
-(cd .opencode && npm ls zod toml)
+(cd .opencode && npm ls zod toml effect cross-spawn)
 ```
 
-Every `zod` entry should read 4.6.6 and every `toml` entry 5.0.1.
+Every `zod` entry should read 4.6.6, every `toml` entry 5.0.1,
+every `effect` entry 4.0.0-beta.103, and every `cross-spawn` entry
+7.1.2.
 
 **Provenance.** This repository records the verification trail in
 `internal/scaffold/testdata/plugin-package-provenance.json`: for each
 direct pin its version, license, and registry maintainers, and for
-each security override (`effect`, `toml`, `uuid`, `zod`) its version, upstream
+each security override (`cross-spawn`, `effect`, `toml`, `uuid`, `zod`) its version, upstream
 git head, and npm integrity hash, with the date they were verified
 (`verified_at`). A scaffold test fails if the shipped pins and that
 record drift apart. Rollback is a revert of the pin commit: PR
 #957's restores zod 4.1.8 and toml 4.2.0; reverting the effect
-override restores effect 4.0.0-beta.83.
+override restores effect 4.0.0-beta.83; reverting the cross-spawn
+override restores cross-spawn 7.0.6.

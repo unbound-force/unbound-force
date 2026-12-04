@@ -1881,10 +1881,11 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 		"yaml":                "2.9.1",
 	}
 	expectedOverrides := map[string]string{
-		"effect": "4.0.0-beta.103",
-		"toml":   "5.0.1",
-		"uuid":   "13.0.1",
-		"zod":    "4.6.6",
+		"cross-spawn": "7.1.2",
+		"effect":      "4.0.0-beta.103",
+		"toml":        "5.0.1",
+		"uuid":        "13.0.1",
+		"zod":         "4.6.6",
 	}
 	expectedEngines := map[string]string{
 		"node": "^22.22.2 || ^24.15.0 || >=26.0.0",
@@ -1970,8 +1971,8 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 		"@vitest/coverage-v8": {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"yaml":                {version: "2.9.1", project: "yaml", license: "ISC"},
 	}
-	if provenance.VerifiedAt != "2026-11-10" {
-		t.Errorf("provenance verification date = %q, want 2026-11-10", provenance.VerifiedAt)
+	if provenance.VerifiedAt != "2026-12-04" {
+		t.Errorf("provenance verification date = %q, want 2026-12-04", provenance.VerifiedAt)
 	}
 	if len(provenance.Packages) != len(expectedPackages) {
 		t.Errorf("provenance has %d packages, want %d", len(provenance.Packages), len(expectedPackages))
@@ -2010,6 +2011,14 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 	}
 
 	expectedOverrides := map[string]overrideProvenance{
+		"cross-spawn": {
+			Version:      "7.1.2",
+			License:      "MIT",
+			GitHead:      "9bfd202a902078177b7e80d5eed4514ee6efc2d0",
+			Integrity:    "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+			MaintainedBy: "cross-spawn",
+			ProjectURL:   "https://github.com/moxystudio/node-cross-spawn",
+		},
 		"effect": {
 			Version:      "4.0.0-beta.103",
 			License:      "MIT",

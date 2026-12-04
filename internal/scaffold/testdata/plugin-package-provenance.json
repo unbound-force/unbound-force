@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-11-10",
+  "verified_at": "2026-12-04",
   "packages": {
     "@opencode-ai/plugin": {
       "version": "1.19.0",
@@ -38,6 +38,14 @@
     }
   },
   "security_overrides": {
+    "cross-spawn": {
+      "version": "7.1.2",
+      "license": "MIT",
+      "git_head": "9bfd202a902078177b7e80d5eed4514ee6efc2d0",
+      "integrity": "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg==",
+      "maintained_by": "cross-spawn",
+      "project_url": "https://github.com/moxystudio/node-cross-spawn"
+    },
     "effect": {
       "version": "4.0.0-beta.103",
       "license": "MIT",
