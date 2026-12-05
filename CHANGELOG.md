@@ -16,9 +16,10 @@ Each entry follows the format: `- <change-name>: <summary>`.
   scenario and checks its key, presence probes and planting
   anchors without model calls. Planting hooks now name the
   defect when an anchor is missing, and `.eval/run.sh` records
-  the commit and branch under test in every run. Needs the
-  eval-infra driver with `score`/`check-key` pinned (maintainer
-  pin bump). (Spec: specs/037-review-council-evals/spec.md)
+  the commit and branch under test in every run. The eval-infra
+  driver pin moves to `90b84fad` (eval-infra#11), which adds
+  `score` and `check-key`. (Spec:
+  specs/037-review-council-evals/spec.md)
 - warn-stale-agent-model-pins: `uf init` and `uf doctor` now
   warn when a user-owned `.opencode/agents/*.md` file pins a
   `model:` its embedded template no longer sets (drift left by
