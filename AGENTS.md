@@ -323,9 +323,9 @@ These rules are non-negotiable. Violations are CRITICAL severity.
 | Command | When | Scope |
 |---------|------|-------|
 | `/uf.review-council` | Pre-PR (local; runs in `/uf.unleash` Step 6, Code Review) | 5+ Divisor agents |
-| `/uf.review-pr [N]` | Post-PR (GitHub) | Single agent, CI analysis |
+| `/uf.review-pr [N]` | Post-PR (GitHub) | Single agent, CI analysis, resolves fixed threads and reports global unresolved count |
 | `/uf.fix-ci [N]` | Post-PR (GitHub) | Diagnose + fix failing checks |
-| `/uf.address-feedback [N]` | Post-PR (GitHub) | Triage + address reviewer feedback |
+| `/uf.address-feedback [N]` | Post-PR (GitHub) | Triage + address reviewer feedback, backstop approvals and global unresolved count |
 | `/uf.rebase-pr [N]` | Post-PR (GitHub) | Rebase a conflicted PR's head branch onto its base |
 
 ### Issue Triage Commands
@@ -340,9 +340,12 @@ posting (APPROVE/REQUEST_CHANGES/COMMENT), path-based
 focus heuristics, and review state awareness (fetches
 existing reviews to prevent duplicate findings, warns
 about stale review dismissal, detects CODEOWNER
-requirements), and a re-review evaluator
+requirements), a re-review evaluator
 (`resolve_review_mode`) that runs a light check instead of
-the council after a small fix push.
+the council after a small fix push, and review-thread
+handoff (resolves threads for fixed/accepted findings,
+reports global unresolved thread count, enforces
+human-thread guards and 404/422 no-op handling).
 
 #### GitHub Review Lifecycle
 

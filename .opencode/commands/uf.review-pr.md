@@ -464,11 +464,63 @@ followed.
      council confirms it before anything is posted.
    - Otherwise: **APPROVE**.
 
+4. **Thread resolution (RTH-FR-001, RTH-FR-004)**: After the verdict
+   is recorded, resolve the prior review threads the light check now
+   marks fixed or whose rebuttal was accepted. This step is a
+   deterministic chain — no judgment prose — and MUST use tools:
+   a. **Fetch thread state** before resolving: call
+      `resolve_accepted_review_threads` is not used directly (it
+      combines fetch+resolve); instead the deterministic chain is:
+      - First, obtain the authenticated gh user once:
+        `gh api user --jq .login` (argument array, no shell).
+        Record it as `AUTH_USER`.
+      - Collect the comment IDs of prior findings now marked
+        `RESOLVED` (fixed or rebuttal accepted) as
+        `ACCEPTED_COMMENT_IDS`. `OPEN` findings leave their threads
+        open.
+      - Call `resolve_accepted_review_threads` with:
+        `{repo: "<owner/repo>", pr_number: <PR_NUMBER>,
+          authenticated_user: AUTH_USER,
+          prior_review_author: <prior_review.author.login>,
+          accepted_comment_ids: ACCEPTED_COMMENT_IDS,
+          automation_allowlist: [<prior_review.author.login>]}`.
+        The tool owns the GraphQL `reviewThreads` fetch with author,
+        the RESOLVED/OPEN split, the human-thread guard
+        (`author.type == User && login not in allowlist` requires
+        explicit author consent — leave open), the ownership check
+        (`AUTH_USER == thread.author.login == prior_review.author.login`
+        — verify `gh api user` equals `thread.author.login` and the
+        prior review author before each resolve), the allowlist
+        validation (`^PRRT_[A-Za-z0-9_-]+$` for GraphQL and
+        `^[0-9]+$` for REST — enforced before any shell/gh call; a
+        failed validation is a warning that blocks the individual
+        resolution), and the `resolveReviewThread` GraphQL mutation.
+        Passing only the IDs while the tool validates is sufficient.
+   b. **Edge handling (1.3)**: An unknown shape or fetch failure is
+      fail-closed: no thread is resolved silently — record a warning
+      `thread-state fetch failed: <detail> — no thread resolved` and
+      continue. A missing thread for a comment ID is a warning
+      `no review thread contains comment <id>`. A successful
+      `404` or `422` on `resolveReviewThread` is a no-op
+      (already-resolved/deleted, idempotent); any other failure
+      code or message is a warning that does not change the verdict.
+
+5. **Unresolved-thread count (RTH-FR-003)**: After thread resolution,
+   call `fetch_unresolved_thread_count` with
+   `{repo: "<owner/repo>", pr_number: <PR_NUMBER>}`. It counts every
+   `reviewThreads` node with `isResolved == false` across all pages
+   from the same source the command reads, never zero when the fetch
+   fails — the final summary reports `Unresolved threads (all): N`
+   when the count is known and `Unresolved threads (all): unknown`
+   with the fetch warning when it is not. This count is global
+   (not only this agent's thread) and never changes the verdict.
+
 The light check writes no dispatch artifact and stores no lessons.
 In Step 6, replace the Dispatch Provenance table with one line:
 `Light check since <PRIOR_SHORT_SHA>: <N> prior CRITICAL/HIGH
 findings resolved, <F> files and <L> lines reviewed.` Step 8 posts
-the verdict as usual.
+the verdict as usual. The Step 6 summary also includes the
+`Unresolved threads (all): <N|unknown>` line from item 5.
 
 ---
 
@@ -737,6 +789,38 @@ the persisted dispatch store, recoverable there, and nothing is
 fabricated — report them as stranded, never store improvised lessons.
 
 ---
+
+### 5a. Review Thread Resolution (Council re-review)
+
+When `REVIEW_MODE = full` and a prior review existed (Step 3.10
+returned `prior_review` non-null), apply the same deterministic
+thread-resolution chain as Step 3.12 items 4-5, but source the
+`ACCEPTED_COMMENT_IDS` from the council verdict: every prior
+`CRITICAL`/`HIGH` finding the council now marks `RESOLVED` (the
+file/line now shows the fix, or the council accepts the rebuttal).
+`OPEN` council findings leave their threads open. The chain is:
+
+1. `gh api user --jq .login` → `AUTH_USER` (argument array, no
+   shell).
+2. `resolve_accepted_review_threads` with
+   `{repo, pr_number, authenticated_user: AUTH_USER,
+     prior_review_author, accepted_comment_ids, automation_allowlist}`
+   — same human-thread guard (`author.type == User && login not in
+   allowlist` → leave open), same ownership verify
+   (`AUTH_USER == thread.author.login == prior_review.author.login`),
+   same allowlist regexes (`^PRRT_[A-Za-z0-9_-]+$` /
+   `^[0-9]+$` before any gh call), same 404/422 no-op / other-code
+   warning split (never changes verdict).
+3. `fetch_unresolved_thread_count` → global `reviewThreads` unresolved
+   count (same source; fail-closed → `unknown`).
+
+Run this step after `consolidate_dispatch` succeeds and its artifact
+has been read, before lesson storage. Any warning is presentation-only
+in the Step 6 report (e.g. `Thread <id>: <warning>`). Idempotency is
+explicit: a thread already `isResolved` or a `404`/`422` resolve is a
+no-op; other failures are warnings. The final summary includes
+`Unresolved threads (all): <N|unknown>` (RTH-FR-003) alongside the
+verdict.
 
 ### 6. Output Format
 

@@ -1346,6 +1346,84 @@ which takes `pr_number`, `comment_kind`, `comment_id`, `title`,
 and `body` and returns `issue_number` and `issue_url`. Both tools
 reuse an issue already recorded for the same comment.
 
+### 4.6b Backstop: Rejected-thread approval (RTH-FR-002)
+
+Reject and Ask threads stay open after Section 4.6 by design
+(the author rebutted, not fixed). The backstop surfaces the case
+where the *same* reviewer later Approved the PR after that rebuttal
+— a signal the rebuttal was accepted — without closing threads that
+belong to another reviewer.
+
+1. **Collect candidates deterministically** (no judgment prose):
+   - For each item whose `decision` is `reject` or `ask` and whose
+     reply was posted in Section 4.6 (`replies_result` contains its
+     `comment_id` with no error), record its `comment_id`,
+     `threadId` (from the `reviewThreads` lookup the tool already
+     cached), `reviewAuthor` (thread author), and
+     `replyCreatedAt` (the `created_at` of the posted reply, from
+     `gh api` when available, else the item's timestamp).
+   - Fetch every review on the PR once:
+     `gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews --paginate`
+     (argument array, no shell). Keep each review's `state`,
+     `author.login`, `submitted_at`, `commit_id`, and `html_url`.
+     A review is `APPROVED` only when `state == "APPROVED"`
+     (not `DISMISSED`, not `COMMENTED`, not `CHANGES_REQUESTED`).
+     A review whose PR head moved after it (head is not a descendant
+     of `review.commit_id` per the same ancestor check
+     `resolve_review_mode` uses — `git merge-base --is-ancestor`
+     style via `gh api repos/{owner}/{repo}/compare/...`) is
+     treated as not `APPROVED` (dismissed after new commits).
+   - A candidate exists when, for the same `reviewAuthor ==
+     threadAuthor` (case-insensitive), there is an `APPROVED`
+     review with `submitted_at > replyCreatedAt`. Only same-reviewer
+     approvals count; a different reviewer's approval is not
+     surfaced as informational and never resolves the thread.
+   - Validation and ownership mirror Section 4.6 and Step 3.12:
+     the GraphQL thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and
+     the REST numeric ID `^[0-9]+$` before any shell/gh call; the
+     authenticated user (`gh api user --jq .login`) must equal
+     `thread.author.login` and the prior review author; a human
+     thread (`author.type == User && login not in automation
+     allowlist`, `author.type` vs `Bot` per RTH-FR-004) still
+     requires explicit author consent — the gate never auto-resolves
+     it.
+
+2. **Surface and gate**: For each candidate, print one
+   informational line (never a verdict change):
+   `Backstop: reviewer <login> approved at <timestamp> (<html_url>)
+   after the rebuttal — reply comment <id> was posted at
+   <replyCreatedAt>.` Include the candidate's `threadId` only when
+   validated. Then present the **question tool** with
+   `["Yes -- resolve this thread", "No -- leave open"]` (the
+   recommended-first and "(Recommended)" rule from Sections 4.6 and 7
+   applies). The gate defaults to "No" — no thread is resolved
+   without explicit human confirmation.
+
+3. **Resolve on confirmation**: When the author chooses "Yes" for a
+   thread, call `resolve_review_thread` with
+   `{thread_id: "<validated PRRT_>"} }`. The tool validates the ID
+   again, treats `404`/`422` as a no-op, and surfaces other codes as
+   warnings that do not change the triage verdict. A successful
+   resolve is reported as `Resolved thread <id> (backstop)`.
+
+A thread-state lookup failure is fail-closed: no backstop thread is
+resolved silently — record a warning and continue. The backstop is
+advisory (`author-decides` semantics); leaving the thread open is
+always valid.
+
+### 4.6c Global unresolved-thread count (RTH-FR-003)
+
+After Section 4.6 (and 4.6b when it runs), call
+`fetch_unresolved_thread_count` with
+`{repo: "<owner/repo>", pr_number: <PR_NUMBER>}`. It counts every
+`reviewThreads` node with `isResolved == false` across all
+`reviewThreads` pages from the same source the commands read. Report
+the result in the final summary (Section 4.8) as
+`Unresolved threads (all): N` when known and
+`Unresolved threads (all): unknown` with the fetch warning when the
+GraphQL fetch failed. This count is global (not only this run's
+threads) and never changes the triage verdict.
+
 ### 4.7 Produce Feedback-Triage Artifact
 
 Call the `write_feedback_triage_artifact` plugin tool once. It writes
