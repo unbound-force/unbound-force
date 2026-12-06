@@ -235,6 +235,7 @@ func stageReviewPluginSources(opts *Options, stageRoot string) error {
 		"opencode/lib/review-diff.ts",
 		"opencode/lib/review-diff-manifest.ts",
 		"opencode/lib/reviewer-manifest.ts",
+		"opencode/lib/review-threads.ts",
 		"opencode/lib/run-timeout.ts",
 		"opencode/lib/uf-workflow-types.ts",
 		"opencode/lib/unleash-templates.ts",

@@ -751,6 +751,7 @@ func isToolOwned(relPath string) bool {
 		relPath == "opencode/lib/review-diff.ts" ||
 		relPath == "opencode/lib/review-diff-manifest.ts" ||
 		relPath == "opencode/lib/reviewer-manifest.ts" ||
+		relPath == "opencode/lib/review-threads.ts" ||
 		relPath == "opencode/lib/run-timeout.ts" ||
 		relPath == "opencode/lib/uf-workflow-types.ts" ||
 		relPath == "opencode/lib/unleash-templates.ts" {
@@ -851,6 +852,7 @@ func isDivisorAsset(relPath string) bool {
 		relPath == "opencode/lib/review-diff.ts" ||
 		relPath == "opencode/lib/review-diff-manifest.ts" ||
 		relPath == "opencode/lib/reviewer-manifest.ts" ||
+		relPath == "opencode/lib/review-threads.ts" ||
 		relPath == "opencode/lib/run-timeout.ts" ||
 		relPath == "opencode/lib/uf-workflow-types.ts" ||
 		relPath == "opencode/lib/unleash-templates.ts" {

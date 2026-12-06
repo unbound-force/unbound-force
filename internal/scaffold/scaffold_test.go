@@ -625,7 +625,7 @@ func TestQuestionToolPresentationContractGates(t *testing.T) {
 			want      int
 		}{
 			{"uf.triage-issue", triage, 8},
-			{"uf.address-feedback", feedback, 7},
+			{"uf.address-feedback", feedback, 8},
 			{"uf.review-pr", review, 10},
 		} {
 			if got := strings.Count(tc.asset, "`[\""); got != tc.want {
@@ -2611,6 +2611,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/review-diff.ts",
 	"opencode/lib/review-diff-manifest.ts",
 	"opencode/lib/reviewer-manifest.ts",
+	"opencode/lib/review-threads.ts",
 	"opencode/lib/run-timeout.ts",
 	"opencode/lib/unleash-templates.ts",
 	// Plugin package manifest (1); no lock is shipped
@@ -2668,6 +2669,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/lib/review-diff.ts", source: ".opencode/lib/review-diff.ts"},
 	{asset: "opencode/lib/review-diff-manifest.ts", source: ".opencode/lib/review-diff-manifest.ts"},
 	{asset: "opencode/lib/reviewer-manifest.ts", source: ".opencode/lib/reviewer-manifest.ts"},
+	{asset: "opencode/lib/review-threads.ts", source: ".opencode/lib/review-threads.ts"},
 	{asset: "opencode/lib/run-timeout.ts", source: ".opencode/lib/run-timeout.ts"},
 	{asset: "opencode/lib/unleash-templates.ts", source: ".opencode/lib/unleash-templates.ts"},
 	{asset: "opencode/package.json", source: ".opencode/package.json"},
