@@ -1730,6 +1730,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- init-file-count-report-recovery: the uf init file-count
+  window in `cmd/unbound-force/main_test.go` shifts [86-90]
+  → [87-91]. `opencode/lib/report-recovery.ts` (report-time
+  delegation failure recovery) joined the deployed surface
+  without a window bump, so TestRunInit_FreshDir failed on
+  main at 91 where review plugin activation materializes all
+  four gated plugins; CI stayed green because its runners
+  stage fewer files. Test expectation only, no gate change.
 - cross-spawn-security-override: pin `cross-spawn` 7.0.6 → 7.1.2
   with a tool-owned `overrides` entry after the CI throwaway-lock
   OSV scan ("OSV-Scanner (plugin transitive)") failed on every PR
