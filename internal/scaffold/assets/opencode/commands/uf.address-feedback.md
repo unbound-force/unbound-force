@@ -1378,11 +1378,13 @@ belong to another reviewer.
      review with `submitted_at > replyCreatedAt`. Only same-reviewer
      approvals count; a different reviewer's approval is not
      surfaced as informational and never resolves the thread.
-   - Validation and ownership mirror Section 4.6 and Step 3.12:
-     the GraphQL thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and
-     the REST numeric ID `^[0-9]+$` before any shell/gh call; the
-     authenticated user (`gh api user --jq .login`) must equal
-     `thread.author.login` and the prior review author; a human
+  - Validation and ownership mirror Section 4.6 and Step 3.12:
+    the GraphQL thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and
+    the REST numeric ID `^[0-9]+$` before any shell/gh call; the
+    authenticated user (`gh api user --jq .login`) must equal
+    `thread.author.login` and `threadAuthor` (the prior review
+    author recorded in the candidate, same as `reviewAuthor`);
+    a human
      thread (`author.type == User && login not in automation
      allowlist`, `author.type` vs `Bot` per RTH-FR-004) still
      requires explicit author consent — the gate never auto-resolves

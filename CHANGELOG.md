@@ -20,6 +20,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   driver pin moves to `90b84fad` (eval-infra#11), which adds
   `score` and `check-key`. (Spec:
   specs/037-review-council-evals/spec.md)
+- resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
+  own prior threads when a re-review (light-check or full council)
+  judges them fixed or accepts the author's rebuttal (RTH-FR-001),
+  with 404/422 no-op, human-thread guard, and ownership validation;
+  `uf.address-feedback` gains a backstop that surfaces Reject/Ask
+  threads where the same reviewer later Approved after the reply
+  (RTH-FR-002); both commands now report global unresolved thread
+  count `Unresolved threads (all): N|unknown` (RTH-FR-003) and
+  respect the human-thread guard (RTH-FR-004). Deterministic
+  logic extracted to `internal/reviewthreads` (Go) and
+  `.opencode/lib/review-threads.ts` (TS). Docs tracked in #1400.
+  (Fixes: #1399)
 - warn-stale-agent-model-pins: `uf init` and `uf doctor` now
   warn when a user-owned `.opencode/agents/*.md` file pins a
   `model:` its embedded template no longer sets (drift left by

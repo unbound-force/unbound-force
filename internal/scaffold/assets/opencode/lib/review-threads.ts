@@ -332,8 +332,8 @@ export function resolveReviewThread(
       const output = deps.gh(["api", "graphql", "-f", `query=${RESOLVE_THREAD_MUTATION}`, "-f", `threadId=${threadId}`], deps.cwd)
       const resolved = dig(safeJson(output), ["data", "resolveReviewThread", "thread", "isResolved"])
       if (resolved === true) return { ok: true, noop: false, warning: null }
-      // Already resolved counts as success (idempotent).
-      if (resolved === true) return { ok: true, noop: false, warning: null }
+      // Already resolved returns false/null — treat as idempotent success.
+      if (resolved === false || resolved === null) return { ok: true, noop: true, warning: null }
       return { ok: false, noop: false, warning: `resolveReviewThread did not report the thread resolved for ${threadId}` }
     } catch (err: unknown) {
       const { message, retryable, statusCode } = classifyGhError(err)
