@@ -107,6 +107,42 @@ jobs:
       - name: Run pipeline tests
         run: bash council-review-action/test/test-pipeline.sh
 
+  eval-scenarios:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    name: Council Eval Scenarios
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Cache eval runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/uf-eval/plugins
+          key: uf-eval-plugins-${{ hashFiles('.eval/lib/pins.sh', '.eval/lib/prepare-eval-env.sh', '.eval/opencode/patches/**') }}
+
+      # Offline: builds every .eval/council scenario and checks its answer
+      # key, presence probes and planting anchors with the pinned driver.
+      # No model calls and no secrets, so it runs on fork PRs too.
+      - name: Check council eval scenarios
+        run: make eval-scenarios
+
   gaze-ai-report:
     name: Gaze AI Report
     needs: build-and-test
@@ -125,7 +161,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-and-test, plugin-tests, council-review-action-tests]
+    needs: [changes, build-and-test, plugin-tests, council-review-action-tests, eval-scenarios]
     runs-on: ubuntu-latest
     steps:
       - name: Verify detection passed and the gated jobs it chose ran
@@ -135,6 +171,7 @@ jobs:
           BUILD_AND_TEST: ${{ needs.build-and-test.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
           COUNCIL_REVIEW_ACTION_TESTS: ${{ needs.council-review-action-tests.result }}
+          EVAL_SCENARIOS: ${{ needs.eval-scenarios.result }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::change detection did not succeed (result: $SCOPE)"
@@ -145,7 +182,7 @@ jobs:
             false) want=skipped ;;
             *) echo "::error::unexpected scope code '$CODE'"; exit 1 ;;
           esac
-          for pair in "build-and-test=$BUILD_AND_TEST" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS"; do
+          for pair in "build-and-test=$BUILD_AND_TEST" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS"; do
             if [ "${pair#*=}" != "$want" ]; then
               echo "::error::${pair%%=*} is ${pair#*=}, expected $want (code=$CODE)"
               exit 1
