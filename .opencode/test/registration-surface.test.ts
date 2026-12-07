@@ -463,3 +463,74 @@ describe("registration surface: synthetic-compaction seam parameters (task 7.1)"
     ).toBe(true)
   })
 })
+
+// ---------------------------------------------------------------------------
+// Tool-specific locks — review-thread-handoff registration (RTH seam,
+// resolve-rejected-review-threads task 5.2, issue #1399)
+//
+// The PR-1402 review found all review-thread tool factories exported
+// but never registered in the server() tool map: runtime tool-not-found
+// while the command prose kept calling them, so #1399 persisted. The
+// per-plugin loop above enumerates dynamically, so a missing name is
+// invisible to it — only an explicit per-tool lock catches a dropped
+// registration. The resolve tool's parameter set is also pinned: the
+// DE-005 collapse removed the agent-supplied authenticated_user (the
+// tool derives it itself and returns the unresolved count), and a
+// schema regression reintroducing that parameter — or dropping
+// find_backstop_candidates' thread_candidates envelope — would
+// silently re-open the deterministic-chain violation.
+// ---------------------------------------------------------------------------
+
+describe("registration surface: review-thread-handoff tools (RTH seam, issue #1399)", () => {
+  /** The named uf-workflow tool definition, from the registry loaded once in beforeAll. */
+  function workflowTool(name: string): RegisteredTool | undefined {
+    return registries.get("uf-workflow")?.[name]
+  }
+
+  it("registers resolve_accepted_review_threads with the collapsed parameter set", () => {
+    const toolDef = workflowTool("resolve_accepted_review_threads")
+    expect(
+      toolDef,
+      "uf-workflow.resolve_accepted_review_threads must be present in the registry — uf.review-pr calls it for the whole thread-resolution step (RTH-FR-001)",
+    ).toBeDefined()
+    expect(
+      [...declaredParameterKeys(toolDef as RegisteredTool)].sort(),
+      "resolve_accepted_review_threads must declare exactly the collapsed parameter set — it derives the authenticated user itself and returns the unresolved count on its result (DE-005)",
+    ).toEqual(["accepted_comment_ids", "automation_allowlist", "pr_number", "prior_review_author", "repo"])
+  })
+
+  it("registers fetch_unresolved_thread_count", () => {
+    const toolDef = workflowTool("fetch_unresolved_thread_count")
+    expect(
+      toolDef,
+      "uf-workflow.fetch_unresolved_thread_count must be present in the registry — the command summaries report the global count through it (RTH-FR-003)",
+    ).toBeDefined()
+    expect(
+      [...declaredParameterKeys(toolDef as RegisteredTool)].sort(),
+    ).toEqual(["pr_number", "repo"])
+  })
+
+  it("registers resolve_review_thread", () => {
+    const toolDef = workflowTool("resolve_review_thread")
+    expect(
+      toolDef,
+      "uf-workflow.resolve_review_thread must be present in the registry — the backstop confirmation gate resolves through it (RTH-FR-002)",
+    ).toBeDefined()
+    expect(
+      [...declaredParameterKeys(toolDef as RegisteredTool)],
+      "resolve_review_thread must expose thread_id — the validated GraphQL node ID it resolves",
+    ).toContain("thread_id")
+  })
+
+  it("registers find_backstop_candidates with the thread_candidates envelope", () => {
+    const toolDef = workflowTool("find_backstop_candidates")
+    expect(
+      toolDef,
+      "uf-workflow.find_backstop_candidates must be present in the registry — the address-feedback backstop collects candidates through it (RTH-FR-002)",
+    ).toBeDefined()
+    expect(
+      [...declaredParameterKeys(toolDef as RegisteredTool)].sort(),
+      "find_backstop_candidates must expose the thread_candidates envelope — one entry per posted reject/ask reply",
+    ).toEqual(["pr_number", "repo", "thread_candidates"])
+  })
+})

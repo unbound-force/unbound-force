@@ -2,12 +2,12 @@
  * Deterministic review-thread helpers for the review-thread-handoff
  * capability (RTH-FR-001 to RTH-FR-004, issue #1399).
  *
- * This module is the TypeScript counterpart of
- * `internal/reviewthreads/resolve.go` (the single Go path required by
- * tasks.md 3.1). Both implement the same allowlist validation
- * (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$`), 404/422 no-op handling, human-thread
- * guard, ownership verification, and same-reviewer approval filtering so
- * constitution principle VI (Deterministic Execution) is satisfied.
+ * This module is the single deterministic runtime path for the
+ * capability (tasks.md 3.1): the allowlist validation
+ * (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$`), 404/422 no-op handling,
+ * human-thread guard, ownership verification, and same-reviewer
+ * approval filtering live here and nowhere else, so constitution
+ * principle VI (Deterministic Execution) is satisfied.
  *
  * Design decisions:
  *   - All gh calls go through an injectable executor with an argument array
@@ -22,7 +22,7 @@
 import { classifyGhFailure } from "./gh-error.js"
 
 // ---------------------------------------------------------------------------
-// Contract constants (mirror internal/reviewthreads/resolve.go)
+// Contract constants
 // ---------------------------------------------------------------------------
 
 /** Allowlist for GraphQL thread node IDs (feedback-reply-tools precedent). */
@@ -58,6 +58,8 @@ export interface ReviewRecord {
   readonly authorLogin: string
   readonly submittedAt: string
   readonly commitId: string
+  /** The review's real html_url, surfaced as the backstop approvalUrl. */
+  readonly htmlUrl: string
 }
 
 /** Backstop candidate surfaced to the author (RTH-FR-002). */
@@ -89,7 +91,7 @@ export const RESOLVE_THREAD_MUTATION =
   "mutation($threadId: ID!) { resolveReviewThread(input: { threadId: $threadId }) " + "{ thread { id isResolved } } }"
 
 // ---------------------------------------------------------------------------
-// Pure helpers (mirrored in Go, tested in both)
+// Pure helpers (unit-tested in .opencode/test/review-threads.test.ts)
 // ---------------------------------------------------------------------------
 
 /** Validate a GraphQL thread node ID against the allowlist. */
@@ -119,10 +121,12 @@ export function isNoOpResolveError(statusCode: number | null, message: string): 
 }
 
 /**
- * Whether a review thread was opened by a human reviewer.
- * A human reviewer is author.type == User (vs Bot) and login not in the
- * automation allowlist. Logins ending in [bot] are a signal, not the
- * definition, but treated as non-human here.
+ * Whether a review thread was opened by a human reviewer (RTH-FR-004).
+ * Fail-closed: the ONLY automation classifications are author type
+ * `Bot`, a login in the automation allowlist (case-insensitive), or a
+ * login ending in `[bot]`. Everything else — `User`, empty, unknown,
+ * or unexpected author types, and a missing author — is human, so the
+ * thread routes to the consent path and is never auto-resolved.
  */
 export function isHumanThread(authorType: string, authorLogin: string, automationAllowlist: readonly string[]): boolean {
   if (authorType === "Bot") return false
@@ -130,7 +134,7 @@ export function isHumanThread(authorType: string, authorLogin: string, automatio
     if (authorLogin.toLowerCase() === allowed.toLowerCase()) return false
   }
   if (authorLogin.toLowerCase().endsWith("[bot]")) return false
-  return authorType === "User"
+  return true
 }
 
 /**
@@ -316,6 +320,117 @@ export function fetchUnresolvedThreadCount(deps: ReviewThreadsDeps, repo: string
 }
 
 /**
+ * Derive the authenticated gh user's login via `gh api user`. The
+ * resolve tool derives the login itself rather than taking an
+ * agent-supplied parameter (DE-005: one intent-level tool call, no
+ * preceding `gh api user` step in the commands). Returns `null` on
+ * any gh failure or unexpected payload — fail-closed, because
+ * ownership checks on an unknown user must not proceed.
+ */
+export function fetchAuthenticatedLogin(deps: ReviewThreadsDeps): string | null {
+  let output: string
+  try {
+    output = deps.gh(["api", "user"], deps.cwd)
+  } catch {
+    return null
+  }
+  const parsed = safeJson(output)
+  if (!isPlainObject(parsed) || typeof parsed.login !== "string" || parsed.login === "") return null
+  return parsed.login
+}
+
+/** Hex SHA guard for values interpolated into compare endpoints (no shell). */
+const COMMIT_SHA_RE = /^[0-9a-f]{6,40}$/i
+
+/**
+ * Fetch the PR's current head SHA (REST `pulls/{number}`), the base
+ * of the backstop descendant check. Returns `null` on gh failure or
+ * an unexpected shape — fail-closed.
+ */
+export function fetchPrHeadSha(deps: ReviewThreadsDeps, repo: string, prNumber: number): string | null {
+  const [owner, name] = repo.split("/") as [string, string]
+  let output: string
+  try {
+    output = deps.gh(["api", `repos/${owner}/${name}/pulls/${prNumber}`], deps.cwd)
+  } catch {
+    return null
+  }
+  const head = dig(safeJson(output), ["head", "sha"])
+  if (typeof head !== "string" || !COMMIT_SHA_RE.test(head)) return null
+  return head
+}
+
+/** Page bound for REST review fetches (100 reviews per page). */
+export const MAX_REVIEW_PAGES = 50
+
+/**
+ * Fetch every review on the PR (REST `pulls/{number}/reviews`,
+ * repeated pages of 100 — the same pagination bound the GraphQL
+ * thread lookups use), keeping state, author login, submitted_at,
+ * commit_id, and html_url. Fail-closed: throws on any gh failure or
+ * unexpected shape; the backstop caller reports the failure and
+ * surfaces no candidate.
+ */
+export function fetchPrReviews(deps: ReviewThreadsDeps, repo: string, prNumber: number): ReviewRecord[] {
+  const [owner, name] = repo.split("/") as [string, string]
+  const malformed = (): Error => new Error("PR review lookup returned an unexpected payload")
+  const reviews: ReviewRecord[] = []
+  for (let page = 1; page <= MAX_REVIEW_PAGES; page++) {
+    const output = deps.gh(["api", `repos/${owner}/${name}/pulls/${prNumber}/reviews?per_page=100&page=${page}`], deps.cwd)
+    let parsed: unknown
+    try {
+      parsed = JSON.parse(output)
+    } catch {
+      throw malformed()
+    }
+    if (!Array.isArray(parsed)) throw malformed()
+    for (const entry of parsed) {
+      if (!isPlainObject(entry) || typeof entry.state !== "string" || !isPlainObject(entry.user)) throw malformed()
+      // submitted_at is null on PENDING reviews and the URL/commit
+      // fields default to ""; the APPROVED-state and descendant
+      // checks downstream drop anything incomplete (fail-closed).
+      reviews.push({
+        state: entry.state,
+        authorLogin: typeof entry.user.login === "string" ? entry.user.login : "",
+        submittedAt: typeof entry.submitted_at === "string" ? entry.submitted_at : "",
+        commitId: typeof entry.commit_id === "string" ? entry.commit_id : "",
+        htmlUrl: typeof entry.html_url === "string" ? entry.html_url : "",
+      })
+    }
+    if (parsed.length < 100) return reviews
+  }
+  throw new Error(`PR review lookup exceeded ${MAX_REVIEW_PAGES} pages`)
+}
+
+/**
+ * Whether the PR head contains the review's commit — the head is a
+ * descendant of it — via `compare/{head}...{commit}` (the same
+ * ancestor semantics `resolve_review_mode` applies; the compare
+ * response's `status` names the review commit's relation to the head:
+ * `behind`/`identical` means the head contains it, `ahead`/`diverged`
+ * means the head moved past it and the review was superseded).
+ * Returns `null` when the check cannot be made — the caller must
+ * treat the review as not approved (fail-closed).
+ */
+export function headContainsCommit(deps: ReviewThreadsDeps, repo: string, headSha: string, commitId: string): boolean | null {
+  // SHAs come from API responses and are interpolated into a gh api
+  // path; the hex guard keeps a malformed value from ever reaching
+  // the executor (Security by Default).
+  if (!COMMIT_SHA_RE.test(headSha) || !COMMIT_SHA_RE.test(commitId)) return null
+  const [owner, name] = repo.split("/") as [string, string]
+  let output: string
+  try {
+    output = deps.gh(["api", `repos/${owner}/${name}/compare/${headSha}...${commitId}`], deps.cwd)
+  } catch {
+    return null
+  }
+  const status = dig(safeJson(output), ["status"])
+  if (status === "behind" || status === "identical") return true
+  if (status === "ahead" || status === "diverged") return false
+  return null
+}
+
+/**
  * Resolve one thread by its GraphQL node ID, with allowlist validation and
  * 404/422 no-op handling. Returns `{resolved, alreadyResolved, noop, warning}`.
  * `noop` covers 404/422 (already-resolved/deleted); `warning` covers other
@@ -430,7 +545,9 @@ export function findBackstopCandidates(
         threadAuthor,
         reviewAuthor: review.authorLogin,
         approvalTimestamp: review.submittedAt,
-        approvalUrl: `https://github.com/review/${review.commitId}`,
+        // The review's real URL from the reviews API response — the
+        // fabricated `https://github.com/review/<commit>` never resolved.
+        approvalUrl: review.htmlUrl,
       })
       break
     }
