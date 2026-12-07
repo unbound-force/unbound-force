@@ -20,6 +20,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   driver pin moves to `90b84fad` (eval-infra#11), which adds
   `score` and `check-key`. (Spec:
   specs/037-review-council-evals/spec.md)
+- review-council-evals variants: `.eval/profiles/` holds the
+  `baseline` and `reviewers-t07` variants, and `.eval/run.sh`
+  adds `weakened-no-spec-check`, built at run time from the
+  current Divisor prompts with a notice to skip the spec check.
+  Profiles record each reviewer's resolved settings per run.
+  `.eval/score.sh --baseline` compares a run with pooled earlier
+  runs and flags improbable drops in a defect's hits or rises in
+  false blocks. Needs the eval-infra driver with comparison and
+  `--profiles-dir` pinned (maintainer pin bump). (Spec:
+  specs/037-review-council-evals/spec.md)
 - resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
   own prior threads when a re-review (light-check or full council)
   judges them fixed or accepts the author's rebuttal (RTH-FR-001),
