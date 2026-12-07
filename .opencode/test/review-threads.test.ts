@@ -28,8 +28,10 @@ import {
   type ReviewThreadsGhExec,
 } from "../lib/review-threads.js"
 import {
+  createFetchUnresolvedThreadCountTool,
   createFindBackstopCandidatesTool,
   createResolveAcceptedReviewThreadsTool,
+  createResolveReviewThreadTool,
 } from "../plugins/uf-workflow/index.js"
 
 // ---------------------------------------------------------------------------
@@ -166,6 +168,42 @@ function reviewsPage(reviews: Array<Record<string, unknown>>): string {
 /** A compare endpoint response. */
 function compareStatus(status: string): string {
   return JSON.stringify({ status, ahead_by: status === "ahead" ? 2 : 0, behind_by: status === "behind" ? 2 : 0 })
+}
+
+// ---------------------------------------------------------------------------
+// Stateful fake gh (write→read seam tests: the resolve mutation mutates the
+// same state the queries read)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fake gh with mutable thread state. Unlike fakeGh's scripted responses,
+ * the isResolveMutation route mutates the shared state, and the
+ * isThreadsWithAuthorQuery / isCountQuery routes derive their pages from
+ * it — proving the resolve write is visible to the reads that follow.
+ */
+function statefulGh(threads: Array<{ id: string; isResolved?: boolean; authorLogin?: string | null; comments: number[] }>): {
+  gh: ReviewThreadsGhExec
+  calls: string[][]
+} {
+  const state = threads.map((t) => ({ id: t.id, isResolved: t.isResolved ?? false, authorLogin: t.authorLogin ?? null, comments: [...t.comments] }))
+  const calls: string[][] = []
+  const gh: ReviewThreadsGhExec = (args, _cwd) => {
+    calls.push([...args])
+    if (isUserApi(args)) return JSON.stringify({ login: "uf-review-bot" })
+    if (isThreadsWithAuthorQuery(args)) return threadsWithAuthorPage(state)
+    if (isCountQuery(args)) return countPage(state.map((t) => t.isResolved))
+    if (isResolveMutation(args)) {
+      const arg = args.find((a) => a.startsWith("threadId="))
+      if (arg === undefined) throw new Error("resolve mutation missing threadId")
+      const id = arg.slice("threadId=".length)
+      const thread = state.find((t) => t.id === id)
+      if (thread === undefined) throw new Error(`unknown thread in resolve mutation: ${id}`)
+      thread.isResolved = true
+      return resolvedThread(id)
+    }
+    throw new Error(`unexpected gh call: ${args.join(" ")}`)
+  }
+  return { gh, calls }
 }
 
 // ---------------------------------------------------------------------------
@@ -798,6 +836,94 @@ describe("createResolveAcceptedReviewThreadsTool (handler)", () => {
     })
     expect(result.status).toBe("error")
     expect(result.code).toBe("invalid_input")
+  })
+
+  it("round-trips a write→read seam: the resolve mutation updates the state the count query reads", async () => {
+    const { gh } = statefulGh([
+      { id: "PRRT_B", authorLogin: "uf-review-bot", comments: [11] },
+      { id: "PRRT_C", authorLogin: "octo", comments: [12] },
+    ])
+    const result = await executeTool(createResolveAcceptedReviewThreadsTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      repo: REPO,
+      pr_number: PR,
+      prior_review_author: "uf-review-bot",
+      accepted_comment_ids: [11],
+    })
+    expect(result.status).toBe("ok")
+    const data = result.data as { resolved: number; unresolved_threads: number }
+    expect(data.resolved).toBe(1)
+    // Two threads were unresolved before the mutation; the count query
+    // reads the SAME state the mutation wrote, so it reports one left.
+    expect(data.unresolved_threads).toBe(1)
+  })
+})
+
+describe("createFetchUnresolvedThreadCountTool (handler)", () => {
+  it("returns the global unresolved count", async () => {
+    const { gh } = fakeGh([{ match: isCountQuery, responses: [countPage([false, true, false])] }])
+    const result = await executeTool(createFetchUnresolvedThreadCountTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      repo: REPO,
+      pr_number: PR,
+    })
+    expect(result.status).toBe("ok")
+    const data = result.data as { count: number }
+    expect(data.count).toBe(2)
+  })
+
+  it("returns count unknown with a warning when the fetch fails (fail-closed)", async () => {
+    const { gh } = fakeGh([{ match: isCountQuery, responses: [{ error: ghError("HTTP 502 Bad Gateway") }] }])
+    const result = await executeTool(createFetchUnresolvedThreadCountTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      repo: REPO,
+      pr_number: PR,
+    })
+    expect(result.status).toBe("ok")
+    const data = result.data as { count: string; warning: string }
+    expect(data.count).toBe("unknown")
+    expect(data.warning).toBe("thread count fetch failed")
+  })
+
+  it("rejects an invalid input with the invalid_input envelope", async () => {
+    const { gh, calls } = fakeGh([])
+    const result = await executeTool(createFetchUnresolvedThreadCountTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      repo: "",
+      pr_number: PR,
+    })
+    expect(result.status).toBe("error")
+    expect(result.code).toBe("invalid_input")
+    expect(calls.length).toBe(0)
+  })
+})
+
+describe("createResolveReviewThreadTool (handler)", () => {
+  it("rejects an invalid thread ID with the invalid_input envelope", async () => {
+    const { gh, calls } = fakeGh([])
+    const result = await executeTool(createResolveReviewThreadTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      thread_id: "not-a-prrt-id",
+    })
+    expect(result.status).toBe("error")
+    expect(result.code).toBe("invalid_input")
+    expect(calls.length).toBe(0)
+  })
+
+  it("treats a 404 as a no-op success", async () => {
+    const { gh } = fakeGh([{ match: isResolveMutation, responses: [{ error: ghError("HTTP 404: Not Found") }] }])
+    const result = await executeTool(createResolveReviewThreadTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      thread_id: "PRRT_missing",
+    })
+    expect(result.status).toBe("ok")
+    const data = result.data as { ok: boolean; noop: boolean; warning: string | null }
+    expect(data).toEqual({ ok: true, noop: true, warning: null })
+  })
+
+  it("resolves a thread and reports the deterministic result", async () => {
+    const { gh, calls } = fakeGh([{ match: isResolveMutation, responses: [resolvedThread("PRRT_ok")] }])
+    const result = await executeTool(createResolveReviewThreadTool({ gh, cwd: "/tmp/uf-review-threads-test" }), {
+      thread_id: "PRRT_ok",
+    })
+    expect(result.status).toBe("ok")
+    const data = result.data as { ok: boolean; noop: boolean; warning: string | null }
+    expect(data).toEqual({ ok: true, noop: false, warning: null })
+    expect(calls.filter(isResolveMutation).length).toBe(1)
   })
 })
 
