@@ -15,8 +15,7 @@
         "internal/gateway",
         "internal/homebrew",
         "internal/sandbox",
-        "internal/setup",
-        "internal/reviewthreads"
+        "internal/setup"
       ]
     },
     "artifact": {

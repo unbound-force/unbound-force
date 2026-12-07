@@ -29,8 +29,8 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (RTH-FR-002); both commands now report global unresolved thread
   count `Unresolved threads (all): N|unknown` (RTH-FR-003) and
   respect the human-thread guard (RTH-FR-004). Deterministic
-  logic extracted to `internal/reviewthreads` (Go) and
-  `.opencode/lib/review-threads.ts` (TS). Docs tracked in #1400.
+  logic extracted to `.opencode/lib/review-threads.ts` (TS, the
+  single runtime path). Docs tracked in #1400.
   (Fixes: #1399)
 - warn-stale-agent-model-pins: `uf init` and `uf doctor` now
   warn when a user-owned `.opencode/agents/*.md` file pins a
