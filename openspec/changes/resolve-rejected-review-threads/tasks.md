@@ -86,9 +86,9 @@
   Primary files:
   `.opencode/commands/uf.review-pr.md`,
   `.opencode/commands/uf.address-feedback.md`;
-  if a new helper is extracted it lives at
-  `internal/reviewthreads/resolve.go` (single
-  path) and is shared by both light-check and
+  the extracted helper lives at
+  `.opencode/lib/review-threads.ts` (single
+  TS runtime path) and is shared by both light-check and
   council paths (DRY).
 
 - [x] 3.2 Add seam-verification for the prose-to-
@@ -147,3 +147,17 @@
   `.opencode/commands/uf.review-pr.md` /
   `uf.address-feedback.md` help text. Files:
   `AGENTS.md`, `docs/` if applicable.
+
+## 5. Test authoring
+
+- [x] 5.1 Add `.opencode/test/review-threads.test.ts`
+  vitest suite covering the lib's pure helpers, the gh
+  orchestration with injected fake executors, and the
+  tool handlers (`resolve_accepted_review_threads`,
+  `find_backstop_candidates`).
+
+- [x] 5.2 Add per-tool registration locks for the
+  review-thread tools (`resolve_accepted_review_threads`,
+  `fetch_unresolved_thread_count`, `resolve_review_thread`,
+  `find_backstop_candidates`) in
+  `.opencode/test/registration-surface.test.ts`.

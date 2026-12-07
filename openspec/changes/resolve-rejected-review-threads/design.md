@@ -140,3 +140,21 @@ author explicitly chooses to resolve.
   threads outside the reviewer's findings. This is
   intentional: it makes the gh-hud blocker
   visible.
+
+## Coverage Strategy
+
+- Unit: the pure functions in
+  `.opencode/lib/review-threads.ts` (ID validation,
+  404/422 no-op error classification, the fail-closed
+  human-thread guard, ownership, approval-after-reply,
+  unresolved counting) plus per-tool registration locks
+  for the four review-thread tools in
+  `.opencode/test/registration-surface.test.ts`.
+- Integration: `resolveAcceptedThreads` and the tool
+  handlers (`resolve_accepted_review_threads`,
+  `find_backstop_candidates`) with injected fake gh
+  executors in `.opencode/test/review-threads.test.ts`.
+- End-to-end: the manual replays in tasks 4.1-4.9.
+- Targets: the plugin suite's 94% statement coverage
+  floor holds with the new suite; the human-thread guard
+  and the parsing paths are branch-covered.
