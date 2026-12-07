@@ -23,12 +23,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
 - resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
   own prior threads when a re-review (light-check or full council)
   judges them fixed or accepts the author's rebuttal (RTH-FR-001),
-  with 404/422 no-op, human-thread guard, and ownership validation;
+  with 404/422 no-op and ownership-bounded consent
+  (the operator's re-review acceptance resolves only
+  threads the operator authored);
   `uf.address-feedback` gains a backstop that surfaces Reject/Ask
   threads where the same reviewer later Approved after the reply
   (RTH-FR-002); both commands now report global unresolved thread
   count `Unresolved threads (all): N|unknown` (RTH-FR-003) and
-  respect the human-thread guard (RTH-FR-004). Deterministic
+  bound resolution to the operator's own threads
+  (RTH-FR-004). Deterministic
   logic extracted to `.opencode/lib/review-threads.ts` (TS, the
   single runtime path). Docs tracked in #1400.
   (Fixes: #1399)

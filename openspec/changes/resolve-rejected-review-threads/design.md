@@ -112,19 +112,24 @@ tool that already resolves threads via
 small tool with tests rather than reconstructing
 output from prose.
 
-### D6: Human threads require explicit author consent
+### D6: Non-operator threads require explicit author consent
 
-Neither command auto-resolves a thread whose
-review was opened by a human reviewer. Human
-threads are offered for resolution only when the
-author explicitly chooses to resolve.
+Neither command auto-resolves a thread authored by
+anyone other than the authenticated operator (the
+ownership check bounds resolution to the operator's
+own threads, and the operator's re-review
+acceptance is the author's consent for those).
+Reviewer-authored threads are offered for
+resolution only when the author explicitly chooses
+to resolve.
 
 ## Risks / Trade-offs
 
 - **Resolving too eagerly** — Mitigated by scoping
   to threads the reviewing account owns and to
-  findings the reviewer explicitly accepted. Human
-  threads require the author's Offer/Accept gate.
+  findings the reviewer explicitly accepted.
+  Reviewer-authored threads require the author's
+  Offer/Accept gate.
 
 - **API rate or permission failures** — Thread
   resolution of an already-resolved or deleted
@@ -145,9 +150,9 @@ author explicitly chooses to resolve.
 
 - Unit: the pure functions in
   `.opencode/lib/review-threads.ts` (ID validation,
-  404/422 no-op error classification, the fail-closed
-  human-thread guard, ownership, approval-after-reply,
-  unresolved counting) plus per-tool registration locks
+  404/422 no-op error classification, ownership-bounded
+  consent, approval-after-reply, unresolved counting)
+  plus per-tool registration locks
   for the four review-thread tools in
   `.opencode/test/registration-surface.test.ts`.
 - Integration: `resolveAcceptedThreads` and the tool
@@ -156,5 +161,5 @@ author explicitly chooses to resolve.
   executors in `.opencode/test/review-threads.test.ts`.
 - End-to-end: the manual replays in tasks 4.1-4.9.
 - Targets: the plugin suite's 94% statement coverage
-  floor holds with the new suite; the human-thread guard
-  and the parsing paths are branch-covered.
+  floor holds with the new suite; ownership-bounded
+  consent and the parsing paths are branch-covered.

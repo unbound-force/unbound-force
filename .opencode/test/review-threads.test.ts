@@ -17,7 +17,6 @@ import {
   fetchUnresolvedThreadCount,
   findBackstopCandidates,
   headContainsCommit,
-  isHumanThread,
   isNoOpResolveError,
   resolveAcceptedThreads,
   resolveReviewThread,
@@ -98,8 +97,7 @@ function threadsWithAuthorPage(
   nodes: Array<{
     id: string
     isResolved?: boolean
-    authorLogin?: string
-    authorType?: string | null
+    authorLogin?: string | null
     comments: number[]
   }>,
   next: string | null = null,
@@ -113,7 +111,7 @@ function threadsWithAuthorPage(
             nodes: nodes.map((node) => ({
               id: node.id,
               isResolved: node.isResolved ?? false,
-              author: node.authorType === null ? null : { login: node.authorLogin ?? "uf-review-bot", __typename: node.authorType ?? "Bot" },
+              author: node.authorLogin === null ? null : { login: node.authorLogin ?? "uf-review-bot" },
               comments: { nodes: node.comments.map((databaseId) => ({ databaseId })) },
             })),
           },
@@ -264,43 +262,6 @@ describe("isNoOpResolveError", () => {
 })
 
 // ---------------------------------------------------------------------------
-// Human-thread guard (fail-closed, RTH-FR-004)
-// ---------------------------------------------------------------------------
-
-describe("isHumanThread (fail-closed)", () => {
-  it("classifies a Bot author type as automation", () => {
-    expect(isHumanThread("Bot", "uf-review-bot", [])).toBe(false)
-  })
-
-  it("classifies an allowlisted login as automation, case-insensitively", () => {
-    expect(isHumanThread("User", "UF-Review-Bot", ["uf-review-bot"])).toBe(false)
-  })
-
-  it("classifies a [bot]-suffixed login as automation", () => {
-    expect(isHumanThread("User", "github-actions[bot]", [])).toBe(false)
-  })
-
-  it("classifies a User author as human", () => {
-    expect(isHumanThread("User", "octocat", [])).toBe(true)
-  })
-
-  it("classifies an EMPTY author type as human (fail-closed)", () => {
-    // The parser emits "" whenever GitHub omits __typename/type: the
-    // ambiguous case must route to the consent path, not automation.
-    expect(isHumanThread("", "ghost-login", [])).toBe(true)
-  })
-
-  it("classifies an unexpected author type as human (fail-closed)", () => {
-    expect(isHumanThread("Organization", "acme", [])).toBe(true)
-    expect(isHumanThread("Mannequin", "deleted-user", [])).toBe(true)
-  })
-
-  it("classifies an empty login with no allowlist entry as human", () => {
-    expect(isHumanThread("User", "", [])).toBe(true)
-  })
-})
-
-// ---------------------------------------------------------------------------
 // Ownership
 // ---------------------------------------------------------------------------
 
@@ -369,8 +330,8 @@ describe("fetchReviewThreadsWithAuthor", () => {
       {
         match: isThreadsWithAuthorQuery,
         responses: [
-          threadsWithAuthorPage([{ id: "PRRT_A", authorLogin: "uf-review-bot", authorType: "Bot", comments: [11, 12] }], "cursor-1"),
-          threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "octo", authorType: "User", comments: [13] }]),
+          threadsWithAuthorPage([{ id: "PRRT_A", authorLogin: "uf-review-bot", comments: [11, 12] }], "cursor-1"),
+          threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "octo", comments: [13] }]),
         ],
       },
     ])
@@ -380,18 +341,16 @@ describe("fetchReviewThreadsWithAuthor", () => {
     expect(threads.get(12)?.id).toBe("PRRT_A")
     expect(threads.get(13)?.id).toBe("PRRT_B")
     expect(threads.get(13)?.authorLogin).toBe("octo")
-    expect(threads.get(13)?.authorType).toBe("User")
     // The second page carried the first page's end cursor.
     expect(calls[1]).toContain("cursor=cursor-1")
   })
 
-  it("defaults a missing author to empty login and type (parser ambiguity)", () => {
+  it("defaults a missing author to an empty login", () => {
     const { gh } = fakeGh([
-      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_A", authorType: null, comments: [11] }])] },
+      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_A", authorLogin: null, comments: [11] }])] },
     ])
     const threads = fetchReviewThreadsWithAuthor(depsFor(gh), REPO, PR)
     expect(threads.get(11)?.authorLogin).toBe("")
-    expect(threads.get(11)?.authorType).toBe("")
   })
 
   it("throws on a malformed payload", () => {
@@ -493,38 +452,39 @@ describe("resolveReviewThread", () => {
 // ---------------------------------------------------------------------------
 
 describe("resolveAcceptedThreads", () => {
-  it("skips a human thread with a consent warning (RTH-FR-004)", () => {
+  it("resolves a self-owned human-authored thread on the operator's own acceptance (consent derives from ownership, RTH-FR-004)", () => {
     const { gh, calls } = fakeGh([
       {
         match: isThreadsWithAuthorQuery,
-        responses: [threadsWithAuthorPage([{ id: "PRRT_H", authorLogin: "octo", authorType: "User", comments: [11] }])],
+        responses: [threadsWithAuthorPage([{ id: "PRRT_H", authorLogin: "octo", comments: [11] }])],
       },
+      { match: isResolveMutation, responses: [resolvedThread("PRRT_H")] },
     ])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "octo", "octo", [11], [])
-    expect(result.resolved).toBe(0)
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "octo", "octo", [11])
+    expect(result.resolved).toBe(1)
     expect(result.noop).toBe(0)
-    expect(result.warnings.some((w) => w.includes("opened by human reviewer octo") && w.includes("requires author consent"))).toBe(true)
-    expect(calls.filter(isResolveMutation).length).toBe(0)
+    expect(result.warnings).toEqual([])
+    expect(calls.filter(isResolveMutation).length).toBe(1)
   })
 
   it("skips a thread on an ownership mismatch", () => {
     const { gh } = fakeGh([
       {
         match: isThreadsWithAuthorQuery,
-        responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", authorType: "Bot", comments: [11] }])],
+        responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", comments: [11] }])],
       },
     ])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "someone-else", "uf-review-bot", [11], [])
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "someone-else", "uf-review-bot", [11])
     expect(result.resolved).toBe(0)
     expect(result.warnings.some((w) => w.includes("does not own thread author"))).toBe(true)
   })
 
-  it("resolves an accepted comment on an automation-owned thread", () => {
+  it("resolves an accepted comment on a thread the operator authored", () => {
     const { gh } = fakeGh([
-      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", authorType: "Bot", comments: [11] }])] },
+      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", comments: [11] }])] },
       { match: isResolveMutation, responses: [resolvedThread("PRRT_B")] },
     ])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11], [])
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11])
     expect(result.resolved).toBe(1)
     expect(result.noop).toBe(0)
     expect(result.warnings).toEqual([])
@@ -533,9 +493,9 @@ describe("resolveAcceptedThreads", () => {
 
   it("counts an already-resolved thread as a no-op without mutating", () => {
     const { gh, calls } = fakeGh([
-      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", isResolved: true, authorLogin: "uf-review-bot", authorType: "Bot", comments: [11] }])] },
+      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", isResolved: true, authorLogin: "uf-review-bot", comments: [11] }])] },
     ])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11], [])
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11])
     expect(result.resolved).toBe(0)
     expect(result.noop).toBe(1)
     expect(calls.filter(isResolveMutation).length).toBe(0)
@@ -543,13 +503,13 @@ describe("resolveAcceptedThreads", () => {
 
   it("warns when no thread contains an accepted comment", () => {
     const { gh } = fakeGh([{ match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([])] }])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [99], [])
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [99])
     expect(result.warnings.some((w) => w.includes("no review thread contains comment 99"))).toBe(true)
   })
 
   it("fails closed with unknownCount when the thread-state fetch fails", () => {
     const { gh } = fakeGh([{ match: isThreadsWithAuthorQuery, responses: [{ error: ghError("HTTP 502 Bad Gateway") }] }])
-    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11], [])
+    const result = resolveAcceptedThreads(depsFor(gh), REPO, PR, "uf-review-bot", "uf-review-bot", [11])
     expect(result.resolved).toBe(0)
     expect(result.unknownCount).toBe(true)
     expect(result.warnings.some((w) => w.includes("thread-state fetch failed"))).toBe(true)
@@ -775,7 +735,7 @@ describe("createResolveAcceptedReviewThreadsTool (handler)", () => {
   it("derives the authenticated user itself, resolves, and returns the global unresolved count", async () => {
     const { gh, calls } = fakeGh([
       { match: isUserApi, responses: [JSON.stringify({ login: "uf-review-bot" })] },
-      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", authorType: "Bot", comments: [11] }])] },
+      { match: isThreadsWithAuthorQuery, responses: [threadsWithAuthorPage([{ id: "PRRT_B", authorLogin: "uf-review-bot", comments: [11] }])] },
       { match: isResolveMutation, responses: [resolvedThread("PRRT_B")] },
       { match: isCountQuery, responses: [countPage([false, true])] },
     ])
@@ -784,7 +744,6 @@ describe("createResolveAcceptedReviewThreadsTool (handler)", () => {
       pr_number: PR,
       prior_review_author: "uf-review-bot",
       accepted_comment_ids: [11],
-      automation_allowlist: [],
     })
     expect(result.status).toBe("ok")
     const data = result.data as { resolved: number; noop: number; warnings: string[]; unresolved_threads: number }
@@ -807,7 +766,6 @@ describe("createResolveAcceptedReviewThreadsTool (handler)", () => {
       pr_number: PR,
       prior_review_author: "uf-review-bot",
       accepted_comment_ids: [],
-      automation_allowlist: [],
     })
     expect(result.status).toBe("ok")
     const data = result.data as { unresolved_threads: number | null }
@@ -823,7 +781,6 @@ describe("createResolveAcceptedReviewThreadsTool (handler)", () => {
       pr_number: PR,
       prior_review_author: "uf-review-bot",
       accepted_comment_ids: [11],
-      automation_allowlist: [],
     })
     expect(result.status).toBe("error")
     expect(result.code).toBe("AUTH_USER_LOOKUP_FAILED")

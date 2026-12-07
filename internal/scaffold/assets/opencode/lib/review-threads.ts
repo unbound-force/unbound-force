@@ -5,7 +5,7 @@
  * This module is the single deterministic runtime path for the
  * capability (tasks.md 3.1): the allowlist validation
  * (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$`), 404/422 no-op handling,
- * human-thread guard, ownership verification, and same-reviewer
+ * ownership-bounded consent, and same-reviewer
  * approval filtering live here and nowhere else, so constitution
  * principle VI (Deterministic Execution) is satisfied.
  *
@@ -15,6 +15,13 @@
  *     Default).
  *   - Thread-state fetch failures are fail-closed: no thread is resolved
  *     silently and a warning is emitted (RTH-FR-001).
+ *   - Consent derives from ownership (RTH-FR-004): the ownership check
+ *     requires the authenticated operator to be both the thread author
+ *     and the prior review author, so every thread resolved here is the
+ *     operator's own, and the operator's re-review acceptance IS the
+ *     author's explicit consent. Threads authored by anyone else fail
+ *     the check, stay open, and route to the uf.address-feedback
+ *     backstop's interactive confirmation gate.
  *   - Global unresolved count is fetched from the same `reviewThreads`
  *     pagination the ingest reads (RTH-FR-003); fetch failure is `unknown`.
  */
@@ -48,7 +55,6 @@ export interface ReviewThreadWithAuthor {
   readonly id: string
   readonly isResolved: boolean
   readonly authorLogin: string
-  readonly authorType: string
   readonly commentIds: readonly number[]
 }
 
@@ -77,7 +83,7 @@ export const REVIEW_THREADS_WITH_AUTHOR_QUERY =
   "query($owner: String!, $name: String!, $number: Int!, $cursor: String) " +
   "{ repository(owner: $owner, name: $name) { pullRequest(number: $number) " +
   "{ reviewThreads(first: 100, after: $cursor) { pageInfo { hasNextPage endCursor } " +
-  "nodes { id isResolved author { login __typename } comments(first: 100) { nodes { databaseId } } } } } } }"
+  "nodes { id isResolved author { login } comments(first: 100) { nodes { databaseId } } } } } } }"
 
 /** Simple thread-state query for global count (same shape, author optional). */
 export const REVIEW_THREADS_QUERY =
@@ -118,23 +124,6 @@ export function isNoOpResolveError(statusCode: number | null, message: string): 
     lower.includes("already_resolved") ||
     lower.includes("thread not found")
   )
-}
-
-/**
- * Whether a review thread was opened by a human reviewer (RTH-FR-004).
- * Fail-closed: the ONLY automation classifications are author type
- * `Bot`, a login in the automation allowlist (case-insensitive), or a
- * login ending in `[bot]`. Everything else — `User`, empty, unknown,
- * or unexpected author types, and a missing author — is human, so the
- * thread routes to the consent path and is never auto-resolved.
- */
-export function isHumanThread(authorType: string, authorLogin: string, automationAllowlist: readonly string[]): boolean {
-  if (authorType === "Bot") return false
-  for (const allowed of automationAllowlist) {
-    if (authorLogin.toLowerCase() === allowed.toLowerCase()) return false
-  }
-  if (authorLogin.toLowerCase().endsWith("[bot]")) return false
-  return true
 }
 
 /**
@@ -209,7 +198,7 @@ function classifyGhError(err: unknown): { code: string; message: string; retryab
 
 /** Parse one reviewThreads page with author, failing closed on unexpected shape. */
 function parseThreadPageWithAuthor(output: string): {
-  nodes: Array<{ id: string; isResolved: boolean; authorLogin: string; authorType: string; commentIds: number[] }>
+  nodes: Array<{ id: string; isResolved: boolean; authorLogin: string; commentIds: number[] }>
   hasNextPage: boolean
   endCursor: string | null
 } {
@@ -226,13 +215,11 @@ function parseThreadPageWithAuthor(output: string): {
     if (!isPlainObject(node) || typeof node.id !== "string" || typeof node.isResolved !== "boolean") throw malformed()
     const author = isPlainObject(node.author) ? node.author : {}
     const authorLogin = typeof author.login === "string" ? author.login : ""
-    // GitHub returns __typename for type (User vs Bot) when queried as author { __typename }
-    const authorType = typeof author.__typename === "string" ? author.__typename : typeof (author as Record<string, unknown>).type === "string" ? (author as Record<string, unknown>).type as string : ""
     const comments = dig(node, ["comments", "nodes"])
     const commentIds = Array.isArray(comments)
       ? comments.map((c: unknown) => (isPlainObject(c) ? c.databaseId : undefined)).filter((id): id is number => typeof id === "number")
       : []
-    return { id: node.id, isResolved: node.isResolved, authorLogin, authorType, commentIds }
+    return { id: node.id, isResolved: node.isResolved, authorLogin, commentIds }
   })
   const hasNextPage = connection.pageInfo.hasNextPage === true
   const endCursor = typeof connection.pageInfo.endCursor === "string" ? connection.pageInfo.endCursor : null
@@ -279,7 +266,7 @@ export function fetchReviewThreadsWithAuthor(deps: ReviewThreadsDeps, repo: stri
     const pageData = parseThreadPageWithAuthor(output)
     for (const node of pageData.nodes) {
       for (const commentId of node.commentIds) {
-        threads.set(commentId, { id: node.id, isResolved: node.isResolved, authorLogin: node.authorLogin, authorType: node.authorType, commentIds: node.commentIds })
+        threads.set(commentId, { id: node.id, isResolved: node.isResolved, authorLogin: node.authorLogin, commentIds: node.commentIds })
       }
     }
     if (!pageData.hasNextPage || pageData.endCursor === null) return threads
@@ -471,7 +458,16 @@ function safeJson(text: string): unknown {
 /**
  * Resolve all prior threads the re-review now judges resolved (RTH-FR-001).
  * Pure orchestration over the deterministic primitives above: validate,
- * ownership-check, human-guard, then resolve. Never throws; collects warnings.
+ * ownership-check, then resolve. Never throws; collects warnings.
+ *
+ * Consent derives from ownership (RTH-FR-004): the ownership check
+ * requires the authenticated operator to be both the thread author and
+ * the prior review author, so every thread resolved here is the
+ * operator's own, and the operator's re-review acceptance IS the
+ * author's explicit consent. Threads authored by anyone else —
+ * including every human reviewer's — fail the ownership check, stay
+ * open, and route to the uf.address-feedback backstop's interactive
+ * confirmation gate.
  */
 export function resolveAcceptedThreads(
   deps: ReviewThreadsDeps,
@@ -480,7 +476,6 @@ export function resolveAcceptedThreads(
   authenticatedUser: string,
   priorReviewAuthor: string,
   acceptedCommentIds: readonly number[],
-  automationAllowlist: readonly string[],
 ): { resolved: number; noop: number; warnings: string[]; unknownCount: boolean } {
   const warnings: string[] = []
   let resolved = 0
@@ -501,10 +496,6 @@ export function resolveAcceptedThreads(
     }
     if (thread.isResolved) {
       noop++
-      continue
-    }
-    if (isHumanThread(thread.authorType, thread.authorLogin, automationAllowlist)) {
-      warnings.push(`thread ${thread.id} opened by human reviewer ${thread.authorLogin} — leaving open (requires author consent)`)
       continue
     }
     const ownership = canResolveThread(authenticatedUser, thread.authorLogin, priorReviewAuthor)

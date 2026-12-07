@@ -496,7 +496,7 @@ describe("registration surface: review-thread-handoff tools (RTH seam, issue #13
     expect(
       [...declaredParameterKeys(toolDef as RegisteredTool)].sort(),
       "resolve_accepted_review_threads must declare exactly the collapsed parameter set — it derives the authenticated user itself and returns the unresolved count on its result (DE-005)",
-    ).toEqual(["accepted_comment_ids", "automation_allowlist", "pr_number", "prior_review_author", "repo"])
+    ).toEqual(["accepted_comment_ids", "pr_number", "prior_review_author", "repo"])
   })
 
   it("registers fetch_unresolved_thread_count", () => {
