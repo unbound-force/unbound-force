@@ -1355,40 +1355,43 @@ where the *same* reviewer later Approved the PR after that rebuttal
 belong to another reviewer.
 
 1. **Collect candidates deterministically** (no judgment prose):
-   - For each item whose `decision` is `reject` or `ask` and whose
-     reply was posted in Section 4.6 (`replies_result` contains its
-     `comment_id` with no error), record its `comment_id`,
-     `threadId` (from the `reviewThreads` lookup the tool already
-     cached), `reviewAuthor` (thread author), and
-     `replyCreatedAt` (the `created_at` of the posted reply, from
-     `gh api` when available, else the item's timestamp).
-   - Fetch every review on the PR once:
-     `gh api repos/{owner}/{repo}/pulls/{pr_number}/reviews --paginate`
-     (argument array, no shell). Keep each review's `state`,
-     `author.login`, `submitted_at`, `commit_id`, and `html_url`.
-     A review is `APPROVED` only when `state == "APPROVED"`
-     (not `DISMISSED`, not `COMMENTED`, not `CHANGES_REQUESTED`).
-     A review whose PR head moved after it (head is not a descendant
-     of `review.commit_id` per the same ancestor check
-     `resolve_review_mode` uses — `git merge-base --is-ancestor`
-     style via `gh api repos/{owner}/{repo}/compare/...`) is
-     treated as not `APPROVED` (dismissed after new commits).
-   - A candidate exists when, for the same `reviewAuthor ==
-     threadAuthor` (case-insensitive), there is an `APPROVED`
-     review with `submitted_at > replyCreatedAt`. Only same-reviewer
-     approvals count; a different reviewer's approval is not
-     surfaced as informational and never resolves the thread.
-  - Validation and ownership mirror Section 4.6 and Step 3.12:
-    the GraphQL thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and
-    the REST numeric ID `^[0-9]+$` before any shell/gh call; the
-    authenticated user (`gh api user --jq .login`) must equal
-    `thread.author.login` and `threadAuthor` (the prior review
-    author recorded in the candidate, same as `reviewAuthor`);
-    a human
-     thread (`author.type == User && login not in automation
-     allowlist`, `author.type` vs `Bot` per RTH-FR-004) still
-     requires explicit author consent — the gate never auto-resolves
-     it.
+   call `find_backstop_candidates` once with
+   `{repo: "<owner/repo>", pr_number: <PR_NUMBER>,
+     thread_candidates: [...]}` — one entry per item whose
+   `decision` is `reject` or `ask` and whose reply was posted in
+   Section 4.6 (`replies_result` contains its `comment_id` with no
+   error): `{comment_id, thread_id, reviewer_login,
+   reply_created_at}` (the thread's GraphQL node ID from the
+   `reviewThreads` lookup, the thread author — the reviewer whose
+   finding was rebutted — and the `created_at` of the posted
+   reply, from `gh api` when available, else the item's
+   timestamp). The tool owns the whole deterministic collection:
+   it fetches the PR head and every review on the PR across pages
+   (keeping `state`, `author.login`, `submitted_at`, `commit_id`,
+   and `html_url`), counts a review as `APPROVED` only when
+   `state == "APPROVED"` (not `DISMISSED`, not `COMMENTED`, not
+   `CHANGES_REQUESTED`), drops reviews whose commit the PR head no
+   longer contains (the same ancestor check `resolve_review_mode`
+   uses, via
+   `gh api repos/{owner}/{repo}/compare/{head}...{commit}` — a
+   review the head moved past was superseded, dismissed after new
+   commits), and returns the same-reviewer candidates:
+   `reviewAuthor == threadAuthor` (case-insensitive) with
+   `submitted_at > replyCreatedAt` (strictly after), each carrying
+   the reviewer's real approval URL. Only same-reviewer approvals
+   count; a different reviewer's approval is not surfaced as
+   informational and never resolves the thread. On an error
+   envelope, record the warning and skip the backstop
+   (fail-closed: no thread is resolved silently).
+   - Validation mirrors Section 4.6 and Step 3.12: the GraphQL
+     thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and the REST
+     numeric ID `^[0-9]+$` before any shell/gh call. Same-reviewer
+     matching is case-insensitive (`reviewAuthor == threadAuthor`).
+     A human thread still requires explicit author consent — the
+     gate never auto-resolves it (RTH-FR-004: automation is only a
+     `Bot` author type, an allowlisted login, or a `[bot]`-suffixed
+     login; everything else, including empty or unknown author
+     types, is human).
 
 2. **Surface and gate**: For each candidate, print one
    informational line (never a verdict change):
@@ -1403,7 +1406,7 @@ belong to another reviewer.
 
 3. **Resolve on confirmation**: When the author chooses "Yes" for a
    thread, call `resolve_review_thread` with
-   `{thread_id: "<validated PRRT_>"} }`. The tool validates the ID
+   `{thread_id: "<validated PRRT_>"}`. The tool validates the ID
    again, treats `404`/`422` as a no-op, and surfaces other codes as
    warnings that do not change the triage verdict. A successful
    resolve is reported as `Resolved thread <id> (backstop)`.

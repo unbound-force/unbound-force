@@ -464,38 +464,45 @@ followed.
      council confirms it before anything is posted.
    - Otherwise: **APPROVE**.
 
-4. **Thread resolution (RTH-FR-001, RTH-FR-004)**: After the verdict
-   is recorded, resolve the prior review threads the light check now
-   marks fixed or whose rebuttal was accepted. This step is a
-   deterministic chain — no judgment prose — and MUST use tools:
-   a. **Fetch thread state** before resolving: call
-      `resolve_accepted_review_threads` is not used directly (it
-      combines fetch+resolve); instead the deterministic chain is:
-      - First, obtain the authenticated gh user once:
-        `gh api user --jq .login` (argument array, no shell).
-        Record it as `AUTH_USER`.
-      - Collect the comment IDs of prior findings now marked
-        `RESOLVED` (fixed or rebuttal accepted) as
-        `ACCEPTED_COMMENT_IDS`. `OPEN` findings leave their threads
-        open.
-      - Call `resolve_accepted_review_threads` with:
-        `{repo: "<owner/repo>", pr_number: <PR_NUMBER>,
-          authenticated_user: AUTH_USER,
-          prior_review_author: <prior_review.author.login>,
-          accepted_comment_ids: ACCEPTED_COMMENT_IDS,
-          automation_allowlist: [<prior_review.author.login>]}`.
-        The tool owns the GraphQL `reviewThreads` fetch with author,
-        the RESOLVED/OPEN split, the human-thread guard
-        (`author.type == User && login not in allowlist` requires
-        explicit author consent — leave open), the ownership check
-        (`AUTH_USER == thread.author.login == prior_review.author.login`
-        — verify `gh api user` equals `thread.author.login` and the
-        prior review author before each resolve), the allowlist
-        validation (`^PRRT_[A-Za-z0-9_-]+$` for GraphQL and
-        `^[0-9]+$` for REST — enforced before any shell/gh call; a
-        failed validation is a warning that blocks the individual
-        resolution), and the `resolveReviewThread` GraphQL mutation.
-        Passing only the IDs while the tool validates is sufficient.
+4. **Thread resolution and global count (RTH-FR-001, RTH-FR-003,
+   RTH-FR-004)**: After the verdict is recorded, resolve the prior
+   review threads the light check now marks fixed or whose rebuttal
+   was accepted, and report the global unresolved-thread count. The
+   whole step is one intent-level tool call — no judgment prose —
+   and MUST use the tool:
+   a. **Resolve and count**: Collect the comment IDs of prior
+      findings now marked `RESOLVED` (fixed or rebuttal accepted)
+      as `ACCEPTED_COMMENT_IDS` — `OPEN` findings leave their
+      threads open — then call `resolve_accepted_review_threads`
+      with:
+      `{repo: "<owner/repo>", pr_number: <PR_NUMBER>,
+        prior_review_author: <prior_review.author.login>,
+        accepted_comment_ids: ACCEPTED_COMMENT_IDS,
+        automation_allowlist: [<prior_review.author.login>]}`.
+      Call it even when `ACCEPTED_COMMENT_IDS` is empty: the tool
+      still returns the global count. The tool derives the
+      authenticated gh user itself (`gh api user`) and owns the
+      whole deterministic step — the GraphQL `reviewThreads` fetch
+      with author, the RESOLVED/OPEN split, the human-thread guard
+      (fail-closed per RTH-FR-004: only a `Bot` author type, an
+      allowlisted login, or a `[bot]`-suffixed login is automation —
+      everything else, including empty or unknown author types, is
+      human, requires explicit author consent, and is left open),
+      the ownership check (the derived authenticated user equals
+      `thread.author.login` and the prior review author), the
+      allowlist validation (`^PRRT_[A-Za-z0-9_-]+$` for GraphQL and
+      `^[0-9]+$` for REST — enforced before any gh call; a failed
+      validation is a warning that blocks the individual
+      resolution), the `resolveReviewThread` GraphQL mutation, and
+      the global unresolved-thread count. The result reports
+      `resolved`, `noop`, `warnings`, and `unresolved_threads`: the
+      count of every `reviewThreads` node with `isResolved ==
+      false` across all pages from the same source the command
+      reads, or `null` when that fetch fails — the final summary
+      reports `Unresolved threads (all): N` when the count is
+      known and `Unresolved threads (all): unknown` with the fetch
+      warning when it is not. This count is global (not only this
+      agent's thread) and never changes the verdict.
    b. **Edge handling (1.3)**: An unknown shape or fetch failure is
       fail-closed: no thread is resolved silently — record a warning
       `thread-state fetch failed: <detail> — no thread resolved` and
@@ -505,22 +512,12 @@ followed.
       (already-resolved/deleted, idempotent); any other failure
       code or message is a warning that does not change the verdict.
 
-5. **Unresolved-thread count (RTH-FR-003)**: After thread resolution,
-   call `fetch_unresolved_thread_count` with
-   `{repo: "<owner/repo>", pr_number: <PR_NUMBER>}`. It counts every
-   `reviewThreads` node with `isResolved == false` across all pages
-   from the same source the command reads, never zero when the fetch
-   fails — the final summary reports `Unresolved threads (all): N`
-   when the count is known and `Unresolved threads (all): unknown`
-   with the fetch warning when it is not. This count is global
-   (not only this agent's thread) and never changes the verdict.
-
 The light check writes no dispatch artifact and stores no lessons.
 In Step 6, replace the Dispatch Provenance table with one line:
 `Light check since <PRIOR_SHORT_SHA>: <N> prior CRITICAL/HIGH
 findings resolved, <F> files and <L> lines reviewed.` Step 8 posts
 the verdict as usual. The Step 6 summary also includes the
-`Unresolved threads (all): <N|unknown>` line from item 5.
+`Unresolved threads (all): <N|unknown>` line from item 4a.
 
 ---
 
@@ -794,25 +791,28 @@ fabricated — report them as stranded, never store improvised lessons.
 
 When `REVIEW_MODE = full` and a prior review existed (Step 3.10
 returned `prior_review` non-null), apply the same deterministic
-thread-resolution chain as Step 3.12 items 4-5, but source the
+thread-resolution step as Step 3.12 item 4, but source the
 `ACCEPTED_COMMENT_IDS` from the council verdict: every prior
 `CRITICAL`/`HIGH` finding the council now marks `RESOLVED` (the
 file/line now shows the fix, or the council accepts the rebuttal).
-`OPEN` council findings leave their threads open. The chain is:
+`OPEN` council findings leave their threads open. The step is one
+intent-level tool call:
 
-1. `gh api user --jq .login` → `AUTH_USER` (argument array, no
-   shell).
-2. `resolve_accepted_review_threads` with
-   `{repo, pr_number, authenticated_user: AUTH_USER,
-     prior_review_author, accepted_comment_ids, automation_allowlist}`
-   — same human-thread guard (`author.type == User && login not in
-   allowlist` → leave open), same ownership verify
-   (`AUTH_USER == thread.author.login == prior_review.author.login`),
-   same allowlist regexes (`^PRRT_[A-Za-z0-9_-]+$` /
-   `^[0-9]+$` before any gh call), same 404/422 no-op / other-code
-   warning split (never changes verdict).
-3. `fetch_unresolved_thread_count` → global `reviewThreads` unresolved
-   count (same source; fail-closed → `unknown`).
+1. `resolve_accepted_review_threads` with
+   `{repo, pr_number, prior_review_author, accepted_comment_ids,
+     automation_allowlist}` — the tool derives the authenticated gh
+   user itself (`gh api user`) and owns the fetch/RESOLVED-OPEN
+   split, the human-thread guard (fail-closed per RTH-FR-004: only
+   a `Bot` author type, an allowlisted login, or a `[bot]`-suffixed
+   login is automation — everything else, including empty or
+   unknown author types, is human and left open), the ownership
+   verify (derived user == `thread.author.login` ==
+   `prior_review.author.login`), the same allowlist regexes
+   (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$` before any gh call), the
+   same 404/422 no-op / other-code warning split (never changes
+   verdict), and the global unresolved-thread count — the result's
+   `unresolved_threads` field (fail-closed → `null` → report
+   `unknown`).
 
 Run this step after `consolidate_dispatch` succeeds and its artifact
 has been read, before lesson storage. Any warning is presentation-only
