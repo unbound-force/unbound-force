@@ -1387,11 +1387,12 @@ belong to another reviewer.
      thread ID is validated `^PRRT_[A-Za-z0-9_-]+$` and the REST
      numeric ID `^[0-9]+$` before any shell/gh call. Same-reviewer
      matching is case-insensitive (`reviewAuthor == threadAuthor`).
-     A human thread still requires explicit author consent — the
-     gate never auto-resolves it (RTH-FR-004: automation is only a
-     `Bot` author type, an allowlisted login, or a `[bot]`-suffixed
-     login; everything else, including empty or unknown author
-     types, is human).
+     A thread authored by anyone other than the authenticated
+     operator is never auto-resolved here — resolution for a
+     reviewer-authored thread happens only when the author
+     explicitly chooses it through the interactive confirmation
+     gate (RTH-FR-004: consent derives from ownership for the
+     operator's own threads; everyone else's stay open).
 
 2. **Surface and gate**: For each candidate, print one
    informational line (never a verdict change):

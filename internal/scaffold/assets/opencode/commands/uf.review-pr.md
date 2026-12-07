@@ -477,19 +477,20 @@ followed.
       with:
       `{repo: "<owner/repo>", pr_number: <PR_NUMBER>,
         prior_review_author: <prior_review.author.login>,
-        accepted_comment_ids: ACCEPTED_COMMENT_IDS,
-        automation_allowlist: [<prior_review.author.login>]}`.
+        accepted_comment_ids: ACCEPTED_COMMENT_IDS}`.
       Call it even when `ACCEPTED_COMMENT_IDS` is empty: the tool
       still returns the global count. The tool derives the
       authenticated gh user itself (`gh api user`) and owns the
       whole deterministic step — the GraphQL `reviewThreads` fetch
-      with author, the RESOLVED/OPEN split, the human-thread guard
-      (fail-closed per RTH-FR-004: only a `Bot` author type, an
-      allowlisted login, or a `[bot]`-suffixed login is automation —
-      everything else, including empty or unknown author types, is
-      human, requires explicit author consent, and is left open),
-      the ownership check (the derived authenticated user equals
-      `thread.author.login` and the prior review author), the
+      with author, the RESOLVED/OPEN split, the ownership check
+      with ownership-bounded consent (RTH-FR-004: the derived
+      authenticated user must equal both `thread.author.login` and
+      the prior review author, so every thread the tool resolves
+      is the operator's own — the operator's re-review acceptance
+      is the author's consent; a thread authored by anyone else,
+      including every human reviewer's, fails the check, stays
+      open, and routes to the /uf.address-feedback backstop's
+      interactive confirmation gate), the
       allowlist validation (`^PRRT_[A-Za-z0-9_-]+$` for GraphQL and
       `^[0-9]+$` for REST — enforced before any gh call; a failed
       validation is a warning that blocks the individual
@@ -799,15 +800,16 @@ file/line now shows the fix, or the council accepts the rebuttal).
 intent-level tool call:
 
 1. `resolve_accepted_review_threads` with
-   `{repo, pr_number, prior_review_author, accepted_comment_ids,
-     automation_allowlist}` — the tool derives the authenticated gh
+   `{repo, pr_number, prior_review_author, accepted_comment_ids}`
+   — the tool derives the authenticated gh
    user itself (`gh api user`) and owns the fetch/RESOLVED-OPEN
-   split, the human-thread guard (fail-closed per RTH-FR-004: only
-   a `Bot` author type, an allowlisted login, or a `[bot]`-suffixed
-   login is automation — everything else, including empty or
-   unknown author types, is human and left open), the ownership
-   verify (derived user == `thread.author.login` ==
-   `prior_review.author.login`), the same allowlist regexes
+   split, the ownership verify with ownership-bounded consent
+   (RTH-FR-004: derived user == `thread.author.login` ==
+   `prior_review.author.login` — every thread the tool resolves is
+   the operator's own, and the operator's re-review acceptance is
+   the author's consent; a thread authored by anyone else fails
+   the check, stays open, and routes to the /uf.address-feedback
+   backstop's interactive confirmation gate), the same allowlist regexes
    (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$` before any gh call), the
    same 404/422 no-op / other-code warning split (never changes
    verdict), and the global unresolved-thread count — the result's

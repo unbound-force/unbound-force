@@ -21,24 +21,18 @@ finding is fixed or accepts the author's
 rebuttal.
 
 The command MUST NOT resolve a prior thread it
-still judges OPEN, and MUST NOT resolve a thread
-opened by a human reviewer unless the author has
-explicitly approved closing human threads via the
-interactive confirmation gate.
-
-A human reviewer is a GitHub review whose
-author is not the reviewing automation account;
-the command MUST check the GitHub API's
-`author.type == User` (vs `Bot`) and that the
-login does not match the automation allowlist
-(the single reviewing account that posted the
-prior council finding; logins ending in `[bot]`
-are a signal, not the definition). The resolving
-actor MUST be the reviewing account that created
-the prior thread: the command MUST verify the
-authenticated `gh` user equals both
-`thread.author.login` and the prior review author
-before resolving. Thread identifiers from external
+still judges OPEN. Consent is ownership-bounded:
+the command MUST verify the authenticated `gh`
+user equals both `thread.author.login` and the
+prior review author before resolving, and every
+thread it resolves is therefore the operator's
+own — the operator's re-review acceptance is the
+author's explicit consent. A thread authored by
+anyone other than the authenticated operator
+(including every human reviewer's) MUST NOT be
+resolved by the re-review; it stays open and MAY
+be offered only through the `uf.address-feedback`
+backstop's interactive confirmation gate. Thread identifiers from external
 PR data MUST be allowlist-validated before any
 shell or `gh` call: GraphQL node IDs MUST match
 `^PRRT_[A-Za-z0-9_-]+$` and REST numeric IDs MUST
@@ -174,14 +168,19 @@ count includes all pages, not just the first.
 - **THEN** the summary MUST report zero
   unresolved threads
 
-### Requirement: Human threads require explicit author consent
+### Requirement: Non-operator threads require explicit author consent
 
 **ID: RTH-FR-004**
 
 Neither `uf.review-pr` nor `uf.address-feedback`
-MUST auto-resolve a review thread whose review was
-opened by a human reviewer. Such a thread MAY be
-offered for resolution only when the author
+MUST auto-resolve a review thread authored by
+anyone other than the authenticated operator.
+`uf.review-pr` resolves only threads the operator
+authored (the ownership check bounds resolution),
+and the operator's re-review acceptance is the
+author's explicit consent for them.
+`uf.address-feedback` MAY offer a reviewer-authored
+thread for resolution only when the author
 explicitly chooses to resolve it through the
 interactive confirmation gate (the same
 `post_feedback_replies` confirmation that gates the
@@ -190,7 +189,8 @@ consent.
 
 #### Scenario: Human thread not auto-resolved
 
-- **GIVEN** a thread opened by a human reviewer
+- **GIVEN** a thread opened by a reviewer other
+  than the authenticated operator
 - **WHEN** a re-review approves or a backstop
   condition is met
 - **THEN** the thread MUST stay unresolved until

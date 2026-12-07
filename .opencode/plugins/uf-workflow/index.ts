@@ -4138,7 +4138,6 @@ const ResolveAcceptedThreadsInputSchema = z.object({
   pr_number: z.number().int().positive(),
   prior_review_author: z.string().min(1).describe("author login of the prior council review"),
   accepted_comment_ids: z.array(z.number().int().positive()).describe("comment IDs whose threads the re-review now marks resolved"),
-  automation_allowlist: z.array(z.string()).default([]).describe("logins of reviewing automation (RTH-FR-004 human guard)"),
 })
 
 const FetchUnresolvedCountInputSchema = z.object({
@@ -4154,7 +4153,7 @@ const ResolveOneThreadInputSchema = z.object({
 export function createResolveAcceptedReviewThreadsTool(deps: ReviewThreadsToolDeps): ReturnType<typeof tool> {
   return tool({
     description:
-      "Resolve council review threads the re-review now marks accepted (RTH-FR-001, RTH-FR-003, RTH-FR-004) in one intent-level call: derives the authenticated gh user itself (gh api user), fetches reviewThreads with author, skips RESOLVED and human threads (fail-closed per RTH-FR-004: only a Bot author type, an allowlisted login, or a [bot]-suffixed login is automation — everything else, including empty or unknown author types, is human, requires explicit author consent, and is left open), verifies the authenticated user equals thread owner and prior review author, validates GraphQL IDs ^PRRT_[A-Za-z0-9_-]+$ before gh calls, treats 404/422 as no-op (already-resolved/deleted), surfaces other failures as warnings — never changes verdict — and returns the global unresolved-thread count as unresolved_threads (N, or null when that fetch fails). Same deterministic path for light-check and council re-review.",
+      "Resolve council review threads the re-review now marks accepted (RTH-FR-001, RTH-FR-003, RTH-FR-004) in one intent-level call: derives the authenticated gh user itself (gh api user), fetches reviewThreads with author, skips RESOLVED threads, then verifies the authenticated user equals both thread owner and prior review author (ownership-bounded consent, RTH-FR-004: every thread the tool resolves is the authenticated operator's own, and the operator's re-review acceptance is the author's consent — a thread authored by anyone else fails the check, stays open, and routes to the /uf.address-feedback backstop's interactive confirmation gate), validates GraphQL IDs ^PRRT_[A-Za-z0-9_-]+$ before gh calls, treats 404/422 as no-op (already-resolved/deleted), surfaces other failures as warnings — never changes verdict — and returns the global unresolved-thread count as unresolved_threads (N, or null when that fetch fails). Same deterministic path for light-check and council re-review.",
     args: ResolveAcceptedThreadsInputSchema.shape,
     async execute(args) {
       const parsed = ResolveAcceptedThreadsInputSchema.safeParse(args)
@@ -4182,7 +4181,6 @@ export function createResolveAcceptedReviewThreadsTool(deps: ReviewThreadsToolDe
           authenticatedUser,
           data.prior_review_author,
           data.accepted_comment_ids,
-          data.automation_allowlist,
         )
         // One call completes the whole step: the global unresolved count
         // (RTH-FR-003) rides on the same result.

@@ -344,8 +344,10 @@ requirements), a re-review evaluator
 (`resolve_review_mode`) that runs a light check instead of
 the council after a small fix push, and review-thread
 handoff (resolves threads for fixed/accepted findings,
-reports global unresolved thread count, enforces
-human-thread guards and 404/422 no-op handling).
+reports global unresolved thread count, bounds thread
+resolution to the operator's own threads
+(ownership-bounded consent), and handles 404/422 as
+no-op).
 
 #### GitHub Review Lifecycle
 
