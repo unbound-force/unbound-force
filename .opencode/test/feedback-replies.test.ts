@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -183,11 +183,27 @@ function ghError(stderr: string, extra: Record<string, unknown> = {}): Error {
 
 let root: string
 
+/**
+ * Directories the current test creates outside its per-test root —
+ * symlink targets that must escape both allowed roots, and overlay
+ * roots under the parent's `.uf`. Per-test scoped like `root`
+ * (TC-005): beforeEach assigns a fresh collection and afterEach
+ * removes exactly what the surrounding test registered, so tracking
+ * never crosses a test boundary. The parent's `.uf` directory itself
+ * is deliberately left behind: it is the only state shared with
+ * parallel test files, and removing it could race their overlay
+ * roots; a checkout's own overlay path is what the refusal rule keys
+ * on, and each test's is unique and cleaned here.
+ */
+let outsideRoots: string[]
+
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "uf-feedback-test-"))
+  outsideRoots = []
 })
 
 afterEach(() => {
+  for (const dir of outsideRoots) rmSync(dir, { recursive: true, force: true })
   rmSync(root, { recursive: true, force: true })
 })
 
@@ -1127,6 +1143,34 @@ function artifactDir(): string {
   return dirname(feedbackTriageArtifactPath(root, PR, 1))
 }
 
+/**
+ * The checkout's own overlay root, derived the way production derives
+ * it (FTA-FR-004, design D1): the realpath-resolved checkout's parent
+ * joined with its own name under that parent's `.uf` directory — from
+ * the checkout layout alone, never from a symlink's own target or
+ * caller input. Created as a real directory and tracked for afterEach
+ * cleanup.
+ */
+function createOverlayRoot(): string {
+  const realCheckout = realpathSync(root)
+  const overlay = join(dirname(realCheckout), ".uf", basename(realCheckout))
+  mkdirSync(overlay, { recursive: true })
+  outsideRoots.push(overlay)
+  return overlay
+}
+
+/**
+ * A fresh directory outside both allowed roots of the current checkout
+ * — the repo root and the checkout's overlay root — for symlink
+ * targets that must stay refused: a mkdtemp sibling of the
+ * realpath-resolved root. Tracked for afterEach cleanup.
+ */
+function outsideRootsDir(prefix: string): string {
+  const dir = mkdtempSync(join(dirname(realpathSync(root)), `uf-feedback-${prefix}-`))
+  outsideRoots.push(dir)
+  return dir
+}
+
 // ---------------------------------------------------------------------------
 // write_feedback_triage_artifact — round scan
 // ---------------------------------------------------------------------------
@@ -1496,23 +1540,64 @@ describe("writeFeedbackTriageArtifact", () => {
     expect(existsSync(join(root, ".uf"))).toBe(false) // failed before any directory or file was created
   })
 
-  it("refuses a symlinked artifact directory, writing nothing", () => {
-    mkdirSync(dirname(artifactDir()), { recursive: true })
-    const target = join(root, "elsewhere")
-    mkdirSync(target)
-    symlinkSync(target, artifactDir())
-    const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
-    expect(err.code).toBe("artifact_error")
-    expect(err.message).toMatch(/refusing to write into a symlinked \.uf\/artifacts\/feedback-triage directory/)
-    expect(readdirSync(target)).toEqual([]) // nothing was written through the link
+  it("writes through an overlay-style .uf symlink into the checkout's own overlay root", () => {
+    // FTA-FR-004: overlay checkouts link `.uf` at the checkout's own
+    // overlay root (<parent-of-checkout>/.uf/<checkout-name>), derived
+    // from the checkout layout — never from the link's own target. The
+    // write must succeed and the artifact must land at its resolved
+    // location under that allowed root.
+    const overlay = createOverlayRoot()
+    symlinkSync(overlay, join(root, ".uf"))
+    const data = writeFeedbackTriageArtifact(artifactInput(), artifactDeps())
+    expect(data.round).toBe(1)
+    expect(data.path).toBe(feedbackTriageArtifactPath(root, PR, 1)) // the lexical path, through the link
+    const resolved = join(overlay, "artifacts", "feedback-triage", "pr-42-round-1.json")
+    expect(realpathSync(data.path)).toBe(resolved) // durable at its resolved location under the allowed root
+    expect(readdirSync(dirname(resolved))).toEqual(["pr-42-round-1.json"]) // no temp residue under the overlay root
+    const document = JSON.parse(readFileSync(data.path, "utf-8")) as { payload: { round: number } }
+    expect(document.payload.round).toBe(1)
   })
 
-  it("refuses a symlinked .uf parent when the linked path lacks the artifact directory, writing nothing", () => {
+  it("writes through a .uf symlink whose realpath stays inside the repository root", () => {
+    // The other half of FTA-FR-004's acceptance rule: a symlinked
+    // component contained by the repository root itself is accepted.
+    // This is the in-repo shape (join(root, "outside")) the old blanket
+    // refusal rejected — the reason the refusal tests below now target
+    // directories outside both allowed roots.
+    const target = join(root, "linked-uf")
+    mkdirSync(target)
+    symlinkSync(target, join(root, ".uf"))
+    const data = writeFeedbackTriageArtifact(artifactInput(), artifactDeps())
+    expect(data.round).toBe(1)
+    const resolved = join(realpathSync(target), "artifacts", "feedback-triage", "pr-42-round-1.json")
+    expect(realpathSync(data.path)).toBe(resolved) // the artifact is at its resolved location under the repo root
+    expect(readdirSync(dirname(resolved))).toEqual(["pr-42-round-1.json"])
+  })
+
+  it("refuses a symlinked artifact directory pointing outside both roots, writing nothing", () => {
+    // The walk covers the artifact root directory itself (FTA-FR-004,
+    // design D2), so a symlinked `.uf/artifacts/feedback-triage` whose
+    // realpath escapes both the repo root and the checkout's overlay
+    // root is refused by the parent walk before mkdir can follow it.
+    mkdirSync(dirname(artifactDir()), { recursive: true })
+    const outside = outsideRootsDir("elsewhere")
+    symlinkSync(outside, artifactDir())
+    const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
+    expect(err.code).toBe("artifact_error")
+    expect(err.message).toMatch(
+      /refusing to write through the symlinked parent .*\/\.uf\/artifacts\/feedback-triage of \.uf\/artifacts\/feedback-triage/,
+    )
+    expect(readdirSync(outside)).toEqual([]) // nothing was written through the link
+  })
+
+  it("refuses a symlinked .uf parent pointing outside both roots when the linked path lacks the artifact directory, writing nothing", () => {
     // The pre-fix gap: lstat on the resolved artifact root returned
     // ENOENT through the link, the leaf check swallowed it, and the
-    // recursive mkdir followed `.uf` out of the repository.
-    const outside = join(root, "outside")
-    mkdirSync(outside)
+    // recursive mkdir followed `.uf` out of the repository. The target
+    // must now live outside both allowed roots — the repo root and the
+    // checkout's overlay root — because FTA-FR-004 accepts a symlink
+    // whose realpath stays inside either one.
+    const outside = outsideRootsDir("outside")
     symlinkSync(outside, join(root, ".uf"))
     const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
     expect(err.code).toBe("artifact_error")
@@ -1520,12 +1605,12 @@ describe("writeFeedbackTriageArtifact", () => {
     expect(readdirSync(outside)).toEqual([]) // mkdir never followed the link
   })
 
-  it("refuses a symlinked .uf parent that already holds the artifact directory, writing nothing", () => {
+  it("refuses a symlinked .uf parent pointing outside both roots that already holds the artifact directory, writing nothing", () => {
     // The stealth variant of the same gap: lstat on the resolved
     // artifact root follows the `.uf` link and stats the leaf, so a
     // target that already contains artifacts/feedback-triage passed
     // the leaf-only checks and the write escaped the repository.
-    const outside = join(root, "outside")
+    const outside = outsideRootsDir("outside")
     mkdirSync(join(outside, "artifacts", "feedback-triage"), { recursive: true })
     symlinkSync(outside, join(root, ".uf"))
     const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
@@ -1534,10 +1619,9 @@ describe("writeFeedbackTriageArtifact", () => {
     expect(readdirSync(join(outside, "artifacts", "feedback-triage"))).toEqual([]) // nothing written through the link
   })
 
-  it("refuses a symlinked .uf/artifacts parent, writing nothing", () => {
+  it("refuses a symlinked .uf/artifacts parent pointing outside both roots, writing nothing", () => {
     mkdirSync(join(root, ".uf"))
-    const outside = join(root, "outside")
-    mkdirSync(outside)
+    const outside = outsideRootsDir("outside")
     symlinkSync(outside, join(root, ".uf", "artifacts"))
     const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
     expect(err.code).toBe("artifact_error")
@@ -1545,6 +1629,35 @@ describe("writeFeedbackTriageArtifact", () => {
       /refusing to write through the symlinked parent .*\/\.uf\/artifacts of \.uf\/artifacts\/feedback-triage/,
     )
     expect(readdirSync(outside)).toEqual([]) // the feedback-triage directory was never created through the link
+  })
+
+  it("refuses a .uf symlink to an overlay sibling of the checkout's own overlay root, writing nothing", () => {
+    // Boundary-aware containment (FTA-FR-004, design D1): the sibling
+    // `<parent>/.uf/<checkout-name>-evil` shares the overlay area but
+    // is not the checkout's own overlay root. A plain prefix match
+    // would accept it, so the boundary check — equality, or the root
+    // followed by a path separator — must refuse it even while the
+    // checkout's real overlay root exists and is allowed.
+    const overlay = createOverlayRoot()
+    const evil = `${overlay}-evil`
+    mkdirSync(evil)
+    outsideRoots.push(evil)
+    symlinkSync(evil, join(root, ".uf"))
+    const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
+    expect(err.code).toBe("artifact_error")
+    expect(err.message).toMatch(/refusing to write through the symlinked parent .*\/\.uf of \.uf\/artifacts\/feedback-triage/)
+    expect(readdirSync(evil)).toEqual([]) // nothing was written through the link
+  })
+
+  it("fails closed on a dangling .uf symlink, writing nothing", () => {
+    // FTA-FR-004: a symlinked component whose realpath cannot be
+    // resolved cannot prove containment, so the write fails closed
+    // with artifact_error instead of following the link.
+    symlinkSync(join(root, "gone"), join(root, ".uf")) // the target never exists
+    const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
+    expect(err.code).toBe("artifact_error")
+    expect(err.message).toMatch(/refusing to write through the symlinked parent .*\/\.uf of \.uf\/artifacts\/feedback-triage/)
+    expect(existsSync(join(root, "gone"))).toBe(false) // no target was created behind the dangling link
   })
 
   it("separates same-millisecond temp files with a high-entropy suffix, not pid and the clock alone", () => {
