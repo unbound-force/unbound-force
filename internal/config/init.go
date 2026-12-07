@@ -169,6 +169,15 @@ func updateExisting(existing string) (result string, added, removed []string) {
 	return result, added, removed
 }
 
+// recognizedSections returns every section name InitFile can
+// detect in an existing file: the current template's sections
+// plus retired ones, so a retired section is found and removed.
+func recognizedSections() []string {
+	all := make([]string, 0, len(knownSections)+len(retiredSections))
+	all = append(all, knownSections...)
+	return append(all, retiredSections...)
+}
+
 // detectSections finds which top-level config sections are
 // present in the content. Uses two detection strategies:
 //
@@ -194,7 +203,7 @@ func detectSections(content string) map[string]bool {
 			}
 			// Walk the token stream for MappingKey nodes.
 			// Top-level mapping keys are section names.
-			for _, known := range knownSections {
+			for _, known := range recognizedSections() {
 				if strings.Contains(content, "\n"+known+":") ||
 					strings.HasPrefix(content, known+":") {
 					found[known] = true
@@ -227,7 +236,7 @@ func lineSectionName(line string) string {
 		word := strings.Fields(rest)
 		if len(word) > 0 {
 			name := strings.ToLower(word[0])
-			for _, known := range knownSections {
+			for _, known := range recognizedSections() {
 				if name == known {
 					return known
 				}
@@ -236,7 +245,7 @@ func lineSectionName(line string) string {
 	}
 
 	// Check for commented or uncommented key at column 0.
-	for _, known := range knownSections {
+	for _, known := range recognizedSections() {
 		if trimmed == known+":" || trimmed == "# "+known+":" {
 			return known
 		}

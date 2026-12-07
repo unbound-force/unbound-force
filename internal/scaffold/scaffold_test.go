@@ -7404,9 +7404,9 @@ func TestPrintSummary_NextSteps(t *testing.T) {
 	})
 }
 
-// --- Workflow config file scaffold tests ---
+// --- .uf/config.yaml scaffold tests ---
 
-func TestInitSubTools_DoesNotCreateWorkflowConfig(t *testing.T) {
+func TestInitSubTools_DoesNotCreateConfigFile(t *testing.T) {
 	// .uf/config.yaml is no longer created by uf init.
 	// It is now created exclusively by uf config init.
 	dir := t.TempDir()
@@ -7847,7 +7847,7 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 	if err := os.MkdirAll(ufDir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
-	customContent := "workflow:\n  execution_modes:\n    define: swarm\n"
+	customContent := "sandbox:\n  runtime: podman\n"
 	if err := os.WriteFile(filepath.Join(ufDir, "config.yaml"), []byte(customContent), 0o644); err != nil {
 		t.Fatalf("write config: %v", err)
 	}

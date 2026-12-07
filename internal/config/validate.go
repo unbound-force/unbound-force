@@ -2,7 +2,11 @@
 
 package config
 
-import "fmt"
+import (
+	"fmt"
+
+	goyaml "github.com/goccy/go-yaml"
+)
 
 // Validate checks a Config for invalid field values. Returns
 // a slice of human-readable error strings, one per invalid field.
@@ -125,4 +129,32 @@ func validateDoctor(cfg DoctorConfig) []string {
 		}
 	}
 	return errs
+}
+
+// RetiredSections returns the retired top-level sections that
+// are set (uncommented) in raw config YAML, in retiredSections
+// order. Config loading ignores them like any unknown key; the
+// caller reports them as warnings, never as errors, so an older
+// config keeps validating. Unparseable YAML yields nil: parse
+// errors are reported by the caller's own Unmarshal.
+func RetiredSections(data []byte) []string {
+	var top map[string]any
+	if err := goyaml.Unmarshal(data, &top); err != nil {
+		return nil
+	}
+	var found []string
+	for _, name := range retiredSections {
+		if _, ok := top[name]; ok {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+// RetiredSectionWarning returns the warning text for a retired
+// section found by RetiredSections.
+func RetiredSectionWarning(section string) string {
+	return fmt.Sprintf(
+		"%s: section is no longer used and is ignored; run `uf config init` to remove it",
+		section)
 }

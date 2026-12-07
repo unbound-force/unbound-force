@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -199,6 +200,49 @@ func TestRunConfigValidate_ValidFile(t *testing.T) {
 	output := buf.String()
 	if !strings.Contains(output, "All checks passed") {
 		t.Errorf("expected 'All checks passed', got: %s", output)
+	}
+}
+
+func TestRunConfigValidate_RetiredWorkflowSectionWarns(t *testing.T) {
+	dir := t.TempDir()
+	ufDir := filepath.Join(dir, ".uf")
+	if err := os.MkdirAll(ufDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfgData := []byte("gateway:\n  port: 8080\nworkflow:\n  execution_modes:\n    define: swarm\n")
+	if err := os.WriteFile(filepath.Join(ufDir, "config.yaml"), cfgData, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var buf bytes.Buffer
+	if err := runConfigValidate(configValidateParams{
+		targetDir: dir, format: "text", stdout: &buf,
+	}); err != nil {
+		t.Fatalf("runConfigValidate error = %v (a retired section must warn, not fail)", err)
+	}
+	output := buf.String()
+	if !strings.Contains(output, "WARN: workflow:") || !strings.Contains(output, "ignored") {
+		t.Errorf("expected workflow warning, got: %s", output)
+	}
+	if !strings.Contains(output, "All checks passed") {
+		t.Errorf("expected 'All checks passed', got: %s", output)
+	}
+
+	buf.Reset()
+	if err := runConfigValidate(configValidateParams{
+		targetDir: dir, format: "json", stdout: &buf,
+	}); err != nil {
+		t.Fatalf("runConfigValidate (json) error = %v", err)
+	}
+	var r struct {
+		Valid    bool     `json:"valid"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &r); err != nil {
+		t.Fatalf("unmarshal json output: %v\n%s", err, buf.String())
+	}
+	if !r.Valid || len(r.Warnings) != 1 || !strings.HasPrefix(r.Warnings[0], "workflow:") {
+		t.Errorf("json result = %+v, want valid with one workflow warning", r)
 	}
 }
 
