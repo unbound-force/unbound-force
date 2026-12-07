@@ -33,3 +33,37 @@ repo compiles and its tests pass, validates every answer key, checks
 each defect's presence probe, and checks that planting fails, naming
 the defect, when its anchor is missing. See
 `specs/037-review-council-evals/quickstart.md` for adding a defect.
+
+## Variants and comparison
+
+`.eval/run.sh` passes `--profiles-dir` with the profiles in
+`.eval/profiles/` plus `weakened-no-spec-check`, which
+`.eval/lib/make-profiles.py` builds at run time from the current
+agent files: each Divisor reviewer's own prompt with a notice in front
+telling it to skip the spec-requirement check (SC-004).
+
+| Profile | What it changes |
+|---|---|
+| `baseline` | nothing; records the reviewers' resolved settings |
+| `reviewers-t07` | every Divisor reviewer at temperature 0.7 |
+| `weakened-no-spec-check` | every Divisor reviewer told to skip the spec check |
+
+Each records `^divisor-` agents' settings in `run.json`
+(`agent_settings`). `make eval-scenarios` checks every profile that
+overrides reviewers names exactly the `divisor-*` agents that exist.
+
+```bash
+.eval/run.sh --fixtures .eval/council --only '^recall-' --profiles baseline,reviewers-t07 --reps 3 --output ~/.cache/uf-eval/out/t07
+```
+
+```bash
+.eval/score.sh --in ~/.cache/uf-eval/out/t07 --out ~/.cache/uf-eval/out/t07/scores --baseline ~/.cache/uf-eval/out/main-1/scores
+```
+
+`--baseline` takes score directories of earlier runs on `main`; the
+last three (`--window`) are pooled and every variant is compared with
+their `baseline` variant. A planted defect is flagged when the
+branch's hits are improbably low at the pooled rate (one-sided
+binomial, alpha 0.05, rate clamped to 5 to 95 percent): with a perfect
+baseline and 3 runs, 2/3 passes and 1/3 is flagged. False blocks on
+`recall-clean` are flagged the same way when improbably high.

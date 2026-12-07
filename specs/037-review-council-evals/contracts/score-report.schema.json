@@ -148,6 +148,11 @@
           "failed_reviewer_runs": {
             "type": "integer",
             "minimum": 0
+          },
+          "round_one_digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of round one's findings, order-independent (R2)."
           }
         }
       }
@@ -283,6 +288,10 @@
           "incomplete_loops": {
             "type": "integer",
             "minimum": 0
+          },
+          "identical_across_reps": {
+            "type": "boolean",
+            "description": "Two or more valid runs, all with the same round-one findings (R2)."
           }
         }
       }
@@ -318,10 +327,13 @@
       "type": "object",
       "properties": {
         "window": {
-          "type": "integer"
+          "type": "integer",
+          "minimum": 1
         },
         "alpha": {
-          "type": "number"
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 1
         },
         "items": {
           "type": "array",
@@ -331,6 +343,8 @@
               "variant",
               "scenario",
               "subject",
+              "baseline_hits",
+              "baseline_runs",
               "baseline_rate",
               "branch_hits",
               "branch_runs",
@@ -347,6 +361,14 @@
               "subject": {
                 "type": "string",
                 "description": "Defect id, or 'false-block' for a clean scenario."
+              },
+              "baseline_hits": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "baseline_runs": {
+                "type": "integer",
+                "minimum": 1
               },
               "baseline_rate": {
                 "type": "number"
@@ -366,10 +388,55 @@
                   "none"
                 ]
               }
+            },
+            "additionalProperties": false
+          }
+        },
+        "clamp": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "baseline_variant": {
+          "type": "string"
+        },
+        "baselines": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "produced_at",
+              "git_sha"
+            ],
+            "properties": {
+              "produced_at": {
+                "type": "string"
+              },
+              "git_sha": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
             }
           }
         }
-      }
+      },
+      "additionalProperties": false,
+      "required": [
+        "window",
+        "alpha",
+        "clamp",
+        "baseline_variant",
+        "baselines",
+        "items"
+      ]
     }
   }
 }

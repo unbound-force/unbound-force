@@ -35,7 +35,8 @@ A fixture opts in to scoring by holding `answer-key.yaml`
 bun run score --in DIR [--in DIR ...] --out DIR [--fixtures DIR]
               [--git-sha SHA] [--git-branch NAME] [--import-legacy]
               [--baseline DIR ...] [--window 3] [--alpha 0.05]
-              [--clamp 0.05,0.95]      # comparison options: US2
+              [--clamp 0.05,0.95] [--baseline-variant baseline]
+                                       # comparison options: US2
 ```
 
 - `--in`: one or more run trees (the layout above), merged; lets
@@ -44,7 +45,9 @@ bun run score --in DIR [--in DIR ...] --out DIR [--fixtures DIR]
 - `--fixtures`: answer keys found there win over the snapshots
   stored with runs, so a corrected key re-scores old runs.
 - `--baseline`: score directories of earlier scheduled runs; the
-  last `--window` are pooled (R5, R7).
+  last `--window` by `produced_at` are pooled (R5, R7), taking the
+  `--baseline-variant` runs in them. Every variant of the scored run
+  is compared with that pool.
 - Writes `DIR/scores.json` (`score-report.schema.json`) and
   `DIR/report.md` (job-summary Markdown).
 - Exit code 0 whatever the scores (report-only, FR-024); 2 on

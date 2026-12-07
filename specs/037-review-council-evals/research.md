@@ -69,6 +69,10 @@ driver already applies `config_override` through
 `OPENCODE_CONFIG_CONTENT`, and `.eval/run.sh` unsets that variable
 before the driver starts, so the provider key path does not clash.
 The experiment's `set-reviewer-temperature.sh` is dropped.
+(Amended in US2: the driver set the variable in its own
+environment, but the SDK's `createOpencodeServer` replaces it with
+its `config` option, so no override reached the server until the
+driver passed it there. Found by the FR-009 recording.)
 
 **Recording (FR-009)**: the driver records, per run, the resolved
 configuration of every agent named in the profile (the same

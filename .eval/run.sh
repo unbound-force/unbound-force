@@ -40,6 +40,14 @@ echo "opencode $version ($(command -v opencode)), driver $driver"
 # The commit under test, recorded in every run record for scoring.
 sha="$(git rev-parse HEAD)"
 branch="$(git branch --show-current)"
-exec bun run "$driver" --fixtures "$root/.eval/fixtures" --model "$model" \
+
+# Variants (--profile/--profiles): .eval/profiles plus the generated
+# weakened-no-spec-check profile, built from the current agent files.
+profiles="$(mktemp -d "${TMPDIR:-/tmp}/uf-eval-profiles.XXXXXX")"
+trap 'rm -rf "$profiles"' EXIT
+python3 -I "$root/.eval/lib/make-profiles.py" "$root/.eval/profiles" "$root/.opencode/agents" "$profiles"
+
+bun run "$driver" --fixtures "$root/.eval/fixtures" --model "$model" \
   --answerer plugin --agent autonomy --require-tools compress \
+  --profiles-dir "$profiles" \
   --git-sha "$sha" --git-branch "${branch:-detached}" "$@"

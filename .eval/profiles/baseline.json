@@ -1,0 +1,5 @@
+{
+  "description": "The council as configured: no override; records the Divisor reviewers' resolved settings",
+  "config_override": {},
+  "record_agents": "^divisor-"
+}

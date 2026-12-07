@@ -8,7 +8,8 @@
 #      eval driver's check-key: every planted defect present on a seeded
 #      scenario, none of any seeded key's defects on a clean one.
 # Then it checks that planting fails, naming the defect, when a planting
-# anchor is missing (anchor_case below).
+# anchor is missing (anchor_case below), and that the variant profiles
+# cover every Divisor reviewer.
 # It also tests .eval/lib/key-from-opencode-config.sh with fake keys.
 #
 # Usage: .eval/check-scenarios.sh [scenario-regex]
@@ -125,6 +126,18 @@ PY
 }
 anchor_case recall-seeded feature-seeded/2-impl/.hook.sh S1
 anchor_case defective-seeded feature-defective/.hook.sh D2
+
+# Variant profiles (.eval/profiles plus the generated weakened one): each
+# override names exactly the Divisor reviewers that exist, so a reviewer
+# added or renamed later is not silently left at its defaults.
+if [ -z "$only" ]; then
+  if python3 -I "$root/.eval/lib/make-profiles.py" "$root/.eval/profiles" "$root/.opencode/agents" "$tmp/profiles" \
+    && python3 -I "$root/.eval/lib/check-profiles.py" "$tmp/profiles" "$root/.opencode/agents"; then
+    :
+  else
+    fail "variant profiles"
+  fi
+fi
 
 [ "$failed" -eq 0 ] && echo "all scenarios ok"
 exit "$failed"

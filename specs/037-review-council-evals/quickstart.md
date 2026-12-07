@@ -16,8 +16,9 @@ How a maintainer uses the suite once it is built.
 
 ## Compare two settings
 
-Add a profile in eval-infra (or this repo's profile directory)
-that sets, for example, every reviewer's temperature:
+Add a profile to `.eval/profiles/` (or to eval-infra's
+`profiles/`) that sets, for example, every reviewer's temperature
+(`reviewers-t07.json` does this for all twelve):
 
 ```json
 {
