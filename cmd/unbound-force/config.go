@@ -110,13 +110,22 @@ func runConfigValidate(p configValidateParams) error {
 	// Validate known field values.
 	errors := config.Validate(cfg)
 
+	// Retired sections are ignored at load time, like any
+	// unknown key. Warn about them (never fail) so an older
+	// config still validates.
+	var warnings []string
+	for _, sec := range config.RetiredSections(data) {
+		warnings = append(warnings, config.RetiredSectionWarning(sec))
+	}
+
 	if p.format == "json" {
 		type result struct {
-			Path   string   `json:"path"`
-			Valid  bool     `json:"valid"`
-			Errors []string `json:"errors,omitempty"`
+			Path     string   `json:"path"`
+			Valid    bool     `json:"valid"`
+			Errors   []string `json:"errors,omitempty"`
+			Warnings []string `json:"warnings,omitempty"`
 		}
-		r := result{Path: configPath, Valid: len(errors) == 0, Errors: errors}
+		r := result{Path: configPath, Valid: len(errors) == 0, Errors: errors, Warnings: warnings}
 		data, _ := json.MarshalIndent(r, "", "  ")
 		fmt.Fprintln(p.stdout, string(data))
 		if len(errors) > 0 {
@@ -127,6 +136,9 @@ func runConfigValidate(p configValidateParams) error {
 
 	if len(errors) > 0 {
 		fmt.Fprintf(p.stdout, "Config validation: %s\n\n", configPath)
+		for _, w := range warnings {
+			fmt.Fprintf(p.stdout, "  WARN: %s\n", w)
+		}
 		for _, e := range errors {
 			fmt.Fprintf(p.stdout, "  FAIL: %s\n", e)
 		}
@@ -135,6 +147,9 @@ func runConfigValidate(p configValidateParams) error {
 	}
 
 	fmt.Fprintf(p.stdout, "Config validation: %s\n", configPath)
+	for _, w := range warnings {
+		fmt.Fprintf(p.stdout, "  WARN: %s\n", w)
+	}
 	fmt.Fprintln(p.stdout, "  All checks passed.")
 	return nil
 }

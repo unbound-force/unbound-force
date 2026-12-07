@@ -326,3 +326,70 @@ func TestDetectSections(t *testing.T) {
 		t.Error("should not detect 'sandbox' section")
 	}
 }
+
+// legacyWorkflowBlock is the commented workflow section that
+// `uf config init` wrote before the section was retired.
+const legacyWorkflowBlock = `
+# ─── Workflow ─────────────────────────────────────────────────
+# Controls hero lifecycle workflow.
+# workflow:
+#   modes:
+#     define: human               # human | swarm
+#     implement: swarm
+`
+
+func TestTemplate_OmitsRetiredSections(t *testing.T) {
+	tmpl := Template()
+	for _, section := range retiredSections {
+		if strings.Contains(tmpl, "# "+section+":") {
+			t.Errorf("template still contains retired section %q", section)
+		}
+	}
+}
+
+func TestInitFile_RemovesRetiredWorkflowSection(t *testing.T) {
+	cases := map[string]string{
+		"commented":   Template() + legacyWorkflowBlock,
+		"uncommented": Template() + "\nworkflow:\n  modes:\n    define: swarm\n",
+	}
+	for name, content := range cases {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			ufDir := filepath.Join(dir, ".uf")
+			if err := os.MkdirAll(ufDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			configPath := filepath.Join(ufDir, "config.yaml")
+			if err := os.WriteFile(configPath, []byte(content), 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			result, err := InitFile(InitOptions{ProjectDir: dir})
+			if err != nil {
+				t.Fatalf("InitFile error = %v", err)
+			}
+			if !result.Updated {
+				t.Error("expected Updated = true")
+			}
+			if len(result.SectionsRemoved) != 1 || result.SectionsRemoved[0] != "workflow" {
+				t.Errorf("SectionsRemoved = %v, want [workflow]", result.SectionsRemoved)
+			}
+			if len(result.SectionsAdded) != 0 {
+				t.Errorf("SectionsAdded = %v, want none", result.SectionsAdded)
+			}
+
+			got, err := os.ReadFile(configPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, gone := range []string{"workflow", "modes:", "define: swarm"} {
+				if strings.Contains(string(got), gone) {
+					t.Errorf("updated config still contains %q:\n%s", gone, got)
+				}
+			}
+			if !strings.Contains(string(got), "# doctor:") {
+				t.Errorf("updated config lost the doctor section:\n%s", got)
+			}
+		})
+	}
+}

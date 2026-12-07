@@ -29,7 +29,6 @@ type Config struct {
 	Sandbox   SandboxConfig   `yaml:"sandbox"   json:"sandbox"`
 	Gateway   GatewayConfig   `yaml:"gateway"   json:"gateway"`
 	Doctor    DoctorConfig    `yaml:"doctor"    json:"doctor"`
-	Workflow  WorkflowConfig  `yaml:"workflow"  json:"workflow"`
 }
 
 // SetupConfig controls how `uf setup` installs tools.
@@ -87,14 +86,6 @@ type GatewayConfig struct {
 type DoctorConfig struct {
 	Skip  []string          `yaml:"skip"  json:"skip"`
 	Tools map[string]string `yaml:"tools" json:"tools"`
-}
-
-// WorkflowConfig controls hero lifecycle workflow. This section
-// existed in the original .uf/config.yaml and is preserved here
-// as one of seven sections.
-type WorkflowConfig struct {
-	ExecutionModes map[string]string `yaml:"execution_modes" json:"execution_modes"`
-	SpecReview     bool              `yaml:"spec_review"     json:"spec_review"`
 }
 
 // LoadOptions controls how config files are located and read.
@@ -170,12 +161,9 @@ func Load(opts LoadOptions) (*Config, error) {
 // Map fields are merged key-by-key.
 //
 // Limitation: boolean fields use zero-value semantics, so
-// `false` cannot override `true` from a lower-priority layer
-// (e.g., setting `spec_review: false` in repo config will not
-// override `spec_review: true` from user config). This is
-// acceptable for the current schema where the only boolean
-// (SpecReview) defaults to false. If more booleans are added
-// with non-false defaults, consider using *bool pointer types.
+// `false` cannot override `true` from a lower-priority layer.
+// If booleans with non-false defaults are added, consider
+// using *bool pointer types.
 func merge(base, overlay Config) Config {
 	result := base
 
@@ -264,19 +252,6 @@ func merge(base, overlay Config) Config {
 		}
 	}
 
-	// Workflow
-	if overlay.Workflow.ExecutionModes != nil {
-		if result.Workflow.ExecutionModes == nil {
-			result.Workflow.ExecutionModes = make(map[string]string)
-		}
-		for k, v := range overlay.Workflow.ExecutionModes {
-			result.Workflow.ExecutionModes[k] = v
-		}
-	}
-	if overlay.Workflow.SpecReview {
-		result.Workflow.SpecReview = true
-	}
-
 	return result
 }
 
@@ -357,17 +332,6 @@ func Defaults() Config {
 			Provider: "auto",
 		},
 		Doctor: DoctorConfig{},
-		Workflow: WorkflowConfig{
-			ExecutionModes: map[string]string{
-				"define":    "human",
-				"implement": "swarm",
-				"validate":  "swarm",
-				"review":    "swarm",
-				"accept":    "human",
-				"reflect":   "swarm",
-			},
-			SpecReview: false,
-		},
 	}
 }
 

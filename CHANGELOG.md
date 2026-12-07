@@ -1214,6 +1214,17 @@ Each entry follows the format: `- <change-name>: <summary>`.
   Fixes: #536)
 
 ### Removed
+- remove-workflow-config: the `workflow` section of
+  `.uf/config.yaml` is gone. Its only reader was the `/workflow`
+  orchestration removed in v0.20.0
+  (remove-mutimind-mxf-orchestration), so the per-phase execution
+  modes and the spec-review toggle had no effect. `uf config init`
+  no longer writes the commented block and strips it, commented
+  or not, from an existing file (backup in `.uf/config.yaml.bak`).
+  An uncommented `workflow:` key is still ignored at load time, and
+  `uf config validate` now prints a `WARN` line for it (a
+  `warnings` array in `--format json`) without failing, so older
+  configs keep validating.
 - toolkit-gaze-2.5.0: uf no longer forks or pins
   `.opencode/commands/speckit.testreview.md`. Gaze created that command
   and `gaze init` owns and refreshes it, so the gaze 2.5.0 re-scaffold

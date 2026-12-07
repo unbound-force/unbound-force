@@ -349,3 +349,32 @@ func TestValidateDoctor_EmptyTools(t *testing.T) {
 		t.Errorf("validateDoctor(nil tools) = %v, want no errors", errs)
 	}
 }
+
+func TestRetiredSections(t *testing.T) {
+	cases := []struct {
+		name string
+		yaml string
+		want []string
+	}{
+		{"set", "workflow:\n  modes:\n    define: swarm\n", []string{"workflow"}},
+		{"empty value", "workflow:\n", []string{"workflow"}},
+		{"commented", "# workflow:\n#   modes: {}\n", nil},
+		{"absent", "gateway:\n  port: 8080\n", nil},
+		{"invalid yaml", ":\n  - [", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := RetiredSections([]byte(tc.yaml))
+			if strings.Join(got, ",") != strings.Join(tc.want, ",") {
+				t.Errorf("RetiredSections() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRetiredSectionWarning(t *testing.T) {
+	w := RetiredSectionWarning("workflow")
+	if !strings.HasPrefix(w, "workflow:") || !strings.Contains(w, "ignored") {
+		t.Errorf("RetiredSectionWarning() = %q", w)
+	}
+}

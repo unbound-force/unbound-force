@@ -51,12 +51,6 @@ func TestDefaults_ReturnsPopulatedConfig(t *testing.T) {
 	if cfg.Gateway.Provider != "auto" {
 		t.Errorf("Gateway.Provider = %q, want %q", cfg.Gateway.Provider, "auto")
 	}
-	if cfg.Workflow.ExecutionModes["define"] != "human" {
-		t.Errorf("Workflow.ExecutionModes[define] = %q, want %q", cfg.Workflow.ExecutionModes["define"], "human")
-	}
-	if cfg.Workflow.ExecutionModes["implement"] != "swarm" {
-		t.Errorf("Workflow.ExecutionModes[implement] = %q, want %q", cfg.Workflow.ExecutionModes["implement"], "swarm")
-	}
 }
 
 // --- Merge tests ---
@@ -146,28 +140,6 @@ func TestMerge_DeepFields(t *testing.T) {
 	}
 	if result.Sandbox.Resources.CPUs != "4" {
 		t.Errorf("Resources.CPUs = %q, want %q (preserved from base)", result.Sandbox.Resources.CPUs, "4")
-	}
-}
-
-func TestMerge_WorkflowModes(t *testing.T) {
-	base := Defaults()
-	overlay := Config{
-		Workflow: WorkflowConfig{
-			ExecutionModes: map[string]string{
-				"define": "swarm",
-			},
-			SpecReview: true,
-		},
-	}
-	result := merge(base, overlay)
-	if result.Workflow.ExecutionModes["define"] != "swarm" {
-		t.Errorf("ExecutionModes[define] = %q, want %q", result.Workflow.ExecutionModes["define"], "swarm")
-	}
-	if result.Workflow.ExecutionModes["implement"] != "swarm" {
-		t.Errorf("ExecutionModes[implement] = %q, want %q (preserved from base)", result.Workflow.ExecutionModes["implement"], "swarm")
-	}
-	if !result.Workflow.SpecReview {
-		t.Error("SpecReview = false, want true")
 	}
 }
 

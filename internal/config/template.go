@@ -3,7 +3,7 @@
 package config
 
 // Template returns the full commented-out YAML template for the
-// current config version. All 7 sections are present with inline
+// current config version. All 6 sections are present with inline
 // comments documenting valid values and defaults.
 func Template() string {
 	return `# .uf/config.yaml
@@ -74,18 +74,6 @@ func Template() string {
 #   skip: []                     # check names to skip
 #   tools:                       # override tool severity
 #     gaze: recommended          # required | recommended | optional
-
-# ─── Workflow ─────────────────────────────────────────────────
-# Controls hero lifecycle workflow.
-# workflow:
-#   execution_modes:
-#     define: human               # human | swarm
-#     implement: swarm
-#     validate: swarm
-#     review: swarm
-#     accept: human
-#     reflect: swarm
-#   spec_review: false
 `
 }
 
@@ -99,5 +87,16 @@ var knownSections = []string{
 	"sandbox",
 	"gateway",
 	"doctor",
+}
+
+// retiredSections lists top-level section names that earlier
+// config versions wrote but nothing reads any more. They are
+// not in the template: InitFile detects them so it can strip
+// them from an existing file, and RetiredSections reports them
+// so `uf config validate` can warn that they are ignored.
+//
+//   - workflow: read only by the /workflow orchestration
+//     removed in v0.20.0 (remove-mutimind-mxf-orchestration).
+var retiredSections = []string{
 	"workflow",
 }

@@ -54,6 +54,13 @@ to control output format. The default is `text` (YAML).
 (unknown enum values, out-of-range ports). A missing file is
 considered valid because compiled defaults are used.
 
+The `workflow` section (per-phase execution modes and the
+spec-review toggle) is retired: nothing has read it since the `/workflow` commands
+were removed in v0.20.0. An uncommented `workflow:` key is
+ignored, and `uf config validate` prints a `WARN` line for it
+without failing. `uf config init` removes the section,
+commented or not, from an existing file.
+
 ## Configuration Sections
 
 The config file has six top-level sections. Each section is
