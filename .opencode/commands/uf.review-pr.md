@@ -736,6 +736,41 @@ typically a truncation notice line matching the case-insensitive shape
 — and the result is unusable: fail closed. Do not read the saved file
 and do not recover through a separate no-provenance retrieval call.
 
+**Review thread resolution (council re-review).** When
+`REVIEW_MODE = full` and a prior review existed (Step 3.10
+returned `prior_review` non-null), apply the same deterministic
+thread-resolution step as Step 3.12 item 4, but source the
+`ACCEPTED_COMMENT_IDS` from the council verdict: every prior
+`CRITICAL`/`HIGH` finding the council now marks `RESOLVED` (the
+file/line now shows the fix, or the council accepts the rebuttal).
+`OPEN` council findings leave their threads open. The step is one
+intent-level tool call:
+
+1. `resolve_accepted_review_threads` with
+   `{repo, pr_number, prior_review_author, accepted_comment_ids}`
+   — the tool derives the authenticated gh
+   user itself (`gh api user`) and owns the fetch/RESOLVED-OPEN
+   split, the ownership verify with ownership-bounded consent
+   (RTH-FR-004: derived user == `thread.author.login` ==
+   `prior_review.author.login` — every thread the tool resolves is
+   the operator's own, and the operator's re-review acceptance is
+   the author's consent; a thread authored by anyone else fails
+   the check, stays open, and routes to the /uf.address-feedback
+   backstop's interactive confirmation gate), the same allowlist regexes
+   (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$` before any gh call), the
+   same 404/422 no-op / other-code warning split (never changes
+   verdict), and the global unresolved-thread count — the result's
+   `unresolved_threads` field (fail-closed → `null` → report
+   `unknown`).
+
+Run this step after `consolidate_dispatch` succeeds and its artifact
+has been read, before lesson storage. Any warning is presentation-only
+in the Step 6 report (e.g. `Thread <id>: <warning>`). Idempotency is
+explicit: a thread already `isResolved` or a `404`/`422` resolve is a
+no-op; other failures are warnings. The final summary includes
+`Unresolved threads (all): <N|unknown>` (RTH-FR-003) alongside the
+verdict.
+
 **Lesson storage.** Lessons come from the artifact's `payload.proposals`
 array, read through `read_dispatch_artifact` with `section: "proposals"`
 as above. Each entry carries the full validated shape
@@ -785,44 +820,6 @@ fabricate a finding or canonical artifact. Lesson storage is skipped
 on the fail-closed path: the stranded proposals remain retained in
 the persisted dispatch store, recoverable there, and nothing is
 fabricated — report them as stranded, never store improvised lessons.
-
----
-
-### 5a. Review Thread Resolution (Council re-review)
-
-When `REVIEW_MODE = full` and a prior review existed (Step 3.10
-returned `prior_review` non-null), apply the same deterministic
-thread-resolution step as Step 3.12 item 4, but source the
-`ACCEPTED_COMMENT_IDS` from the council verdict: every prior
-`CRITICAL`/`HIGH` finding the council now marks `RESOLVED` (the
-file/line now shows the fix, or the council accepts the rebuttal).
-`OPEN` council findings leave their threads open. The step is one
-intent-level tool call:
-
-1. `resolve_accepted_review_threads` with
-   `{repo, pr_number, prior_review_author, accepted_comment_ids}`
-   — the tool derives the authenticated gh
-   user itself (`gh api user`) and owns the fetch/RESOLVED-OPEN
-   split, the ownership verify with ownership-bounded consent
-   (RTH-FR-004: derived user == `thread.author.login` ==
-   `prior_review.author.login` — every thread the tool resolves is
-   the operator's own, and the operator's re-review acceptance is
-   the author's consent; a thread authored by anyone else fails
-   the check, stays open, and routes to the /uf.address-feedback
-   backstop's interactive confirmation gate), the same allowlist regexes
-   (`^PRRT_[A-Za-z0-9_-]+$` / `^[0-9]+$` before any gh call), the
-   same 404/422 no-op / other-code warning split (never changes
-   verdict), and the global unresolved-thread count — the result's
-   `unresolved_threads` field (fail-closed → `null` → report
-   `unknown`).
-
-Run this step after `consolidate_dispatch` succeeds and its artifact
-has been read, before lesson storage. Any warning is presentation-only
-in the Step 6 report (e.g. `Thread <id>: <warning>`). Idempotency is
-explicit: a thread already `isResolved` or a `404`/`422` resolve is a
-no-op; other failures are warnings. The final summary includes
-`Unresolved threads (all): <N|unknown>` (RTH-FR-003) alongside the
-verdict.
 
 ### 6. Output Format
 
