@@ -11,14 +11,23 @@ set -euo pipefail
 
 : "${OPENCODE_CONFIG_CONTENT:?OPENCODE_CONFIG_CONTENT is not set}"
 
+# opencode accepts JSONC (comments, trailing commas) and the org secret
+# is written that way, so turn it into JSON before jq. Parse errors go
+# to /dev/null: bun quotes the offending text, which could hold the key.
+if ! config="$(printf '%s' "$OPENCODE_CONFIG_CONTENT" \
+    | bun -e 'process.stdout.write(JSON.stringify(Bun.JSONC.parse(await Bun.stdin.text())))' 2>/dev/null)"; then
+  echo "OPENCODE_CONFIG_CONTENT is not an opencode JSON or JSONC config" >&2
+  exit 1
+fi
+
 enmaas='[(.provider // {}) | to_entries[] | .value
          | select((.options.baseURL // "") | test("enmaas"; "i"))]'
 
-if ! count="$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | jq "$enmaas | length" 2>/dev/null)"; then
+if ! count="$(printf '%s' "$config" | jq "$enmaas | length" 2>/dev/null)"; then
   echo "OPENCODE_CONFIG_CONTENT is not an opencode JSON config" >&2
   exit 1
 fi
-key="$(printf '%s' "$OPENCODE_CONFIG_CONTENT" | jq -r "$enmaas | .[0].options.apiKey // \"\"")"
+key="$(printf '%s' "$config" | jq -r "$enmaas | .[0].options.apiKey // \"\"")"
 
 if [ "$count" -eq 0 ]; then
   echo "OPENCODE_CONFIG_CONTENT has no provider whose baseURL is the EnMaaS endpoint" >&2
