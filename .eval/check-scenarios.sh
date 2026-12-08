@@ -9,6 +9,7 @@
 #      scenario, none of any seeded key's defects on a clean one.
 # Then it checks that planting fails, naming the defect, when a planting
 # anchor is missing (anchor_case below).
+# It also tests .eval/lib/key-from-opencode-config.sh with fake keys.
 #
 # Usage: .eval/check-scenarios.sh [scenario-regex]
 # The driver is the eval-infra commit pinned in .eval/lib/pins.sh; set
@@ -37,6 +38,9 @@ fail() {
   echo "FAIL $*" >&2
   failed=1
 }
+
+# The CI key extractor (ci_eval.yml), offline with fake keys.
+bash "$root/.eval/lib/key-from-opencode-config.test.sh" || failed=1
 
 # Build a scenario's workdir from a fixture directory into $2.
 build() {

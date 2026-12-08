@@ -202,7 +202,10 @@ imported externally.
   offline by `.eval/score.sh`; `make eval-scenarios` checks every
   scenario builds, its Go tests pass, its key is valid, its
   probes hold, and planting fails, naming the defect, when an
-  anchor is missing. Run it after changing `.eval/lib/mini-repo/`
+  anchor is missing; it also tests the CI key extractor
+  `.eval/lib/key-from-opencode-config.sh`, which reads the
+  secret as JSON or JSONC. Run it after changing
+  `.eval/lib/mini-repo/`
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack

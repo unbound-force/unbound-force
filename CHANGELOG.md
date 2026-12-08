@@ -1741,6 +1741,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- jsonc-opencode-config: `.eval/lib/key-from-opencode-config.sh`
+  now reads the `OPENCODE_CONFIG_CONTENT` org secret as JSONC
+  (comments, trailing commas), as opencode does, converting it
+  with `Bun.JSONC` before `jq`. The secret is written that way,
+  so every nightly `ci_eval.yml` job had stopped at "not an
+  opencode JSON config". Parse errors are discarded rather than
+  printed, since bun quotes the offending text. `make
+  eval-scenarios` now runs the extractor's tests
+  (`key-from-opencode-config.test.sh`, fake keys only).
 - init-file-count-report-recovery: the uf init file-count
   window in `cmd/unbound-force/main_test.go` shifts [86-90]
   → [87-91]. `opencode/lib/report-recovery.ts` (report-time
