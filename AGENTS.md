@@ -347,7 +347,11 @@ handoff (resolves threads for fixed/accepted findings,
 reports global unresolved thread count, bounds thread
 resolution to the operator's own threads
 (ownership-bounded consent), and handles 404/422 as
-no-op).
+no-op), and headless flags: `--body-only` (every finding in
+the review body with a hidden `uf-finding` id marker)
+and `--result <path>` (verdict, findings with stable
+ids, and resolved ids as JSON, via
+`render_review_findings` and `write_review_result`).
 
 #### GitHub Review Lifecycle
 

@@ -56,8 +56,8 @@ describe("assessPriorReviewStaleness", () => {
   it("lists the same-verdict review's HIGH and unlabelled findings, not LOW or other reviews'", () => {
     const result = assessPriorReviewStaleness(input())
     expect(result.prior_findings).toEqual([
-      { comment_id: 11, path: "a.go", line: 3, severity: "HIGH" },
-      { comment_id: 13, path: "c.go", line: null, severity: "UNKNOWN" },
+      { id: null, source: "inline", comment_id: 11, path: "a.go", line: 3, severity: "HIGH" },
+      { id: null, source: "inline", comment_id: 13, path: "c.go", line: null, severity: "UNKNOWN" },
     ])
   })
 
@@ -184,7 +184,7 @@ describe("assess_prior_review_staleness tool", () => {
     expect(result.same_verdict_review).toMatchObject({ id: 1, html_url: "https://github.com/acme/repo/pull/7#review-1", commit_id: PRIOR })
     expect(result.different_verdict_review).toBeNull()
     expect(result.commit_id_matches_head).toBe(false)
-    expect(result.prior_findings).toEqual([{ comment_id: 11, path: "a.go", line: 3, severity: "HIGH" }])
+    expect(result.prior_findings).toEqual([{ id: null, source: "inline", comment_id: 11, path: "a.go", line: 3, severity: "HIGH" }])
     expect(result.__calls).toContain("gh api repos/acme/repo/pulls/7/reviews --paginate --slurp")
   })
 

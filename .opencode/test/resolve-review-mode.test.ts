@@ -52,8 +52,8 @@ describe("decideReviewMode", () => {
   it("lists the prior review's HIGH and unlabelled findings, not LOW or other reviews'", () => {
     const decision = decideReviewMode(input())
     expect(decision.prior_findings).toEqual([
-      { comment_id: 11, path: "a.go", line: 3, severity: "HIGH" },
-      { comment_id: 13, path: "c.go", line: null, severity: "UNKNOWN" },
+      { id: null, source: "inline", comment_id: 11, path: "a.go", line: 3, severity: "HIGH" },
+      { id: null, source: "inline", comment_id: 13, path: "c.go", line: null, severity: "UNKNOWN" },
     ])
   })
 
@@ -187,7 +187,7 @@ describe("resolve_review_mode tool", () => {
     expect(result.mode).toBe("light")
     expect(result.head_sha).toBe(HEAD)
     expect(result.viewer).toBe("uf-divisor")
-    expect(result.prior_findings).toEqual([{ comment_id: 11, path: "a.go", line: 3, severity: "HIGH" }])
+    expect(result.prior_findings).toEqual([{ id: null, source: "inline", comment_id: 11, path: "a.go", line: 3, severity: "HIGH" }])
     expect(result.__calls).toContain(`gh api repos/acme/repo/compare/${PRIOR}...${HEAD}`)
   })
 

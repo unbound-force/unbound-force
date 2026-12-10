@@ -54,8 +54,9 @@ new finding MAY get a new id, and a new id MUST NOT repeat any
 `UF-<n>` id the viewer gave out earlier on the PR.
 `render_review_findings` MUST reject an id that is not a prior id or
 that two findings share, and MUST report as resolved the prior ids no
-current finding carries. The light check MUST report each prior id
-as RESOLVED or OPEN.
+current finding carries. Every prior id MUST be checked against the
+head code and reported RESOLVED or OPEN, in light and full mode; an
+OPEN prior finding MUST stay a current finding with its id.
 
 #### Scenario: Second round
 
@@ -74,11 +75,13 @@ With `--result <path>`, `/uf.review-pr` MUST write, through the
 `posted`, `review_id`, `review_url`, `head_sha`, `mode`, `findings`
 (each `{id, severity, file, line, title, change, check}`), and
 `resolved`. It MUST write it on every exit, including when nothing
-was posted.
+was posted. A result with nothing posted MUST carry empty `findings`
+and `resolved`: ids exist only on posted reviews, so none is handed
+out twice.
 
 #### Scenario: Inconclusive council
 
 - **GIVEN** `--result /tmp/r.json` and an INCONCLUSIVE verdict
 - **WHEN** the command ends
-- **THEN** `/tmp/r.json` MUST hold `posted: false` and
-  `review_id: null`
+- **THEN** `/tmp/r.json` MUST hold `posted: false`,
+  `review_id: null`, and empty `findings`

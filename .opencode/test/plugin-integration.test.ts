@@ -163,9 +163,11 @@ describe("plugin integration with a fake OpenCode client", () => {
         "read_diff_chunk",
         "read_dispatch_artifact",
         "redispatch_failed_runs",
+        "render_review_findings",
         "resolve_review_mode",
         "submit_lesson_proposal",
         "submit_review_findings",
+        "write_review_result",
       ])
     })
   })
