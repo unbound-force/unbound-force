@@ -27,8 +27,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
   Profiles record each reviewer's resolved settings per run.
   `.eval/score.sh --baseline` compares a run with pooled earlier
   runs and flags improbable drops in a defect's hits or rises in
-  false blocks. Needs the eval-infra driver with comparison and
-  `--profiles-dir` pinned (maintainer pin bump). (Spec:
+  false blocks. The eval driver pin moves to `c62c9393`
+  (eval-infra#33), which adds the comparison and `--profiles-dir`.
+  (Spec:
   specs/037-review-council-evals/spec.md)
 - resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
   own prior threads when a re-review (light-check or full council)
