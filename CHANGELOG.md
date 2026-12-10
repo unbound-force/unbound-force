@@ -6,6 +6,19 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-pr-headless: `/uf.review-pr` gains `--body-only` (every
+  finding, advisories included, as a numbered review-body entry with
+  severity, `file:line`, the change wanted, how to check it, and a
+  hidden `<!-- uf-finding:<id> -->` marker; no inline comments) and
+  `--result <path>` (the verdict, event, posted flag, review id and
+  URL, head SHA, mode, findings, and resolved ids as JSON, written on
+  every exit). Findings keep stable `UF-<n>` ids across rounds
+  through the new `render_review_findings` tool, and the new
+  `write_review_result` tool writes the result file.
+  `resolve_review_mode` and `assess_prior_review_staleness` now read
+  prior findings from the body markers too, so a re-review after a
+  body-only review still gets the light check.
+  (Change: openspec/changes/review-pr-headless)
 - review-council-evals: scored council eval scenarios
   (`.eval/council/`): `recall-seeded` (five planted spec
   departures), `recall-clean` (false-block control) and

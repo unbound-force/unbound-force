@@ -54,8 +54,10 @@ Deciding that a council finding is the same problem as a prior one
 is judgment and stays in the command. The tool only accepts an id
 that is a prior id, rejects one that two findings share, assigns the
 rest, and computes `resolved` as the prior ids no current finding
-carries. In light mode every OPEN prior finding keeps its id, so
-`resolved` is exactly the RESOLVED ids.
+carries. In both modes the command checks every prior id against the
+head code and keeps each OPEN one as a current finding with its id,
+so `resolved` is exactly the RESOLVED ids, never an id the council
+merely did not repeat.
 
 ### D6. Prior findings in full mode
 
@@ -72,7 +74,9 @@ resolved id is not a current finding), resolves a relative path
 against the project root, and writes through a temporary sibling and
 a rename so a reader never sees a partial file. The command calls it
 on every exit when `--result` is set, a STOP included, with null for
-what is not known yet.
+what is not known yet. An unposted result carries no findings: the
+id floor is read back from posted reviews, so an id in an unposted
+result could be handed out again.
 
 ## Coverage Strategy
 
