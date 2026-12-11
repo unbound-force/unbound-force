@@ -44,6 +44,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (eval-infra#33), which adds the comparison and `--profiles-dir`.
   (Spec:
   specs/037-review-council-evals/spec.md)
+- review-council-evals fix loop: scored runs now report how the
+  council's fix loop went, round by round: findings an earlier
+  round already raised, planted defects a later round stopped
+  reporting while they were still in the code (from presence
+  probes the driver records before removing a run's workdir),
+  incomplete loops and final verdicts. The eval driver pin moves
+  to `888a1191` (eval-infra#119). (Spec:
+  specs/037-review-council-evals/spec.md)
 - resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
   own prior threads when a re-review (light-check or full council)
   judges them fixed or accepts the author's rebuttal (RTH-FR-001),

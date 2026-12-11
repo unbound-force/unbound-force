@@ -158,13 +158,13 @@ verdict; the timed-out t0.7 rep3 keeps its round-one scores with
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T044 [P] [US3] Write failing tests in `eval-infra:driver/__tests__/loop.test.ts` (rounds, findings per round, final verdict and `complete` already ship in US1; add probes recorded in run.json before cleanup, re-raised and dropped): every depth-0 `consolidate_dispatch` call is a round in order with its verdict and run counts; re-raised by planted defect and, for unmatched findings, by file plus category; dropped only when the defect's probe is still true at the end; a run timed out after round one keeps `hits` and gets `complete: false`
+- [x] T044 [P] [US3] (done in unbound-force/eval-infra#119, merge SHA `888a1191d60649a45ba41c44e1207a7cce3c6b58`; pin bumped at the maintainer's direction, rollback `c62c93933aae8f26e66adc847f1869a4c5c9ce68`; validation: `make eval-scenarios` passes on the pinned driver) Write failing tests in `eval-infra:driver/__tests__/loop.test.ts` (rounds, findings per round, final verdict and `complete` already ship in US1; add probes recorded in run.json before cleanup, re-raised and dropped): every depth-0 `consolidate_dispatch` call is a round in order with its verdict and run counts; re-raised by planted defect and, for unmatched findings, by file plus category; dropped only when the defect's probe is still true at the end; a run timed out after round one keeps `hits` and gets `complete: false`
 
 ### Implementation for User Story 3
 
-- [ ] T045 [US3] Extend round extraction in `eval-infra:driver/scoring.ts` to all rounds and add loop measures (`rounds`, `findings_per_round`, `reraised`, `dropped`, `final_verdict`, `complete`, `source`) to the run score (T044 passes)
-- [ ] T046 [US3] Add loop measures per run and per variant (mean rounds, re-raised, dropped counts, incomplete runs) to `eval-infra:driver/report.ts`
-- [ ] T047 [US3] Extend the golden test `eval-infra:driver/__tests__/golden.test.ts` with the expected rounds per `recall-1` run, including the late S5 LOW in t0.1 rep3 and the incomplete t0.7 rep3
+- [x] T045 [US3] (done in unbound-force/eval-infra#119; see T044) Extend round extraction in `eval-infra:driver/scoring.ts` to all rounds and add loop measures (`rounds`, `findings_per_round`, `reraised`, `dropped`, `final_verdict`, `complete`, `source`) to the run score (T044 passes)
+- [x] T046 [US3] (done in unbound-force/eval-infra#119; see T044) Add loop measures per run and per variant (mean rounds, re-raised, dropped counts, incomplete runs) to `eval-infra:driver/report.ts`
+- [x] T047 [US3] (done in unbound-force/eval-infra#119; see T044) Extend the golden test `eval-infra:driver/__tests__/golden.test.ts` with the expected rounds per `recall-1` run, including the late S5 LOW in t0.1 rep3 and the incomplete t0.7 rep3
 
 **Checkpoint**: Loop measures appear in the report for any run
 with more than one round.

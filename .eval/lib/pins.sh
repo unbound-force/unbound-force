@@ -17,7 +17,7 @@ EVAL_AQ_SHA=6eb86836928b421a6863d8f2f1ef1f303141e3f6
 
 # Eval driver (unbound-force/eval-infra).
 EVAL_DRIVER_URL=https://github.com/unbound-force/eval-infra.git
-EVAL_DRIVER_SHA=c62c93933aae8f26e66adc847f1869a4c5c9ce68
+EVAL_DRIVER_SHA=888a1191d60649a45ba41c44e1207a7cce3c6b58
 
 # MCP servers declared in opencode.json. CI installs these Linux
 # release builds; locally the installed binaries are used.

@@ -105,13 +105,15 @@
               },
               "reraised": {
                 "type": "integer",
-                "minimum": 0
+                "minimum": 0,
+                "description": "Findings in rounds after the first that an earlier round already raised: same planted defect, or same file and category when unmatched."
               },
               "dropped": {
                 "type": "array",
                 "items": {
                   "type": "string"
-                }
+                },
+                "description": "Defects a round hit and a later round did not, still present at the end by their probe. Absent when the run recorded no probes."
               },
               "final_verdict": {
                 "type": "string"
@@ -199,6 +201,11 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "dropped": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Valid runs whose fix loop dropped the defect while it was still in the code (FR-014)."
                 }
               }
             }
@@ -292,6 +299,26 @@
           "identical_across_reps": {
             "type": "boolean",
             "description": "Two or more valid runs, all with the same round-one findings (R2)."
+          },
+          "reraised_per_run": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean findings per valid run that an earlier round already raised."
+          },
+          "probed_runs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Valid runs that recorded presence probes, so their dropped defects are known."
+          },
+          "final_verdicts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Valid runs per final verdict."
           }
         }
       }
