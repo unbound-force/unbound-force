@@ -49,7 +49,7 @@ make eval-deps
 ```
 
 ```bash
-.eval/score.sh --in ~/.cache/uf-eval/out/local-1 --out ~/.cache/uf-eval/out/local-1
+.eval/score.sh --in ~/.cache/uf-eval/out/local-1 --out ~/.cache/uf-eval/out/local-1/scores
 ```
 
 ## Add a planted defect
@@ -72,7 +72,10 @@ make eval-deps
    It builds every scenario, checks the Go module builds and its
    tests pass, validates every answer key, and checks every
    presence probe is true on seeded scenarios and false on clean
-   ones. On a full run it also checks the catalog meets SC-005;
+   ones, and that planting fails, naming the defect, when its
+   anchor is missing (one defect per scenario: a new scenario
+   needs an `anchor_case` line and a matching case in
+   `.eval/check-scenarios.sh` that removes that anchor). On a full run it also checks the catalog meets SC-005;
    `.eval/check-scenarios.sh --catalog` lists every defect.
 4. Re-score stored runs to see how the key reads old findings,
    with no new council runs:

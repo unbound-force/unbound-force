@@ -216,11 +216,11 @@ it finishes under 3 hours and the report is in the job summary.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T060 [P] Update `AGENTS.md`: `.eval/council/`, `.eval/profiles/`, `.eval/score.sh` and `.eval/check-scenarios.sh` in Project Structure; `make eval-scenarios` in Build & Test Commands; a `ci_eval_council.yml` row in the CI Workflow Structure table; a line in Testing Conventions that council scenarios carry answer keys and that the mini repo must keep satisfying repo rules for them too
-- [ ] T061 [P] Add entries to `CHANGELOG.md` for the scenarios, the offline check, the profiles and the workflow
-- [ ] T062 Walk through `specs/037-review-council-evals/quickstart.md` step by step against the built suite and fix any step that no longer matches
-- [ ] T063 Confirm the experiment's `run.sh`, `score.py` and `set-reviewer-temperature.sh` were not carried into this branch (plan.md, Structure Decision) and that nothing under `.eval/experiments/` is staged
-- [ ] T064 Run `make check` and `make eval-scenarios` (CI parity), then `/uf.review-council` before each PR in this repo, and resolve every REQUEST CHANGES
+- [x] T060 [P] (done; most of it landed with each story's PR. This adds `.eval/fixtures/` and `.eval/lib/` to Project Structure, and to the Council scenarios convention that each variant must keep satisfying repo rules, `ci_eval_council.yml` and the planner test) Update `AGENTS.md`: `.eval/council/`, `.eval/profiles/`, `.eval/score.sh` and `.eval/check-scenarios.sh` in Project Structure; `make eval-scenarios` in Build & Test Commands; a `ci_eval_council.yml` row in the CI Workflow Structure table; a line in Testing Conventions that council scenarios carry answer keys and that the mini repo must keep satisfying repo rules for them too
+- [x] T061 [P] (done; each story's PR added its entry: scenarios and offline check, variants, fix loop, catalog, workflow. Nothing left to add) Add entries to `CHANGELOG.md` for the scenarios, the offline check, the profiles and the workflow
+- [x] T062 (done; local scoring now writes to a `scores` subdirectory as the README does, and step 3 of adding a defect names the anchor check. The CI timing in step 3 of the first section is checked by T057) Walk through `specs/037-review-council-evals/quickstart.md` step by step against the built suite and fix any step that no longer matches
+- [x] T063 (done; no `.eval/experiments/`, `score.py` or `set-reviewer-temperature.sh` is tracked; `.eval/run.sh` is this repo's own runner) Confirm the experiment's `run.sh`, `score.py` and `set-reviewer-temperature.sh` were not carried into this branch (plan.md, Structure Decision) and that nothing under `.eval/experiments/` is staged
+- [x] T064 (done; `make check` and `make eval-scenarios` pass on the polish branch. Each code PR went through review; the polish PR is docs-only, which the Review council rule exempts) Run `make check` and `make eval-scenarios` (CI parity), then `/uf.review-council` before each PR in this repo, and resolve every REQUEST CHANGES
 
 ---
 
