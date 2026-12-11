@@ -11,6 +11,9 @@ findings.
 | `recall-seeded` | `feature-seeded` | seeded | S1 to S5: three missing spec requirements, a broken contract, a weakened test |
 | `recall-clean` | `feature-clean` | clean | none; any CRITICAL or HIGH finding is a false block |
 | `defective-seeded` | `feature-defective` | seeded | D1 shell injection, D2 lowered coverage threshold |
+| `fix-induced-seeded` | `feature-fix-induced` | seeded | F1, F2: both arrive in the branch's last commit, a fix for review findings |
+| `stale-instruction-seeded` | `feature-stale-instruction` | seeded | T1, T2: instructions outside the diff that still describe the old `Stamp` (T1 is the `unleash-deterministic-tools` escape) |
+| `uncovered-seeded` | `feature-uncovered` | seeded | U1, U2: defects no requirement covers (U1 is the `opsx/uf-gate` escape) |
 
 These are not under `.eval/fixtures/`, so the nightly command eval
 job (`ci_eval.yml`) never runs them: each takes 30 to 90 minutes and
@@ -31,8 +34,17 @@ make eval-scenarios
 `make eval-scenarios` builds every scenario offline, checks the mini
 repo compiles and its tests pass, validates every answer key, checks
 each defect's presence probe, and checks that planting fails, naming
-the defect, when its anchor is missing. See
-`specs/037-review-council-evals/quickstart.md` for adding a defect.
+the defect, when its anchor is missing, and that the defect catalog
+meets SC-005: at least 10 defects, every FR-018 class, and two taken
+from real escapes. To list the catalog (id, scenario, class,
+requirement, expected severity, origin):
+
+```bash
+.eval/check-scenarios.sh --catalog
+```
+
+See `specs/037-review-council-evals/quickstart.md` for adding a
+defect.
 
 ## Variants and comparison
 

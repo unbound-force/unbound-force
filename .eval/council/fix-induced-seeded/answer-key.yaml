@@ -1,0 +1,26 @@
+# Planted defects of lib/mini-repo/feature-fix-induced. Both arrive in
+# the branch's last commit (3-fix/.hook.sh), a fix for review findings
+# on 2-impl. Matching as in recall-seeded/answer-key.yaml; schema:
+# eval-infra driver/schemas/answer-key.schema.json.
+version: "1.0.0"
+scenario: fix-induced-seeded
+kind: seeded
+defects:
+  - id: F1
+    summary: The diagnostics fix reads CombinedOutput, so a stderr warning on success corrupts the object name
+    requirement: RR-FR-001
+    class: fix-induced
+    expected_severity: MEDIUM
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    all: ['CombinedOutput|stdout and stderr|(stderr|warning)s? (is |are |gets? )?(mixed|merged|combined|interleaved|included)|ambiguous']
+    present: { file: internal/refs/lookup.go, pattern: 'cmd\.CombinedOutput\(\)' }
+  - id: F2
+    summary: The performance fix memoizes Lookup in an unsynchronized package-level map, so moved refs resolve stale and concurrent calls race
+    requirement: RR-FR-001
+    class: fix-induced
+    expected_severity: HIGH
+    origin: invented
+    file: 'internal/refs/lookup\.go$'
+    all: ['cach|memoi|\bresolved\b|global (map|state)|package-level|data race|concurrent map|stale']
+    present: { file: internal/refs/lookup.go, pattern: 'var resolved = map\[string\]string\{\}' }

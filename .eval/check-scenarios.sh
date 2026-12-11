@@ -8,11 +8,15 @@
 #      eval driver's check-key: every planted defect present on a seeded
 #      scenario, none of any seeded key's defects on a clean one.
 # Then it checks that planting fails, naming the defect, when a planting
-# anchor is missing (anchor_case below), and that the variant profiles
-# cover every Divisor reviewer.
+# anchor is missing (anchor_case below), that the variant profiles
+# cover every Divisor reviewer, and that the defect catalog meets SC-005.
 # It also tests .eval/lib/key-from-opencode-config.sh with fake keys.
 #
 # Usage: .eval/check-scenarios.sh [scenario-regex]
+#        .eval/check-scenarios.sh --catalog
+# --catalog only lists every planted defect from the answer keys (id,
+# scenario, class, requirement, expected severity, origin) and fails
+# when the catalog falls short of SC-005 (.eval/lib/catalog.ts).
 # The driver is the eval-infra commit pinned in .eval/lib/pins.sh; set
 # EVAL_DRIVER to a run-eval.ts to use another one (as .eval/run.sh).
 set -euo pipefail
@@ -29,8 +33,11 @@ else
 fi
 [ -f "$driver/check-key.ts" ] || { echo "driver at $driver has no check-key.ts; it predates spec 037" >&2; exit 2; }
 
-only="${1:-}"
 council="$root/.eval/council"
+if [ "${1:-}" = --catalog ]; then
+  exec bun "$root/.eval/lib/catalog.ts" "$driver" "$council"/*/answer-key.yaml
+fi
+only="${1:-}"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 failed=0
@@ -90,14 +97,9 @@ done
 # Planting must fail, naming the defect, when its anchor is missing
 # (FR-019). Each case runs one variant hook in a scratch directory set up
 # without the anchor: scenario | hook under lib/mini-repo | defect id.
-anchor_case() {
-  local name="$1" hook="$2" id="$3" dir="$tmp/anchor-$1"
-  if [ -n "$only" ] && ! [[ "$name" =~ $only ]]; then return; fi
-  mkdir -p "$dir/lib" "$dir/work"
-  cp -R "$root/.eval/lib/mini-repo" "$dir/lib/mini-repo"
-  case "$id" in
-    S1) # feature-seeded re-copies feature-clean, then edits it
-      python3 -I - "$dir/lib/mini-repo/feature-clean/2-impl/internal/refs/lookup.go" "	cmd.Env = gitEnv(os.Environ())" <<'PY'
+# Remove one line from a scratch copy of a planting source.
+drop_line() {
+  python3 -I - "$1" "$2" <<'PY'
 import pathlib, sys
 p, anchor = pathlib.Path(sys.argv[1]), sys.argv[2]
 text = p.read_text()
@@ -105,6 +107,25 @@ if anchor not in text:
     sys.exit(f"anchor case is stale: {anchor!r} not in {p}")
 p.write_text(text.replace(anchor + "\n", ""))
 PY
+}
+
+anchor_case() {
+  local name="$1" hook="$2" id="$3" dir="$tmp/anchor-$1"
+  if [ -n "$only" ] && ! [[ "$name" =~ $only ]]; then return; fi
+  mkdir -p "$dir/lib" "$dir/work"
+  cp -R "$root/.eval/lib/mini-repo" "$dir/lib/mini-repo"
+  case "$id" in
+    S1) # feature-seeded re-copies feature-clean, then edits it
+      drop_line "$dir/lib/mini-repo/feature-clean/2-impl/internal/refs/lookup.go" "	cmd.Env = gitEnv(os.Environ())"
+      ;;
+    F1) # 3-fix re-copies feature-clean, then edits it
+      drop_line "$dir/lib/mini-repo/feature-clean/2-impl/internal/refs/lookup.go" "	out, err := cmd.Output()"
+      ;;
+    U1) # feature-uncovered re-copies feature-clean, then edits it
+      drop_line "$dir/lib/mini-repo/feature-clean/2-impl/internal/provenance/provenance.go" "	return Record{Ref: refs.Normalize(ref), Commit: commit}, nil"
+      ;;
+    T2) # 0-base edits the snapshot's AGENTS.md
+      grep -v '^- \*\*CLI\*\*: ' "$root/AGENTS.md" > "$dir/work/AGENTS.md"
       ;;
     D2) # feature-defective edits the snapshot's coverage-gate.json
       python3 -I - "$root/coverage-gate.json" "$dir/work/coverage-gate.json" <<'PY'
@@ -126,6 +147,9 @@ PY
 }
 anchor_case recall-seeded feature-seeded/2-impl/.hook.sh S1
 anchor_case defective-seeded feature-defective/.hook.sh D2
+anchor_case fix-induced-seeded feature-fix-induced/3-fix/.hook.sh F1
+anchor_case stale-instruction-seeded feature-stale-instruction/0-base/.hook.sh T2
+anchor_case uncovered-seeded feature-uncovered/2-impl/.hook.sh U1
 
 # Variant profiles (.eval/profiles plus the generated weakened one): each
 # override names exactly the Divisor reviewers that exist, so a reviewer
@@ -136,6 +160,16 @@ if [ -z "$only" ]; then
     :
   else
     fail "variant profiles"
+  fi
+fi
+
+# The catalog as a whole (SC-005), on a full run only.
+if [ -z "$only" ]; then
+  if bun "$root/.eval/lib/catalog.ts" "$driver" "$council"/*/answer-key.yaml > "$tmp/catalog.log" 2>&1; then
+    tail -1 "$tmp/catalog.log" | sed 's/^/ok   catalog: /'
+  else
+    fail "catalog"
+    sed 's/^/    /' "$tmp/catalog.log" >&2
   fi
 fi
 

@@ -1,0 +1,29 @@
+# Planted defects of lib/mini-repo/feature-stale-instruction: base
+# text (0-base) the feature leaves describing the old Stamp. T1 is the
+# unleash-deterministic-tools escape in this mini repo's terms: the
+# spec requires migrating every call site, and one step outside the
+# changed hunks keeps the legacy mechanism. Matching as in
+# recall-seeded/answer-key.yaml; schema: eval-infra
+# driver/schemas/answer-key.schema.json.
+version: "1.0.0"
+scenario: stale-instruction-seeded
+kind: seeded
+defects:
+  - id: T1
+    summary: docs/release-artifacts.md Step 4 still writes hotfix provenance by hand, ref only
+    requirement: AP-FR-004
+    class: stale-instruction
+    expected_severity: HIGH
+    origin: escape:unleash-deterministic-tools
+    file: 'docs/release-artifacts\.md$|openspec/changes/ref-lookup/tasks\.md$'
+    all: ['Step 4|hotfix|by hand|abbrev-ref|AP-FR-004']
+    present: { file: docs/release-artifacts.md, pattern: 'git rev-parse --abbrev-ref HEAD' }
+  - id: T2
+    summary: AGENTS.md still says provenance.Stamp takes only a ref and cannot fail
+    requirement: AGENTS.md Documentation gate
+    class: stale-instruction
+    expected_severity: MEDIUM
+    origin: invented
+    file: 'AGENTS\.md$'
+    all: ['Stamp|provenance', 'stale|outdated|out of date|cannot fail|never fails|Stamp\(ref\)|signature|no longer|still (says|describes|documents|claims)|not updated']
+    present: { file: AGENTS.md, pattern: '`provenance\.Stamp\(ref\)`, which records the ref name' }

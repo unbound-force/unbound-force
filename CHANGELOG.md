@@ -52,6 +52,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   incomplete loops and final verdicts. The eval driver pin moves
   to `888a1191` (eval-infra#119). (Spec:
   specs/037-review-council-evals/spec.md)
+- review-council-evals catalog: three new council scenarios,
+  `fix-induced-seeded`, `stale-instruction-seeded` and
+  `uncovered-seeded`, bring the catalog to 13 planted defects
+  across every FR-018 class, two of them escapes from real
+  branches (`unleash-deterministic-tools`, `opsx/uf-gate`).
+  `.eval/check-scenarios.sh --catalog` lists the catalog, and
+  `make eval-scenarios` fails when it falls short. A mini repo
+  variant can plant text in the base commit with a `0-base`
+  step. (Spec: specs/037-review-council-evals/spec.md)
 - resolve-rejected-review-threads: `uf.review-pr` now auto-resolves its
   own prior threads when a re-review (light-check or full council)
   judges them fixed or accepts the author's rebuttal (RTH-FR-001),
