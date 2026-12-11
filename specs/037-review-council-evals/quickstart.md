@@ -5,7 +5,7 @@ How a maintainer uses the suite once it is built.
 ## Check a council change on a branch (CI)
 
 1. Push the branch.
-2. Actions, "Council evals", Run workflow: `ref` = the branch,
+2. Actions, "Council Evals", Run workflow: `ref` = the branch,
    `set` = `quick`, `profiles` = `baseline`, `reps` = 3,
    `compare` = on.
 3. In about 1 to 1.5 hours the job summary shows, per scenario:
@@ -16,8 +16,9 @@ How a maintainer uses the suite once it is built.
 
 ## Compare two settings
 
-Add a profile to `.eval/profiles/` (or to eval-infra's
-`profiles/`) that sets, for example, every reviewer's temperature
+Add a profile to `.eval/profiles/` (the workflow takes only
+these and `weakened-no-spec-check`; a local run also finds
+eval-infra's `profiles/`) that sets, for example, every reviewer's temperature
 (`reviewers-t07.json` does this for all twelve):
 
 ```json

@@ -6,6 +6,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-council-evals workflow: `ci_eval_council.yml` runs the
+  council scenarios from CI, by hand (`ref`, `set` quick or full,
+  `profiles`, `reps`, `compare`) and weekly on `main` as the
+  baseline, one job per scenario, profile and rep, then scores
+  them and writes the report to the job summary, compared with the
+  last three weekly runs. Report-only. `.eval/lib/plan-council.sh`
+  validates the inputs and plans the matrix; PRs that touch the
+  workflow or the scenarios get a planning-only dry run.
+  (Spec: specs/037-review-council-evals/spec.md)
 - review-pr-headless: `/uf.review-pr` gains `--body-only` (every
   finding, advisories included, as a numbered review-body entry with
   severity, `file:line`, the change wanted, how to check it, and a
