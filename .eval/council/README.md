@@ -17,7 +17,12 @@ findings.
 
 These are not under `.eval/fixtures/`, so the nightly command eval
 job (`ci_eval.yml`) never runs them: each takes 30 to 90 minutes and
-is only meaningful over several repetitions.
+is only meaningful over several repetitions. `ci_eval_council.yml`
+runs them instead: weekly on `main` (every scenario, `baseline`, 3
+reps; the baseline later runs compare with) and by hand from the
+Actions tab (`ref`, `set` quick or full, `profiles`, `reps`,
+`compare`). The workflow takes profiles from `.eval/profiles/` and
+`weakened-no-spec-check` only.
 
 ```bash
 make eval-scenarios

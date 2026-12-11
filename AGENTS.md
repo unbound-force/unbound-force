@@ -73,6 +73,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 | CRAP Load | `ci_crapload.yml` | CRAP regression analysis |
 | Release | `release.yml` | workflow_dispatch, jflowers/ship go-release.yml: GoReleaser + Cosign + Syft + signing + Homebrew tap |
 | Command Evals | `ci_eval.yml` | Nightly + workflow_dispatch: one job per `.eval/fixtures/` fixture, report-only (summary + artifacts); takes the EnMaaS key from the `OPENCODE_CONFIG_CONTENT` org secret |
+| Council Evals | `ci_eval_council.yml` | Weekly (full set, `baseline`, 3 reps on `main`; its `scores` artifact is the baseline) + workflow_dispatch (`ref`, `set`, `profiles`, `reps`, `compare`): one job per scenario x profile x rep, then a `score` job that writes the report to the summary; report-only. PRs touching it or the scenarios get a planning-only dry run (no model calls) |
 | Scheduled | `ci_scheduled.yml` | Daily OSV-Scanner + Scorecards, plus the daily plugin transitive OSV scan (throwaway lock; steps kept identical to `ci_security.yml`) |
 
 Local CI, CI Checks and CRAP Load call jflowers/ship's `pr-scope.yml` as
@@ -105,6 +106,7 @@ unbound-force/
 │   └── uf/packs/                     # Convention packs
 ├── .eval/                            # End-to-end command evals (fixtures, pinned runtime, run.sh)
 │   ├── council/                      # Scored council scenarios with answer keys (spec 037; not nightly)
+│   ├── profiles/                     # Council eval variants (baseline, reviewers-t07)
 │   ├── score.sh                      # Score stored runs against answer keys (pinned driver)
 │   └── check-scenarios.sh            # Offline scenario build and answer-key check (make eval-scenarios)
 ├── council-review-action/             # AI code review composite GitHub Action

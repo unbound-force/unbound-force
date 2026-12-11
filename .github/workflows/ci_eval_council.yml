@@ -1,0 +1,323 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# Council Evals
+# =============
+# Runs the scored council scenarios under .eval/council and scores them
+# against their answer keys (spec 037, FR-022 to FR-025;
+# specs/037-review-council-evals/contracts/ci-workflow.md).
+#
+# - workflow_dispatch: a quick or full set, any profiles and reps, at
+#   any branch, tag or full SHA; optionally compared with the baseline.
+# - schedule: the full set at main, profile baseline, 3 reps, weekly.
+#   Its `scores` artifact is the baseline later runs compare with.
+# - pull_request (workflow or scenarios changed): a dry run that checks
+#   input validation and matrix planning. No model calls, no secrets.
+#
+# Report-only: no job here is a required check (FR-024). Separate from
+# ci_eval.yml (FR-025). Inputs reach shells only through env:.
+
+name: Council Evals
+
+on:
+  schedule:
+    - cron: '0 6 * * 6'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch, tag or full SHA to evaluate'
+        type: string
+        default: main
+      set:
+        description: 'quick (recall-seeded, recall-clean) or full (every scenario)'
+        type: choice
+        options: [quick, full]
+        default: quick
+      profiles:
+        description: 'Comma list of profiles (.eval/profiles/<name>.json or weakened-no-spec-check)'
+        type: string
+        default: baseline
+      reps:
+        description: 'Repetitions per scenario and profile (1 to 10)'
+        type: number
+        default: 3
+      compare:
+        description: 'Compare with the last 3 scheduled runs on main'
+        type: boolean
+        default: true
+  pull_request:
+    paths:
+      - '.github/workflows/ci_eval_council.yml'
+      - '.eval/council/**'
+      - '.eval/profiles/**'
+      - '.eval/lib/plan-council*.sh'
+
+permissions:
+  contents: read
+
+# Only dry runs share a group: a shared group for real runs would let a
+# pending manual run replace a pending scheduled one (the baseline).
+concurrency:
+  group: council-evals-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Baseline window: how many earlier scheduled runs a comparison pools.
+  BASELINE_WINDOW: 3
+
+jobs:
+  dry-run:
+    name: Dry run (planning only)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Test input validation and matrix planning
+        run: .eval/lib/plan-council-test.sh
+
+      - name: Plan the scheduled run at this commit
+        env:
+          REF: ${{ github.event.pull_request.head.sha }}
+          SET: full
+          PROFILES: baseline
+          REPS: 3
+        run: |
+          .eval/lib/plan-council.sh > "$RUNNER_TEMP/plan.txt"
+          {
+            echo "### Planned matrix (scheduled settings, this commit)"
+            echo
+            echo '```json'
+            sed -n 's/^matrix=//p' "$RUNNER_TEMP/plan.txt" | jq .
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  plan:
+    name: Plan
+    if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Validate inputs and plan the matrix
+        id: plan
+        env:
+          # A scheduled run has no inputs: these defaults are the baseline.
+          REF: ${{ inputs.ref || 'main' }}
+          SET: ${{ inputs.set || 'full' }}
+          PROFILES: ${{ inputs.profiles || 'baseline' }}
+          REPS: ${{ inputs.reps || 3 }}
+        run: .eval/lib/plan-council.sh
+
+  run:
+    name: ${{ matrix.scenario }} / ${{ matrix.profile }} / rep ${{ matrix.rep }}
+    needs: plan
+    runs-on: ubuntu-latest
+    # The driver serves opencode on a fixed port, so each entry gets its
+    # own runner (research R3). The slowest council run took 89 minutes.
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      PROFILE: ${{ matrix.profile }}
+      REP: ${{ matrix.rep }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Load pins
+        run: |
+          set -a
+          . .eval/lib/pins.sh
+          set +a
+          env | grep '^EVAL_[A-Z_]*=' >> "$GITHUB_ENV"
+          echo "EVAL_OUT=$RUNNER_TEMP/eval-out" >> "$GITHUB_ENV"
+
+      - name: Set git identity
+        # Fixes made during a council fix loop are committed in the run's
+        # workdir; a bare runner has no identity to commit with.
+        run: |
+          git config --global user.name "uf-eval"
+          git config --global user.email "uf-eval@example.invalid"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install opencode
+        run: npm install -g "opencode-ai@${EVAL_OPENCODE_VERSION}"
+
+      - name: Install Dewey and Replicator
+        # MCP servers declared in opencode.json, from pinned releases
+        # checked against each release's checksums.txt (as ci_eval.yml).
+        run: |
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          for spec in "dewey:$EVAL_DEWEY_VERSION" "replicator:$EVAL_REPLICATOR_VERSION"; do
+            name="${spec%%:*}"
+            version="${spec##*:}"
+            base="https://github.com/unbound-force/$name/releases/download/v$version"
+            tarball="${name}_${version}_linux_amd64.tar.gz"
+            curl -fsSLO "$base/$tarball"
+            curl -fsSL -o "$name-checksums.txt" "$base/checksums.txt"
+            grep " $tarball\$" "$name-checksums.txt" | sha256sum --check --strict
+            tar -xzf "$tarball" -C "$bin" "$name"
+          done
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Cache eval runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/uf-eval/plugins
+          key: uf-eval-plugins-${{ hashFiles('.eval/lib/pins.sh', '.eval/lib/prepare-eval-env.sh', '.eval/opencode/patches/**') }}
+
+      - name: Run the scenario
+        env:
+          OPENCODE_CONFIG_CONTENT: ${{ secrets.OPENCODE_CONFIG_CONTENT }}
+        run: |
+          # Take only the EnMaaS key from the org's opencode config; the
+          # config itself must not reach opencode (as ci_eval.yml).
+          ENMAAS_KEY="$(.eval/lib/key-from-opencode-config.sh)"
+          echo "::add-mask::$ENMAAS_KEY"
+          export ENMAAS_KEY
+          unset OPENCODE_CONFIG_CONTENT
+          mkdir -p "$EVAL_OUT"
+          make eval-deps
+          # One rep per job, numbered by the matrix, so the scored run
+          # records of every job merge without colliding.
+          .eval/run.sh --fixtures .eval/council --only "^${SCENARIO}\$" \
+            --profile "$PROFILE" --reps 1 --rep-index "$REP" \
+            --output "$EVAL_OUT" 2>&1 | tee "$EVAL_OUT/run.log"
+
+      - name: Upload the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: run-${{ matrix.scenario }}-${{ matrix.profile }}-${{ matrix.rep }}
+          path: ${{ env.EVAL_OUT }}
+          retention-days: 30
+          if-no-files-found: warn
+
+  score:
+    name: Score
+    needs: [plan, run]
+    # Score whatever finished: a failed or timed-out entry is reported,
+    # not silently dropped, so a partial run still yields a report.
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+
+      - name: Set up Node 22
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7.1.0
+        with:
+          node-version: 22
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Cache eval runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/uf-eval/plugins
+          key: uf-eval-plugins-${{ hashFiles('.eval/lib/pins.sh', '.eval/lib/prepare-eval-env.sh', '.eval/opencode/patches/**') }}
+
+      - name: Download the runs
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          pattern: run-*
+          path: ${{ runner.temp }}/runs
+
+      - name: Download the baseline
+        # The last BASELINE_WINDOW scheduled runs on main that produced a
+        # scores artifact. A scheduled run whose matrix had a failed entry
+        # still counts: its scores list that entry as excluded.
+        if: github.event_name == 'schedule' || inputs.compare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          THIS_RUN: ${{ github.run_id }}
+        run: |
+          dir="$RUNNER_TEMP/baselines"
+          mkdir -p "$dir"
+          found=0
+          for id in $(gh run list --repo "$REPO" --workflow ci_eval_council.yml \
+              --branch main --event schedule --status completed --limit 30 \
+              --json databaseId --jq '.[].databaseId'); do
+            [ "$id" != "$THIS_RUN" ] || continue
+            if gh run download "$id" --repo "$REPO" --name scores --dir "$dir/$id" 2> /dev/null \
+                && [ -f "$dir/$id/scores.json" ]; then
+              found=$((found + 1))
+              [ "$found" -lt "$BASELINE_WINDOW" ] || break
+            else
+              rm -rf "${dir:?}/$id"
+            fi
+          done
+          echo "Baseline: $found scheduled run(s) on main" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Score
+        env:
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/runs"
+          if ! find "$RUNNER_TEMP/runs" -name run.json -print -quit | grep -q .; then
+            echo "No run records: every matrix entry stopped before writing run.json. See each run-* artifact's run.log." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          args=(--in "$RUNNER_TEMP/runs" --out "$RUNNER_TEMP/scores" --window "$BASELINE_WINDOW")
+          if [ -d "$RUNNER_TEMP/baselines" ]; then
+            for b in "$RUNNER_TEMP"/baselines/*/; do
+              [ -d "$b" ] && args+=(--baseline "$b")
+            done
+          fi
+          .eval/score.sh "${args[@]}"
+          cat "$RUNNER_TEMP/scores/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit under test: $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload scores
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: scores
+          path: ${{ runner.temp }}/scores
+          retention-days: 90
+          if-no-files-found: warn
