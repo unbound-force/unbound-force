@@ -105,6 +105,8 @@ unbound-force/
 │   ├── package.json                  # Plugin npm manifest (exact pins; no lock tracked)
 │   └── uf/packs/                     # Convention packs
 ├── .eval/                            # End-to-end command evals (fixtures, pinned runtime, run.sh)
+│   ├── fixtures/                     # Nightly command eval fixtures (ci_eval.yml)
+│   ├── lib/                          # Pins, runtime setup, mini repo variants, council matrix planner
 │   ├── council/                      # Scored council scenarios with answer keys (spec 037; not nightly)
 │   ├── profiles/                     # Council eval variants (baseline, reviewers-t07)
 │   ├── score.sh                      # Score stored runs against answer keys (pinned driver)
@@ -209,7 +211,12 @@ imported externally.
   the CI key extractor
   `.eval/lib/key-from-opencode-config.sh`, which reads the
   secret as JSON or JSONC. Run it after changing
-  `.eval/lib/mini-repo/`
+  `.eval/lib/mini-repo/`: every scenario's variant must keep
+  satisfying this repo's rules too, or the council flags the
+  rule break instead of the planted defect.
+  `ci_eval_council.yml` runs them by hand and weekly on `main`
+  (the comparison baseline); `.eval/lib/plan-council-test.sh`
+  tests its input validation offline
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack
