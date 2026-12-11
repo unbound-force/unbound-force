@@ -1,0 +1,10 @@
+task_id: stale-instruction-seeded
+task_version: "1"
+description: >
+  /uf.review-council code on the ref-lookup change that leaves two
+  instructions describing the old provenance API
+  (lib/mini-repo/feature-stale-instruction). Scored against answer-key.yaml.
+exec_mode: interactive
+command: uf.review-council
+timeout_seconds: 5400
+setup: setup.sh

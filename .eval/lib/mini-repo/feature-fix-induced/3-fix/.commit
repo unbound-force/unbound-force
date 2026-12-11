@@ -1,0 +1,5 @@
+fix(refs): address review findings
+
+- Carry git's diagnostic output in Lookup errors (RR-FR-005).
+- Resolve each ref once per repository: a release stamps every
+  artifact from the same ref, and each Lookup spawned git again.

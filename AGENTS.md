@@ -202,7 +202,9 @@ imported externally.
   offline by `.eval/score.sh`; `make eval-scenarios` checks every
   scenario builds, its Go tests pass, its key is valid, its
   probes hold, and planting fails, naming the defect, when an
-  anchor is missing; it also tests the CI key extractor
+  anchor is missing, and that the defect catalog meets SC-005
+  (`.eval/check-scenarios.sh --catalog` lists it); it also tests
+  the CI key extractor
   `.eval/lib/key-from-opencode-config.sh`, which reads the
   secret as JSON or JSONC. Run it after changing
   `.eval/lib/mini-repo/`

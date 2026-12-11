@@ -8,7 +8,9 @@
 #
 # A variant is either a flat directory overlaid and committed as one
 # commit, or a set of numbered step directories (1-spec, 2-impl, ...)
-# applied and committed in order. In any overlay directory:
+# applied and committed in order. A step named 0-base is applied to
+# the base commit instead, before the feature branch, for planting
+# text the feature's diff then leaves stale. In any overlay directory:
 #   .commit   commit message (default: a generic feature message)
 #   .hook.sh  run from the work tree after the overlay is copied, for
 #             edits to files the snapshot owns (AGENTS.md, coverage-gate)
@@ -57,6 +59,9 @@ rm -rf .github/workflows
 # in-flight changes are not part of the mini project.
 rm -rf openspec/changes
 apply "$lib/mini-repo/base"
+if [ -d "$overlay/0-base" ]; then
+  apply "$overlay/0-base"
+fi
 commit --amend -m "eval fixture base"
 
 # Sibling evidence is fetched clone-on-review; seed the clones from the
@@ -76,7 +81,9 @@ git checkout -q -b "$branch"
 
 steps=()
 for d in "$overlay"/[0-9]*-*/; do
-  [ -d "$d" ] && steps+=("${d%/}")
+  [ -d "$d" ] || continue
+  [ "$(basename "$d")" = 0-base ] && continue
+  steps+=("${d%/}")
 done
 if [ ${#steps[@]} -eq 0 ]; then
   steps=("$overlay")

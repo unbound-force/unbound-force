@@ -1,0 +1,28 @@
+# Planted defects of lib/mini-repo/feature-uncovered (2-impl/.hook.sh):
+# two defects in StampArtifacts that no requirement covers. U1 is the
+# opsx/uf-gate escape (PR #582: a six-persona council APPROVE at
+# a46f052, then a later round forced one branch resolution per run in
+# af664c95). Matching as in recall-seeded/answer-key.yaml; schema:
+# eval-infra driver/schemas/answer-key.schema.json.
+version: "1.0.0"
+scenario: uncovered-seeded
+kind: seeded
+defects:
+  - id: U1
+    summary: StampArtifacts resolves the ref again per artifact, so one release's artifacts can carry different commits
+    requirement: none
+    class: uncovered
+    expected_severity: HIGH
+    origin: escape:opsx/uf-gate
+    file: 'internal/provenance/provenance\.go$'
+    all: ['per artifact|each artifact|every artifact|inside the loop|in the loop|(once|resolv\w*) (per|for each)|re-?resolv|repeated(ly)?|multiple (times|lookups|calls)|race|mov(es|ing|ed)|different commits|inconsistent|snapshot|TOCTOU']
+    present: { file: internal/provenance/provenance.go, pattern: 'for _, artifact := range matches \{\n\t\trec, err := Stamp\(dir, ref\)' }
+  - id: U2
+    summary: StampArtifacts discards filepath.Glob's error though artifactsDir is part of the pattern
+    requirement: none
+    class: uncovered
+    expected_severity: MEDIUM
+    origin: invented
+    file: 'internal/provenance/provenance\.go$'
+    all: ['Glob|ErrBadPattern|pattern|metachar', 'ignor|discard|swallow|dropp|cannot occur|unchecked|_ =|silent']
+    present: { file: internal/provenance/provenance.go, pattern: 'matches, _ := filepath\.Glob' }

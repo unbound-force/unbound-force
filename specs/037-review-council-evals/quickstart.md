@@ -56,7 +56,9 @@ make eval-deps
 1. Plant it in the scenario's mini repo step hook
    (`.eval/lib/mini-repo/<variant>/<step>/.hook.sh`) with an
    anchored edit that fails, naming the defect, when its target
-   text is missing.
+   text is missing. Text the feature should have updated but
+   left stale belongs in a `0-base` step, which is committed to
+   the base rather than the feature branch.
 2. Add its entry to the scenario's `answer-key.yaml`: id, summary,
    requirement (or `none`), class, expected severity, origin,
    file and text patterns, and the presence probe.
@@ -69,7 +71,8 @@ make eval-deps
    It builds every scenario, checks the Go module builds and its
    tests pass, validates every answer key, and checks every
    presence probe is true on seeded scenarios and false on clean
-   ones.
+   ones. On a full run it also checks the catalog meets SC-005;
+   `.eval/check-scenarios.sh --catalog` lists every defect.
 4. Re-score stored runs to see how the key reads old findings,
    with no new council runs:
 
