@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:52:41Z
+compiled_at: 2026-12-14T09:40:24Z
 compiled_by: dewey-distill-auto
 sources:
   - governance-20261014T123131-jay-flowers
@@ -22,6 +22,38 @@ sources:
   - gate-integrity-20261102T033528-jay-flowers
   - gate-integrity-20261102T041749-jay-flowers
   - gatekeeping-20261028T174501-jay-flowers
+  - address-feedback-20261107T162509-jay-flowers
+  - agent-permissions-20261108T185716-jay-flowers
+  - agent-permissions-20261108T185722-jay-flowers
+  - agent-permissions-20261108T185724-jay-flowers
+  - agent-permissions-20261108T185726-jay-flowers
+  - agent-permissions-20261108T185728-jay-flowers
+  - documentation-20261110T231529-jay-flowers
+  - documentation-gate-20261103T213122-jay-flowers
+  - documentation-gate-20261105T170132-jay-flowers
+  - documentation-gate-20261105T174845-jay-flowers
+  - documentation-gate-20261110T152112-jay-flowers
+  - documentation-gates-20261110T212607-jay-flowers
+  - gate-command-20261102T165028-yvonne-devlin
+  - gatekeeping-20261106T144805-jay-flowers
+  - gatekeeping-20261106T184859-jay-flowers
+  - gatekeeping-20261107T160726-jay-flowers
+  - gatekeeping-20261107T202320-jay-flowers
+  - gatekeeping-20261109T212642-jay-flowers
+  - gatekeeping-20261110T195032-jay-flowers
+  - gatekeeping-20261110T211150-jay-flowers
+  - gatekeeping-20261110T212402-jay-flowers
+  - governance-gates-20261102T150915-yvonne-devlin
+  - governance-gates-20261102T165026-yvonne-devlin
+  - instruction-gates-20261115T204703-jay-flowers
+  - instruction-quality-20261106T175303-jay-flowers
+  - instruction-quality-20261110T190804-jay-flowers
+  - instruction-quality-20261112T183643-jay-flowers
+  - instruction-quality-20261207T034709-jay-flowers
+  - quick-fix-push-state-catch-to-zero-20261025T195221-jay-flowers
+  - review-dispatch-20261025T200956-jay-flowers
+  - review-process-20261107T162457-jay-flowers
+  - spec-governance-20261105T151807-jay-flowers
 topic: gatekeeping
 synthesis_model: gpt-6.2-sol
 ---
@@ -41,6 +73,8 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   gate; the human is the final gate authority (agents report and stop; the human decides).
 - Concrete protected values: npm runtime pins (@opencode-ai/plugin), GitHub Action `uses:` SHA pins, coverage floors
   (.opencode/vitest.config.ts, coverage-gate.json), review-matrix values (per_run_timeout_seconds).
+- Instruction-lint marker/body mismatches can be governance changes in disguise: fixing IL-021 mismatches in SC-006, MP-011, and TC-010 would change either review severity or the force of a clause, even if the edit looks like lint cleanup. [gatekeeping-20261109T212642-jay-flowers]
+  The PR #1001 / ADR-003 precedent is to fix wording-only IL-022 and IL-023 warnings inline, record options and a recommendation for the force-changing fixes in a Proposed ADR, and leave severity definitions and the advisory gate unchanged pending maintainer decision. [gatekeeping-20261109T212642-jay-flowers]
 
 ### Lockstep Records
 
@@ -55,6 +89,18 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   by manifests and testdata; the stale pin flows into baseline specs when the change archives.
 - Pins stay exact and immutable — never a mutable tag or name-addressed ref. The process conditions (rationale,
   verification, rollback, validation, commit scope), not the pin format, are the gate.
+- A security bump may amend its own live, unarchived OpenSpec delta in the same PR under the documented pin-update exception: limit the amendment to version literals and override enumerations, sweep every literal site, preserve requirement intent, and record the GHSA IDs and rollback in the CHANGELOG. [gatekeeping-20261106T184859-jay-flowers]
+  Leaving the delta untouched can archive a mandate for a known-vulnerable exact pin that already contradicts the merged manifest. [gatekeeping-20261106T184859-jay-flowers]
+- When a security pin rides an active change branch, update its proposal Impact and design Gatekeeping statements so they describe the delivered branch, and amend the governing unarchived override enumeration as well as the manifests, mirrors, provenance, tests, CHANGELOG, and docs. [gatekeeping-20261110T212402-jay-flowers]
+  For example, adding an override to tests alone leaves it outside the spec mandate if SC-FR-003 still enumerates only toml, zod, and uuid. [gatekeeping-20261110T212402-jay-flowers]
+- Reconcile a changed enforcement mechanism in the capability that owns the gate requirement, not just the capability that owns the command being edited. [spec-governance-20261105T151807-jay-flowers]
+  In PR #957, the scaffold capability explained the lockless install in design D2, but the CI capability still required locked `npm ci` as part of the `plugin-test` coverage-gate path; search unarchived deltas for the old mechanism and amend or coordinate with the owning change in the same PR before archive. [spec-governance-20261105T151807-jay-flowers]
+- Tracking a previously ignored lockfile can expose existing vulnerable transitive pins to OSV-Scanner for the first time. [gatekeeping-20261107T160726-jay-flowers]
+  PR #958 addressed that exposure with narrow exact-pin changes (zod 4.1.8→4.6.6, toml 4.2.0→5.0.1, and vite 8.3.2→8.3.6), a distinct CHANGELOG Fixed entry tying the advisories to the newly tracked lockfile, dated provenance with upstream git heads and sha512 integrities, and lockstep updates to exact-version tests and scaffold mirrors. [gatekeeping-20261107T160726-jay-flowers]
+  The exception still required enforcement and evidence: passing OSV-Scanner and npm audit, reproducible pin tests and plugin-suite validation, rollback documentation, and normal review and CI approval. [gatekeeping-20261107T160726-jay-flowers]
+- For a security override, put the advisory ID, root cause, verified provenance and date, explicit rollback, and spec reference in the tracked CHANGELOG rather than relying on the commit message. [gatekeeping-20261110T195032-jay-flowers]
+  Ship override-specific rollback instructions in the same commit on both the CHANGELOG and the runbook’s provenance paragraph; the reusable runbook wording is “a revert of the pin commit for the override in question,” not a reference to an earlier pin change. [gatekeeping-20261110T211150-jay-flowers]
+  PR #1031 needed follow-up commit b909c9b3 because a green scan and verified provenance did not satisfy the separate rollback condition. [gatekeeping-20261110T211150-jay-flowers]
 
 ### Staged Override Posture
 
@@ -94,6 +140,12 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   GitHub mutation or reply in the maintainer's stead.
 - Wiring an already-authorized limit into execution is not a gate modification when the configured value previously depended on an LLM copying it into a tool argument and the change preserves the canonical configuration and existing schema bounds. [gatekeeping-20261028T174501-jay-flowers]
   In `openspec/changes/derive-per-run-timeout` (issue #849), the reusable spec pattern is to leave the canonical config byte-for-byte unchanged; add only optional schema fields whose defaults preserve the existing `TimeoutSchema` maximum and provide no per-tier overrides; explicitly state that wiring raises the effective floor to the already-authorized `.uf/review-matrix.yaml` value `limits.per_run_timeout_seconds: 1200` under D11; and add a verification task that diffs both the canonical config and its scaffold mirror against the base branch and confirms the schema bound is unchanged. [gatekeeping-20261028T174501-jay-flowers]
+- When review feedback on a docs-only chore calls for a new CI gate, fix the symptom within the PR’s scope and split the gate into a spec-governed change: AGENTS.md requires a spec workflow for CI changes, and bundling the gate would cross the MP-007/MP-008 tier boundary even though adding it weakens nothing. [address-feedback-20261107T162509-jay-flowers, review-process-20261107T162457-jay-flowers]
+  Anchor the deferral when it is made: file a tracked follow-up before or with merge, link it from the PR description or fix commit, and seek reviewer concurrence in the original thread if the item was required before merge; a retrospective entry naming the gate also preserves the deferral, but does not establish concurrence. [address-feedback-20261107T162509-jay-flowers, review-process-20261107T162457-jay-flowers]
+  The truncation fix in PR #949 shipped without the requested gate, and the defect recurred on PR #968; scope the follow-up as a detection backstop, not a repeat of the payload persistence fix in issue #941 / PR #949. [address-feedback-20261107T162509-jay-flowers, review-process-20261107T162457-jay-flowers]
+  Under DE-001, implement the completeness gate as a tested executable that parses `.uf/dewey/learnings/*.md` and rejects bodies lacking terminal punctuation or sitting at the approximately 512-character cap. [address-feedback-20261107T162509-jay-flowers]
+- An advisory gate needs an owned escalation issue naming both the tightening criterion and the baseline cleanup it depends on. [gatekeeping-20261107T202320-jay-flowers]
+  PR #958’s design and `.uf/preflight.yaml` documented that instruction lint would become required after clearing the IL-010 error and warning backlog, but unlike the residuals tracked in #971, the prerequisite cleanup and tightening review had no scheduled owner. [gatekeeping-20261107T202320-jay-flowers]
 
 ### Review Hygiene
 
@@ -115,6 +167,10 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   baseline inflated 44% where the reported words compute to ~34%).
 - When triaging a validation-gate CLI integration into a pre-commit or pre-push hook, CI step, or agent validation loop, require exit-code propagation as an explicit acceptance criterion: a harness that swallows the CLI's nonzero exit silently turns the gate into a no-op. [gate-integrity-20261102T041749-jay-flowers]
   unbound-force#584, which wires `uf gate` as `validation_loop.script` on FullSend harnesses, makes verification of exit-code semantics in the harness loop a deliverable; flag similar work that omits this check. [gate-integrity-20261102T041749-jay-flowers]
+- Scope old-SHA-absence checks to functional locations such as `.github/workflows` when the old SHA is intentionally retained in the CHANGELOG and spec artifacts for rollback. [gatekeeping-20261106T144805-jay-flowers]
+  In fix-pinact-gaze-pin, the checked task’s repo-wide criterion contradicted the rollback records; write the acceptance criterion to match the check actually run. [gatekeeping-20261106T144805-jay-flowers]
+- In code review, a diff limited to JSON manifests (including the scaffold mirror), provenance testdata, CHANGELOG, docs, or Go/TypeScript source names no instruction file under the Linguist’s scope table. [instruction-quality-20261110T190804-jay-flowers]
+  The Linguist skips instruction lint and clarity review and returns APPROVE with zero findings; the Guard assesses pin compliance and provenance, and the Scribe/Curator assesses docs prose. [instruction-quality-20261110T190804-jay-flowers]
 
 ### Security-Gate Delegation
 
@@ -128,6 +184,40 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
   Under Constitution Principle VI and determinism pack DE-003, prescribed gate output must be tool-rendered, as in `format_unleash_exit` and `format_unleash_demo`; a skill is at most interim documentation. [gate-integrity-20261102T033528-jay-flowers]
 - Accept deduplication of gate or security-procedure text only if the extraction target is a tested tool or the control prose stays inline at the point of use, with an explicit acceptance criterion that the gate still enforces the same behavior and a structural-presence or seam test. [gate-integrity-20261102T033528-jay-flowers]
   A passing `make check` does not exercise prompt-level gate behavior. [gate-integrity-20261102T033528-jay-flowers]
+- When extracted tools own only some mutations, scope the guardrail’s exclusivity claim to those steps or explicitly name the sanctioned channels outside the tools. [instruction-quality-20261112T183643-jay-flowers]
+  In PR #1024, the `/uf.triage-issue` reminder correctly targeted steps 4.3/4.4, but Guardrail 8 still made a blanket claim that conflicted with fixed-enum label operations and sanitized issue searches. [instruction-quality-20261112T183643-jay-flowers]
+- Trace the provenance of values supplied to a tool’s allowlist, skip flag, or force flag, and compare the call template against both nearby guard prose and the tool schema. [instruction-quality-20261207T034709-jay-flowers]
+  In PR 1402, `/uf.review-pr` passed `automation_allowlist: [<prior_review.author.login>]` to `resolve_accepted_review_threads`; because the prior review was the current user’s own, the template classified that human as automation and made the RTH-FR-004 consent gate unreachable for the threads the step handled. [instruction-quality-20261207T034709-jay-flowers]
+  Quote both sides of that contradiction and classify it IQ-10 HIGH even if a separate ownership check limits the impact. [instruction-quality-20261207T034709-jay-flowers]
+
+## Gate Verification and Test Coverage
+
+- Text markers prove presence, not integrity: bind review checks to provenance-bearing dispatch records and fail closed on unmapped branches instead of accepting unrelated artifacts. [governance-gates-20261102T150915-yvonne-devlin]
+- When introducing strict branch-aware artifact lookup, audit every reader of repository artifacts, including keyword and coverage scanners, not just path-existence checks. [gate-command-20261102T165028-yvonne-devlin, governance-gates-20261102T165026-yvonne-devlin]
+  In unbound-force PR #582, `checkCoverageStrategy` kept collecting every task and plan candidate, allowing a sibling change’s coverage language to satisfy the active change’s Constitution IV check. [gate-command-20261102T165028-yvonne-devlin]
+  Search for remaining `filepath.Glob` calls over artifact bases and add a branch-mapped, multi-change regression test for each check so sibling artifacts cannot produce a false pass. [gate-command-20261102T165028-yvonne-devlin, governance-gates-20261102T165026-yvonne-devlin]
+- Test a class-wide permission invariant against the whole class, not the file that motivated it, and build any new sibling from the hardened shape. [agent-permissions-20261108T185716-jay-flowers, agent-permissions-20261108T185722-jay-flowers, agent-permissions-20261108T185724-jay-flowers, agent-permissions-20261108T185726-jay-flowers]
+  PR #959 hardened divisor-linguist.md but shipped divisor-determinism.md without terminal metacharacter denies because both guards read only the exemplar; widening the guard also exposed a wrapper-routing failure in divisor-determinism.md and missing denies in divisor-curator.md. [agent-permissions-20261108T185716-jay-flowers, agent-permissions-20261108T185722-jay-flowers, agent-permissions-20261108T185724-jay-flowers, agent-permissions-20261108T185726-jay-flowers]
+  Follow `TestReviewerCapabilities_RepoLocalPersonasEnrolled`: glob `.opencode/agents/*.md`, parse each frontmatter, and check terminal deny placement in bash permission maps with allow/ask entries, excluding scalar permissions such as `bash: true`. [agent-permissions-20261108T185722-jay-flowers, agent-permissions-20261108T185724-jay-flowers, agent-permissions-20261108T185726-jay-flowers]
+  Sweep for existing violations before widening the guard and budget fixes for newly covered personas and their byte-identical mirrors in the same change; `TestCanonicalSources_AreEmbedded` catches a canonical-only fix such as one to divisor-curator.md. [agent-permissions-20261108T185716-jay-flowers, agent-permissions-20261108T185722-jay-flowers, agent-permissions-20261108T185724-jay-flowers, agent-permissions-20261108T185728-jay-flowers]
+- Review an agent’s bash permission frontmatter and body as one contract: if a narrowed allowlist no longer permits a command the body tells the agent to run, update that instruction or keep the command allowed, and document graceful degradation where denial is possible. [instruction-quality-20261106T175303-jay-flowers]
+- Gates over executable blocks in instruction Markdown must recursively enumerate `.opencode/commands/`, `.opencode/agents/`, and `.opencode/skills/` and their byte-identical mirrors under `internal/scaffold/assets/opencode/`, since skills nest under their own directories. [instruction-gates-20261115T204703-jay-flowers]
+  The #1011 heredoc guard in `internal/scaffold/command_contract_test.go` initially scanned only commands; issue #1047 extended it after review found 41 unscanned bash blocks in agents and skills. [instruction-gates-20261115T204703-jay-flowers]
+
+## Documentation-Issue Gates
+
+- User-facing changes in unbound-force/unbound-force must have two tracking issues before merge: one in the current repo under the AGENTS.md Documentation gate and one in unbound-force/website under the constitution’s Cross-Repo Documentation rule and the website repo’s own gate, which explicitly covers breaking changes to user-facing workflows. [documentation-gate-20261103T213122-jay-flowers, documentation-gate-20261105T170132-jay-flowers, documentation-gate-20261110T152112-jay-flowers, documentation-gates-20261110T212607-jay-flowers]
+  Assess the CHANGELOG separately; it satisfies neither filing, and an issue pair for one bundled change does not cover another change in the same PR. [documentation-gates-20261110T212607-jay-flowers]
+- For OpenSpec changes to user-facing tool contracts, name both repos in the documentation task in `tasks.md` and record the resulting fully qualified issue references in the checked task, or point to the PR-body section that lists them. [documentation-gate-20261105T170132-jay-flowers, documentation-gate-20261105T174845-jay-flowers, documentation-gate-20261110T152112-jay-flowers]
+  The preflight task’s record of unbound-force/unbound-force#951 and unbound-force/website#373 was auditable; its checked-off sibling task with no references was not. [documentation-gate-20261105T174845-jay-flowers]
+  A current-repo issue that leaves website guidance under “Remaining,” as unbound-force/unbound-force#1012 did for PR #1005, is evidence that the second issue is still missing, not a substitute for it. [documentation-gate-20261110T152112-jay-flowers]
+- Verify claimed remediation in the issue tracker: run `gh issue view` on each reference in its recorded repo and confirm it exists, is OPEN, and has a matching title. [documentation-20261110T231529-jay-flowers]
+  Check the repository’s docs-label convention too: PR #1004’s references, #1036 and unbound-force/website#406, were valid and satisfied the filing gate, but missing labels hid them from label-filtered duplicate searches. [documentation-20261110T231529-jay-flowers]
+  When looking for potentially missing issues, search titles and bodies for the change name, spec ID, and new flag names instead of relying on labels alone, since the docs/documentation label namespace is not standardized. [documentation-gates-20261110T212607-jay-flowers]
+- A dispatched Curator with explicit prohibitions on issue creation or external access must report blocking findings and propose curation actions, not file issues despite the agent definition’s filing mandate. [review-dispatch-20261025T200956-jay-flowers]
+  Without tracker access, triangulate fully qualified CHANGELOG references, checked documentation tasks, and learning files in the diff; verify inherited content asks against the working tree, cite a learning that records an orphaned ask as evidence of the gap rather than closure, and delegate read-only tracker verification to the consolidating parent. [review-dispatch-20261025T200956-jay-flowers]
+- The documentation-issue deadline is before merge, not before review approval: the user can waive a missing-issue review finding through the parent’s curation question without changing the merge deadline. [quick-fix-push-state-catch-to-zero-20261025T195221-jay-flowers]
+  Only the parent may propose filing with explicit human approval, and the redispatch’s `existing_reviews` should record the waived finding’s severity, description, and justification so the Curator does not reopen the same review finding. [quick-fix-push-state-catch-to-zero-20261025T195221-jay-flowers]
 
 ## History
 
