@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:56:41Z
+compiled_at: 2026-12-14T09:48:48Z
 compiled_by: dewey-distill-auto
 sources:
   - openspec-quality-20261010T161811-jay-flowers
@@ -76,6 +76,14 @@ sources:
   - spec-governance-20261101T174940-jay-flowers
   - spec-governance-20261101T192325-jay-flowers
   - spec-review-20261102T033336-jay-flowers
+  - openspec-20261104T142420-jay-flowers
+  - openspec-20261104T225830-jay-flowers
+  - openspec-20261105T183449-jay-flowers
+  - openspec-20261107T191428-jay-flowers
+  - openspec-20261107T195538-jay-flowers
+  - openspec-20261109T135459-jay-flowers
+  - openspec-20261110T151953-jay-flowers
+  - openspec-20261110T202823-jay-flowers
 topic: openspec
 synthesis_model: gpt-6.2-sol
 ---
@@ -99,6 +107,8 @@ design, and tasks: for new observable surface, state the test as MUST in all thr
 fix-tui-git-output-leak's design-level "MAY add a test" against a conditional tasks item opened a
 legitimate skip path, nothing can already cover a field that does not exist yet, and "No test changes
 required" must be evaluated against the NEW surface, not just the removed one.
+
+Before merging bundled issue fixes on an `opsx/*` branch, record each fix in the governing change: name the issue in a What Changes bullet or Bundled fixes note, add a tasks.md item, and append `(Spec: <change-path>, Fixes: #N)` to its CHANGELOG entry as prescribed by the change's documentation task. [openspec-20261104T142420-jay-flowers] The change directory is the audit surface, not the commit log or issue tracker: PR 949 recorded #941, #945, and #943 but shipped #946 and #942 without the corresponding records. [openspec-20261104T142420-jay-flowers]
 
 Derive the proposal's New/Modified/Removed inventory from the shipped deltas, not from conceptual impact: diff it in both directions against the current `specs/<capability>/spec.md` layout, and check the main-spec listing separately because validation does not compare proposal prose with the delta tree. [openspec-20261027T154816-jay-flowers, openspec-20261027T154826-jay-flowers, openspec-20261031T145545-jay-flowers] A Speckit architectural spec under `specs/` is not an OpenSpec baseline; replicator-version-floor cited one for `doctor-replicator-group` while shipping an ADDED delta under `doctor-replicator` and no delta for its declared New capability. [openspec-20261027T154826-jay-flowers] For a genuinely unclaimed capability with a single ADDED-only delta, declare that exact capability as New and Modified as none; reviewer-capabilities-init-survival instead listed two names while shipping only `scaffold-ownership`. [openspec-20261031T135823-jay-flowers, openspec-20261031T145545-jay-flowers, openspec-20261102T194531-jay-flowers] Whether a pending predecessor alone qualifies a capability for the proposal's Modified ledger remains disputed; see Open Conflicts. [openspec-20261031T135823-jay-flowers, openspec-20261102T194531-jay-flowers]
 
@@ -142,7 +152,11 @@ cite them). Renumbering sweeps must cover spec deltas, tasks, design, proposal, 
 
 Audit the repo's overlay separately from native validation: check the opening delta header comment, the numbering allocation note, and the requirement opener `**ID: <CAP>-FR-NNN** This requirement MUST be satisfied.` under MP-002/MP-013/MP-014. [spec-conventions-20261102T200843-jay-flowers] Preserve a predecessor's ID line in every MODIFIED replacement; if the requirement was genuinely never numbered, document the exception in the allocation header, following the `dispatch_agent_run Tool` precedent rather than silently repeating the omission. [openspec-20261102T151734-jay-flowers, openspec-20261102T151736-jay-flowers] Advisor Host-Model Fallback stayed unnumbered through successive replacements because OpenSpec matches by requirement name and does not flag a missing ID. [openspec-20261102T151734-jay-flowers, openspec-20261102T151736-jay-flowers]
 
+Under MP-002 identifier stability, do not assign a new ID when modifying a requirement that is unnumbered in the canonical spec. [openspec-20261109T135459-jay-flowers] Follow fix-pinact-gaze-pin: use the MP-014 header to give the unnumbered predecessor's live location (`openspec/specs/ci/spec.md:46` in that change), explain why no ID exists to reuse, identify the grep-verified unclaimed range reserved for future numbered changes, and point to the sibling capabilities' numbered requirements. [openspec-20261109T135459-jay-flowers] Start the MODIFIED body directly with normative text and end it with a Previously paragraph quoting the unnumbered live text verbatim. [openspec-20261109T135459-jay-flowers]
+
 A requirement first established by ADDED needs a fresh ID even if it descends from an orphan MODIFIED entry; the no-renumbering rule protects existing IDs and does not excuse leaving a new requirement unnumbered. [openspec-20261101T174938-jay-flowers, spec-governance-20261101T192325-jay-flowers] Check the highest allocation and reservations across the capability's pending deltas, allocate the next available ID, and rerun `openspec validate --strict`; the ID line fits within the 500-character ADDED description budget. [openspec-20261101T174938-jay-flowers, spec-conventions-20261102T200843-jay-flowers] In fix-uf-finale-ci-poll-gh-schema, restarting at FR-001 collided with the fetch-pr-review-context origin's FR-001..FR-010 and ignored the extension's FR-013..FR-016. [openspec-20261102T194531-jay-flowers]
+
+Do not copy the generic “this change allocates no FR ids” header from a modify-only delta that reuses existing IDs into a delta with ADDED requirements; read the latest allocation header, allocate from and update the reserved range, and give every new requirement its `**ID: XX-FR-NNN** This requirement MUST be satisfied.` opener. [openspec-20261110T202823-jay-flowers] The initial plugin-lock-advisories delta copied that header even though init-override-stubs-gitignore-sync reserved SC-FR-016..018 for future scaffold changes, leaving the additions without IDs that later amendments could cite. [openspec-20261110T202823-jay-flowers]
 
 ### Supersession & deferred validation
 
@@ -153,6 +167,10 @@ superseded-by references at the specific stale requirement lines (the only order
 enforcement point), pin archive order in the proposal's Sequencing section, and add deferred-validation
 tasks (the task 9.2/9.3 pattern from unleash-direct-review-dispatch / unleash-deterministic-tools). A
 note written only in the superseding change's artifacts is never read by the sibling's archive step.
+
+If a clause being superseded belongs to a requirement that is not yet canonical, put a header note in the superseded delta naming the superseding requirement, or open a tracking issue for archive-time reconciliation. [openspec-20261110T151953-jay-flowers] In feedback-reply-tools (PR #1007), the proposal-only note superseding the reject+prefix recording clause of feedback-loop-scope's AFS-FR-002 did not prevent the older MUST from becoming canonical verbatim when the earlier change archived. [openspec-20261110T151953-jay-flowers]
+
+When templating superseded-by annotations, include “That change MUST archive after this change” only where the superseding change actually restates the requirement text, and mirror every ordering assertion in the proposal's What Changes section, design decisions, and delta header comments. [openspec-20261107T191428-jay-flowers] In retroactive-push-skill-contracts (PR 948), the illustrative spawn-subtask-classification-params annotation asserted a constraint absent from all four central surfaces. [openspec-20261107T191428-jay-flowers]
 
 Deferred-validation tasks fire only at the deferring change's own archive gate: "after sibling X
 archives, re-verify anchors" is safe when Sequencing pins X first, but "before sibling Y archives,
@@ -183,13 +201,19 @@ openspec/specs/, not pending changes) — record the deferred validation as an e
 re-run validation and re-check anchors after archive. When the target capability has no main spec
 yet, verify inter-delta consistency against the unarchived predecessor's delta directly.
 
+When no canonical capability exists and the amendment cannot be expressed as MODIFIED, the review-dispatch-consumer-bounds pattern is to allocate a fresh FR range in the MP-014 header, name the reservation it draws from, and restate the amended clauses in full under ADDED Requirements. [openspec-20261104T225830-jay-flowers] Each new requirement body names the base requirement IDs it amends and states an explicit conflict rule. [openspec-20261104T225830-jay-flowers]
+
 For MODIFIED and REMOVED anchors, grep each exact `### Requirement:` heading across pending spec files and verify it verbatim in the predecessor that owns it; two capabilities can describe the same command without owning the same headings. [openspec-20261026T182018-jay-flowers] For example, update-run-pipeline-plan's four target headings are owned by `run-plan-command`, not the `run-pipeline-plan` capability from command-prose-pilot. [openspec-20261026T182018-jay-flowers] Search both `specs/<capability>.md` and `specs/<capability>/spec.md`: even a single change, such as derive-per-run-timeout, can mix layouts. [openspec-20261102T033332-jay-flowers]
 
 Same-name matching is necessary but not sufficient: enumerate every pending delta carrying the exact heading, not merely the cited predecessor, and name every relevant change in the archive-order constraint unless its stale text is reconciled directly. [openspec-20261031T221010-jay-flowers, spec-governance-20261031T221006-jay-flowers, spec-governance-20261101T174940-jay-flowers, spec-review-20261102T033336-jay-flowers] A sequencing declaration is not an automated guard: a stale same-name MODIFIED delta archived later can overwrite the correction, while a contradiction under a different heading survives regardless of order. [openspec-20261031T221010-jay-flowers, spec-governance-20261031T221006-jay-flowers] For the latter, amend the pending delta, ship a MODIFIED entry under the actual affected heading, or narrow the supersession claim. [openspec-20261031T221010-jay-flowers] Before choosing ADDED to repair an orphan MODIFIED entry, search the exact heading across pending changes to confirm that no predecessor actually established it. [spec-governance-20261101T174940-jay-flowers]
 
+In a delta-of-delta stack, quote the current stacked text in the MODIFIED requirement's Previously paragraph, including any intervening sibling's pin bump or rollback-SHA refresh, rather than defaulting to the original author's text. [openspec-20261105T183449-jay-flowers] The design's archive-order statement must name every unarchived predecessor carrying the replaced text, including siblings whose files were not edited, because archiving does not automatically verify canonical text. [openspec-20261105T183449-jay-flowers]
+
 Compose concurrent replacements before pinning order: if each sibling retains the old value of the clause the other changes, either archive order loses a fix. [openspec-20261102T211404-jay-flowers, openspec-20261102T211406-jay-flowers] The competing FR-006 replacements in fix-uf-finale-ci-poll-gh-schema and review-dispatch-diff-manifest illustrate the failure: one resurrected `exceeds_threshold` semantics that the other repealed, while the other retained the always-true `ci_pending` rule. [openspec-20261102T211404-jay-flowers, openspec-20261102T211406-jay-flowers]
 
 MODIFIED replaces the complete requirement, including scenarios, so diff the scenario set as well as the prose and carry forward every still-valid scenario or document why it is deliberately dropped. [openspec-20261031T181043-jay-flowers, openspec-20261031T181045-jay-flowers, openspec-delta-review-20261031T213214-jay-flowers] Model-matrix-delegation copied its predecessor's prose but dropped 14 of 16 scenarios, including input rejection and skill-resolution cases. [openspec-20261031T181045-jay-flowers, openspec-20261031T213223-jay-flowers] In an ADDED requirement, inherited scenario names have no mechanical continuity benefit: use one canonical scenario per behavior and record lineage in design.md rather than carrying equivalent scenarios under separate names. [openspec-20261101T192327-jay-flowers]
+
+After every edit to a MODIFIED restatement, recount the delivered `#### Scenario:` headers and update the numbering preamble to distinguish verbatim carry-forwards from replacements and additions; future archivers use that claim to verify scenario continuity. [openspec-20261107T195538-jay-flowers] PR 948's retroactive unleash delta claimed twenty-four carry-forwards but delivered twenty-six headers: twenty-three scenarios carried forward verbatim, and three new #934-driven fallback scenarios replaced the collision scenario. [openspec-20261107T195538-jay-flowers]
 
 ### Unarchived changes as second ledger
 
