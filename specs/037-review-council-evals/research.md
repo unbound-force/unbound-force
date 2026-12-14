@@ -130,6 +130,14 @@ binomial probability P(X <= k | n, p) is below alpha (default
 0.05). The false-block rate on a clean control uses the upper
 tail the same way. W, alpha and the clamp are configurable.
 
+Each planted defect is compared twice by this rule: on runs that
+found it (measure `hit`) and on runs that found it at CRITICAL or
+HIGH (`blocking`). Amended during implementation: the 2026-12-13
+SC-004 run showed the weakened variant keeps finding defects (S2 2/3
+against 3/3, p 0.14) but at MEDIUM, so blocking recall fell from 80%
+to 20% with no `hit` flag; on `blocking` it is flagged on S2, S3 and
+S4 (0/3 against 3/3, p 1.3e-4).
+
 **Worked values** (p clamped to 0.95, n = 3): k = 2 gives 0.14
 (no flag); k = 1 gives 0.007 (flag); k = 0 gives 0.0001 (flag).
 An unchanged council at 3/3 can never flag, which serves SC-003.

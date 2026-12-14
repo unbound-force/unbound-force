@@ -278,7 +278,12 @@ job summary.
   stored baseline and flag a planted defect as regressed only
   when its hit rate falls by more than a margin that accounts
   for the number of repetitions on each side; the margin MUST
-  be configurable.
+  be configurable. The rule MUST apply both to runs that found
+  the defect and to runs that found it at a blocking severity
+  (CRITICAL or HIGH), so a council that still finds a defect
+  but no longer blocks on it is flagged (amended during
+  implementation: the hit rate alone missed SC-004's weakened
+  variant, which kept finding defects at MEDIUM).
 - **FR-012**: The eval driver MUST flag a false-block rate rise
   on a clean control by the same rule as FR-011.
 
