@@ -389,6 +389,14 @@
                 "type": "string",
                 "description": "Defect id, or 'false-block' for a clean scenario."
               },
+              "measure": {
+                "enum": [
+                  "hit",
+                  "blocking",
+                  "false-block"
+                ],
+                "description": "What the counts are: runs that found the defect (hit), runs that found it at CRITICAL or HIGH (blocking), or false blocks on a clean scenario (false-block). Absent in reports from drivers before it, meaning hit."
+              },
               "baseline_hits": {
                 "type": "integer",
                 "minimum": 0

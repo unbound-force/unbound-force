@@ -6,6 +6,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-council-evals blocking regressions: the council eval
+  baseline comparison now also flags a planted defect the council
+  still finds but no longer rates CRITICAL or HIGH (measure
+  `blocking`), which the hit count alone missed. The eval-infra
+  driver pin moves to `cbff6988` (eval-infra#124); rollback
+  `888a1191`. (Spec: specs/037-review-council-evals/spec.md,
+  FR-011)
 - review-council-evals workflow: `ci_eval_council.yml` runs the
   council scenarios from CI, by hand (`ref`, `set` quick or full,
   `profiles`, `reps`, `compare`) and weekly on `main` as the

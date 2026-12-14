@@ -81,6 +81,9 @@ overrides reviewers names exactly the `divisor-*` agents that exist.
 last three (`--window`) are pooled and every variant is compared with
 their `baseline` variant. A planted defect is flagged when the
 branch's hits are improbably low at the pooled rate (one-sided
-binomial, alpha 0.05, rate clamped to 5 to 95 percent): with a perfect
+binomial, alpha 0.05, rate clamped to 5 to 95 percent), counted two
+ways: runs that found it (`hit`) and runs that found it at CRITICAL
+or HIGH (`blocking`), so a council that stops blocking on a defect it
+still finds is flagged too: with a perfect
 baseline and 3 runs, 2/3 passes and 1/3 is flagged. False blocks on
 `recall-clean` are flagged the same way when improbably high.
