@@ -1,10 +1,12 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:40:42Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-14T09:28:20Z
+compiled_by: dewey-distill-auto
 sources:
   - ci-1
+  - gaze-20261116T182130-jay-flowers
 topic: crapload
+synthesis_model: gpt-6.2-sol
 ---
 
 # Crapload
@@ -61,6 +63,16 @@ slow tests.
 - Structural dead branches: `isPointerArgStore`'s `tracesToParam`
   Swiss-Army helper catches all real SSA cases, capping coverage at
   ~50%; fix via structural decomposition.
+
+## Baseline drift and branch review
+
+On 2026-11-16, running `gaze crap --format=text --coverprofile=coverage.out ./...` on branch `quick/fix-triage-issue-step-4-4-recording-inst` failed baseline comparison with “15 regressions, 1 new-function violations.” [gaze-20261116T182130-jay-flowers]
+The checkout's tracked `.gaze/baseline.json` was a stale baseline generated in another repository under `/home/maburgha/GIT/ProdSec/uf-unbound-force`; its 523 entries used absolute paths and referenced packages absent from the checkout, including `internal/sprint`, `internal/sync`, `internal/orchestration`, `internal/metrics`, and `internal/impediment`. [gaze-20261116T182130-jay-flowers]
+
+Use `--baseline-root /home/maburgha/GIT/ProdSec/uf-unbound-force` to normalize those absolute paths to module-relative paths without changing the tracked baseline. [gaze-20261116T182130-jay-flowers]
+Regenerating the baseline instead would rewrite `.gaze/baseline.json` and dirty the working tree mid-review. [gaze-20261116T182130-jay-flowers]
+The comparison still reported main-vs-baseline drift after path normalization. [gaze-20261116T182130-jay-flowers]
+A Markdown-only diff with no `.go` changes cannot change Go CRAP scores, so classify regressions in that comparison as pre-existing baseline drift, not branch-caused regressions. [gaze-20261116T182130-jay-flowers]
 
 ## History
 
