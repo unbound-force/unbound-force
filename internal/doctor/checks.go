@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -900,6 +901,11 @@ func checkScaffoldedFiles(opts *Options) CheckGroup {
 			InstallHint: "Run: uf init",
 		})
 	}
+
+	// Advisory: .opencode/.gitignore must stay visible to git so the
+	// scaffold's deployment reaches the committed tree (SC-FR-019,
+	// design D5).
+	group.Results = append(group.Results, checkOpencodeGitignoreVisibility(opts))
 
 	// Check .opencode/dcp.jsonc content — verifies that DCP's
 	// protectTags feature is configured so <protect> tags in
@@ -2473,6 +2479,79 @@ func checkTrackedPluginLock(opts *Options) CheckResult {
 		Severity:    Warn,
 		Message:     "package-lock.json is gitignored but still tracked",
 		InstallHint: "git rm --cached .opencode/package-lock.json, then commit",
+	}
+}
+
+// checkOpencodeGitignoreVisibility detects the state issue #1465 leaves
+// behind: an .opencode/.gitignore that exists but git ignores, so the
+// scaffold's deployment never reaches a committed tree (SC-FR-019,
+// design D5). The file is a scaffold deployment, so the check belongs to
+// the Scaffolded Files group; severity follows the group's bars — an
+// absent file fails with the init hint like .specify/ and dcp.jsonc,
+// while an ignored file only warns: the repo keeps working until the
+// next tree-dirtying event and a uf init re-run repairs it through the
+// SC-FR-015 merge path's removal step. checkTrackedPluginLock is the
+// mechanical model — the probe runs under LC_ALL=C so the
+// not-a-repository signature stays locale-stable, the signature is
+// matched first so no real git failure can masquerade as the
+// outside-a-repository skip, outside a repository the check passes
+// reporting the skip, a nil Options.ExecCmd passes "not checked", and
+// any other git failure warns with the underlying error and command
+// output.
+func checkOpencodeGitignoreVisibility(opts *Options) CheckResult {
+	if opts.ExecCmd == nil {
+		return CheckResult{Name: ".opencode/.gitignore", Severity: Pass, Message: "not checked"}
+	}
+
+	// Absence is judged before the probe: check-ignore reports ignore
+	// rules, not file existence, so a missing file would otherwise
+	// surface as the healthy state. The stat-and-fail form mirrors the
+	// group's .specify/ missing-artifact precedent.
+	gitignorePath := filepath.Join(opts.TargetDir, ".opencode", ".gitignore")
+	if _, err := os.Stat(gitignorePath); err != nil {
+		return CheckResult{
+			Name:        ".opencode/.gitignore",
+			Severity:    Fail,
+			Message:     "not found",
+			InstallHint: "Run: uf init",
+		}
+	}
+
+	// check-ignore exits 0 when an ignore rule matches the path and 1
+	// when none does. LC_ALL=C pins git's messages to the untranslated
+	// C locale so the signature below stays stable whatever the user's
+	// locale (the checkTrackedPluginLock pattern).
+	output, err := opts.ExecCmd("env", "LC_ALL=C", "git", "-C", opts.TargetDir,
+		"check-ignore", "-q", "--", filepath.Join(".opencode", ".gitignore"))
+	if err == nil {
+		return CheckResult{
+			Name:        ".opencode/.gitignore",
+			Severity:    Warn,
+			Message:     "exists but is ignored by git",
+			InstallHint: "uf init",
+		}
+	}
+	// The outside-a-repository signature is matched first so no real
+	// git failure can masquerade as the skip (design D5). Exit 1 is
+	// check-ignore's "no rule matches" answer — the healthy
+	// visible-to-git state. The exit status is read off *exec.ExitError
+	// (the gate and stealth pattern): os/exec exposes it through no
+	// other channel across the ExecCmd seam.
+	if gitNotARepositoryRe.Match(output) {
+		return CheckResult{Name: ".opencode/.gitignore", Severity: Pass, Message: "not a git repository"}
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return CheckResult{Name: ".opencode/.gitignore", Severity: Pass, Message: "visible to git"}
+	}
+	message := fmt.Sprintf("git check-ignore failed: %v", err)
+	if detail := strings.TrimSpace(string(output)); detail != "" {
+		message += ": " + detail
+	}
+	return CheckResult{
+		Name:     ".opencode/.gitignore",
+		Severity: Warn,
+		Message:  message,
 	}
 }
 

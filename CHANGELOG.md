@@ -1806,6 +1806,40 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- fix-init-gitignore-gaps: re-running `uf init` now repairs the two
+  gitignore gaps that left uf-scaffolded repos with uncommitted
+  runtime files. First, opencode's plugin activation writes
+  `.opencode/.gitignore` with a final `.gitignore` line that makes
+  the file ignore itself; the scaffold's merge path retained every
+  existing line, so `git add -A` skipped the file, fresh clones had
+  no `.opencode/.gitignore` at all, and the canonical `.vitest/`
+  and `coverage/` lines never reached the committed tree -- while
+  the same opencode-written `package.json` line hid the tracked
+  plugin manifest `.opencode/package.json` from `git add`
+  (SC-FR-003 forbids ignoring it). The merge path now drops the
+  four subverting lines (`.gitignore`, `/.gitignore`,
+  `package.json`, `/package.json`) by exact line match, keeps every
+  other user line in place and order, and reports `upgraded` with
+  a `removed lines: ...` detail beside the byte-identical
+  `appended missing lines: ...` detail, so the repair runs even
+  when no canonical line is missing (the exact reproduction case)
+  and the deployed file and the manifest become committable.
+  Second, the managed root `.gitignore` block now ignores the three
+  runtime paths uf's own tools write between init runs --
+  `.uf/gateway.pid`, `.uf/replicator/replicator.log` and
+  `.opencode/undefined/` (opencode run logs under an unresolved
+  path) -- which previously dirtied agent checkouts (gh-hud refuses
+  to dispatch into a dirty checkout); existing repos pick the three
+  lines up through the existing in-place managed-region upgrade,
+  which reports `upgraded` on the next init run. `uf doctor` gains
+  the matching advisory in the existing "Scaffolded Files" group:
+  an existing but git-ignored `.opencode/.gitignore` warns with an
+  `uf init` remediation, an absent file fails with the group's
+  `Run: uf init` hint, a visible file passes, and outside a git
+  repository or without the command-execution seam the check skips
+  as Pass.
+  (Spec: openspec/changes/fix-init-gitignore-gaps/)
+  (Fixes: #1465, Docs: #1466)
 - jsonc-opencode-config: `.eval/lib/key-from-opencode-config.sh`
   now reads the `OPENCODE_CONFIG_CONTENT` org secret as JSONC
   (comments, trailing commas), as opencode does, converting it
