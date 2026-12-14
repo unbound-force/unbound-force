@@ -49,6 +49,7 @@ import {
   createRelaySpecReviewGateTool,
   createPersistUnleashSummaryTool,
   createPreflightDeclaredChecksTool,
+  createProjectContextTool,
   createRecordHumanDecisionTool,
   DELEGATION_BYTES_PER_TOKEN,
   DELEGATION_CACHED_PREFIX_TOKENS,
@@ -59,6 +60,7 @@ import {
   type GitExec,
   type GitPushData,
   type ProgressState,
+  type ProjectContextData,
   type ResolveBaseRefData,
   resolveKey,
   sanitizeSlug,
@@ -191,6 +193,7 @@ describe("UfWorkflowPlugin", () => {
       "uf_unleash_detect_resume",
       "uf_unleash_resolve_issue",
       "uf_unleash_route_decision",
+      "uf_workflow_project_context",
       "write_feedback_triage_artifact",
       "write_unleash_summary",
     ])
@@ -461,6 +464,77 @@ describe("resolve_base_ref", () => {
 
     expect(capturedCwds.length).toBeGreaterThan(0)
     expect(capturedCwds[0]).toBe("/my/project")
+  })
+})
+
+// ---------------------------------------------------------------------------
+// uf_workflow_project_context tool tests (DE-001 extraction, DE-007
+// seam verification — review round 2 of PR #1534)
+// ---------------------------------------------------------------------------
+
+/** Helper to invoke the tool and parse its JSON output. */
+async function invokeProjectContext(
+  cwd: string,
+  fileExists: (path: string) => boolean,
+): Promise<ToolResult<ProjectContextData>> {
+  const projectContextTool = createProjectContextTool(cwd, fileExists)
+  const result = await (projectContextTool as { execute: (args: Record<string, never>, ctx: { sessionID: string }) => Promise<{ output: string }> })
+    .execute({}, { sessionID: "test-session" })
+  return JSON.parse(result.output) as ToolResult<ProjectContextData>
+}
+
+describe("uf_workflow_project_context", () => {
+  // DE-007 Layer 1 (registration surface) is pinned by the
+  // "server resolves and registers resolve_base_ref tool" test above:
+  // uf_workflow_project_context appears in the registered tool map.
+
+  // DE-007 Layer 2: documented output shape — the golden envelope the
+  // uf.run-pipeline-plan guardrail block and disk-handoff row defer to.
+  it("returns applyUFOnlyRules true when the project root contains internal/scaffold/assets/", async () => {
+    const result = await invokeProjectContext("/fake/project", (path) =>
+      path === join("/fake/project", "internal/scaffold/assets"),
+    )
+    expect(result.status).toBe("ok")
+    expect(result.data).toEqual({ scaffoldAssets: true, applyUFOnlyRules: true })
+  })
+
+  // DE-007 Layer 3 negative test: a root without the directory derives
+  // applyUFOnlyRules false from the tool, never from prose re-derivation.
+  it("returns applyUFOnlyRules false for a non-uf project root", async () => {
+    const result = await invokeProjectContext("/fake/project", () => false)
+    expect(result.status).toBe("ok")
+    expect(result.data).toEqual({ scaffoldAssets: false, applyUFOnlyRules: false })
+  })
+
+  // Write→read round-trip against the real filesystem: an empty temp
+  // root reports false; creating internal/scaffold/assets/ flips the
+  // tool's answer without any prose change.
+  it("round-trips the filesystem state into the returned booleans", async () => {
+    const root = mkdtempSync(join(tmpdir(), "uf-project-context-"))
+    try {
+      const before = await invokeProjectContext(root, existsSync)
+      expect(before.status).toBe("ok")
+      expect(before.data).toEqual({ scaffoldAssets: false, applyUFOnlyRules: false })
+
+      mkdirSync(join(root, "internal/scaffold/assets"), { recursive: true })
+      const after = await invokeProjectContext(root, existsSync)
+      expect(after.status).toBe("ok")
+      expect(after.data).toEqual({ scaffoldAssets: true, applyUFOnlyRules: true })
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  // Error contract: a probe failure surfaces as PROBE_ERROR, never a
+  // silent boolean (adversary round-2 finding on the prose check).
+  it("surfaces a probe failure as PROBE_ERROR, never a silent boolean", async () => {
+    const result = await invokeProjectContext("/fake/project", () => {
+      throw new Error("EACCES: permission denied")
+    })
+    expect(result.status).toBe("error")
+    expect(result.code).toBe("PROBE_ERROR")
+    expect(result.retryable).toBe(false)
+    expect(result.message).toContain("EACCES")
   })
 })
 

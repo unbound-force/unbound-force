@@ -31,3 +31,17 @@
 - [x] 3.2 Run `go test ./internal/scaffold/...` (drift and
   command-contract tests)
 - [x] 3.3 Run `make check`
+
+## 4. DE-001 applicability extraction (review round 2)
+
+- [x] 4.1 Extract the uf-repository-only applicability check to the
+  `uf_workflow_project_context` tool (`{scaffoldAssets,
+  applyUFOnlyRules}`); defer to it in the guardrail block and the
+  "Before `/uf.finale`" disk-handoff row; sync both command and
+  plugin mirrors byte-identically
+- [x] 4.2 DE-007 seam verification for `uf_workflow_project_context`:
+  registration surface (plugin tool map), documented output shape
+  (golden `{scaffoldAssets, applyUFOnlyRules}` envelope),
+  write→read round-trips, and the negative test proving the value
+  is tool-derived (a root without `internal/scaffold/assets/`
+  returns `applyUFOnlyRules: false`)
