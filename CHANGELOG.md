@@ -1813,6 +1813,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-council-evals S5 replant: the `recall-seeded` weakened-test
+  seed now makes `TestLookup_SHA256Repository` accept any non-empty
+  object name. The old seed only dropped a length check that
+  `got == head` already implied, in a test file that is new in the
+  diff, so it planted nothing a reviewer could find (0 of 8 runs).
+  Weekly baselines from before the replant score S5 at 0, so an S5
+  regression can be flagged only once they leave the three-run
+  window.
+  (Spec: specs/037-review-council-evals/spec.md)
 - fix-init-gitignore-gaps: re-running `uf init` now repairs the two
   gitignore gaps that left uf-scaffolded repos with uncommitted
   runtime files. First, opencode's plugin activation writes
