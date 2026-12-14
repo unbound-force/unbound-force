@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T20:04:22Z
+compiled_at: 2026-12-14T09:56:16Z
 compiled_by: dewey-distill-auto
 sources:
   - scaffold-1
@@ -77,6 +77,18 @@ sources:
   - scaffold-ownership-20261101T215427-jay-flowers
   - scaffold-ownership-20261102T035440-jay-flowers
   - scaffold-ownership-20261102T035442-jay-flowers
+  - scaffold-20261105T183458-jay-flowers
+  - scaffold-20261106T180912-jay-flowers
+  - scaffold-20261106T184049-jay-flowers
+  - scaffold-20261107T164843-jay-flowers
+  - scaffold-20261108T180415-jay-flowers
+  - scaffold-20261115T221636-jay-flowers
+  - scaffold-20261116T121816-jay-flowers
+  - scaffold-20261116T121826-jay-flowers
+  - scaffold-20261130T193741-jay-flowers
+  - scaffold-20261206T232924-jay-flowers
+  - scaffold-20261206T232927-jay-flowers
+  - scaffold-sync-20261105T170137-jay-flowers
 topic: scaffold
 synthesis_model: gpt-6.2-sol
 ---
@@ -97,6 +109,7 @@ synthesis_model: gpt-6.2-sol
 - Review shortcut: identical `index <old>..<new>` blob-hash lines on canonical and mirror hunks of a unified diff prove byte parity; mismatched pairs are immediate, localized
   drift evidence. Quick check only — the Go drift suite is the CI gate.
 - Matching old/new hashes verify parity at both base and head without reading either file, subject to the usual caveat about abbreviated hashes; if hashes differ or an expected twin is missing from the diff, run the drift suite rather than treating the pair as verified. [scaffold-mirror-20261102T170222-jay-flowers, scaffold-mirror-verification-20261103T210014-jay-flowers, scaffold-mirrors-20261025T145313-jay-flowers, scaffold-mirrors-20261031T133108-jay-flowers]
+- For a head-only check on a manifest-delivered diff, compare just the post-image blob hashes; PR 950 verified all four mirror pairs this way. [scaffold-sync-20261105T170137-jay-flowers]
 - Most-flagged spec-review finding: modifying `.opencode/` files without syncing the embedded twin (all 6 reviewers flagged it in add-todowrite-to-pipelines). Proposals touching
   live plugin/command/lib files MUST include lockstep scaffold-sync tasks naming the twin paths from the start.
 - In Unbound Force, only the 13 `uf.*` commands under `.opencode/commands/` have UF embedded twins; `speckit.*`, `opsx-*`, and other non-UF commands do not, so inspect the embedded tree before flagging drift. [scaffold-20261030T212236-jay-flowers, scaffold-mirrors-20261030T212223-jay-flowers]
@@ -119,11 +132,17 @@ synthesis_model: gpt-6.2-sol
 - Cover the changed re-run disposition and loss of automatic canonical updates in release notes; for reviewer capabilities, a fail-closed dispatch error should name the missing agent and exact file to edit. [scaffold-ownership-20261101T215427-jay-flowers]
 - A plain skip can conceal schema skew, as when issue #649 left generated `.uf/review-matrix.yaml` files at v2 after the embedded version moved to v3; preserve local bytes but warn on version or canonical-content drift, or provide a fail-closed downstream error that names the file to edit. [scaffold-ownership-20261102T035440-jay-flowers, scaffold-ownership-20261102T035442-jay-flowers]
 - Ownership comments must distinguish plain re-init from `--force`; the older review-matrix wording implied protection that only `isNeverOverwrite` provides. [scaffold-ownership-20261102T035440-jay-flowers, scaffold-ownership-20261102T035442-jay-flowers]
+- When retiring a tool-owned file such as `.opencode/package-lock.json`, stop reading and writing it, ignore it for fresh checkouts, and document `git rm --cached` for existing deployments; `.gitignore` does not untrack an existing file, so external writers can keep making the tracked copy dirty. [scaffold-20261105T183458-jay-flowers]
+- For user-owned agent model pins, SC-FR-017/018 uses `scaffold.FindStaleAgentModelPins` and `FindStaleAgentModelPinsFS` as a shared comparison core for the init warning and doctor advisory, with doctor routing deployed-file reads through its `ReadFile` seam. [scaffold-20261130T193741-jay-flowers]
+- Look up the embedded template by deployed basename rather than maintaining an allowlist, so restoring `model:` in a template automatically changes the advisory. [scaffold-20261130T193741-jay-flowers]
+- Keep the advisory read-only and fail-open, following the `warnStaleCommandRefs` precedent: skip glob, read, and parse failures, and discard warning-output write errors so the advisory cannot change exit status. [scaffold-20261130T193741-jay-flowers]
+- Prove the read seam is used by stubbing reads to flip the doctor advisory from Warn to Pass over the same fixture. [scaffold-20261130T193741-jay-flowers]
 
 ### The edit workflow
 
 - Edit the canonical source first, `cp` to the active copy, then run `go test -run TestEmbeddedAssets_MatchSource ./internal/scaffold/`; run `make check` before review. One `cp`
   per drifted file is the fix — any forgotten file blocks the pipeline. Re-sync after every modification round, including code-review fix loops.
+- Evaluate new scaffolded command instructions for DE-001 tool extraction before mirroring; otherwise the determinism violation ships twice and the parity tests lock the copies together. [scaffold-20261108T180415-jay-flowers]
 - Session-state hygiene: execution-checklist markers (`[x]`) in pipeline command templates mutate during runs and MUST be reset to `[ ]` before committing — in both copies,
   since baked-in state propagates to every newly scaffolded project.
 - Cherry-picking scaffold syncs across branches duplicates scaffold markers (both branches add markers independently); dedup keeps only the first marker per file, applied to
@@ -136,6 +155,8 @@ synthesis_model: gpt-6.2-sol
 - Generic CI green does not establish that a deterministic re-scaffold landed correctly; require executable checks for known defects such as org-specific leakage, pre-rename command references, and schema installation without matching consumer configuration. [issue-triage-20261102T041017-jay-flowers]
 - Text-anchor injections into upstream-generated files can silently stop applying after an upgrade, as with the OpenSpec 1.2.0 to 1.14.1 transition in issue #713; validate a stable core of expected files, warn for missing optional expanded-set files, and explicitly reconcile customizations with a KEEP/DROP table after regeneration. [scaffold-customization-20261102T024333-jay-flowers]
 - Prefer wrapper files or skills over injections into stock text when possible so upstream regeneration does not break customizations. [scaffold-customization-20261102T024333-jay-flowers]
+- `uf init` resolves its target from the current working directory and accepts no positional target; `unbound-force init /some/tmp/dir` silently initializes the current repo, where marker and whitespace changes can break mirror parity. [scaffold-20261116T121826-jay-flowers]
+- For a scratch scaffold, change into the temporary directory before running the CLI, or call `scaffold.Run` with `Options.TargetDir` directly. [scaffold-20261116T121826-jay-flowers]
 
 ### Cross-repo canonical sources and knownNonEmbeddedFiles
 
@@ -165,8 +186,13 @@ synthesis_model: gpt-6.2-sol
 - The CLI "N files processed" assertion (cmd/unbound-force/main_test.go:47-66) is a RANGE check, parsed via line-anchored regexp `(\d+) files processed$` — a plain
   substring test would let "167 files processed" satisfy the "67" case. The exact asset inventory is pinned by scaffold-level drift tests.
 - Derive the CLI range from `len(expectedAssetPaths) + len(nonDeployedAssetPaths)`, subtracting the non-deployed devcontainer and the four activation-gated plugin entry points for the lower bound, then adding back the four gated assets for the upper bound; PR #882's 79 total assets give [74,78]. [scaffold-assets-20261031T025135-jay-flowers]
+- Despite the range assertion, a fresh run can produce only base or base+4, never an intermediate count: `scaffold.Run` adds `pluginResult.activated` to `result.Created` only when `installAndActivateReviewPlugins` succeeds, and `atomicallyActivateReviewPlugins` discards its partial list on error. [scaffold-20261206T232927-jay-flowers]
+- Update the `TestRunInit_FreshDir` window and its comment arithmetic in `cmd/unbound-force/main_test.go` in the same change as any new always-deployed embedded asset; each such asset moves both bounds by one. [scaffold-20261115T221636-jay-flowers, scaffold-20261116T121816-jay-flowers, scaffold-20261206T232924-jay-flowers]
+- Check the window first if an asset change fails `make check`, and verify the upper bound on a machine where Node, npm, and OpenCode are present and activation can succeed. [scaffold-20261115T221636-jay-flowers, scaffold-20261206T232924-jay-flowers]
+- CI without review-plugin activation checks only the lower count, so it can miss four consecutive unbumped additions; an activation-capable machine fails on the first, as happened with `.opencode/lib/report-recovery.ts` at count 91 while CI stayed green. [scaffold-20261206T232924-jay-flowers, scaffold-20261206T232927-jay-flowers]
 - `//go:embed assets` excludes dotfiles without an `all:` prefix, so stray `.DS_Store` files do not change the count; if an `assets/openspec/**` glob returns nothing, read the directories directly or count the inventory entries. [scaffold-assets-20261031T025135-jay-flowers]
 - An ownership flip only changes re-run disposition, not fresh-directory deployment counts; if a PR also corrects a stale range that activation-probe tolerance had masked, record the independent derivation in the design notes or CHANGELOG. [scaffold-ownership-20261031T183146-jay-flowers]
+- `TestRunInit` can leak `cmd/unbound-force/.github/workflows/dewey-distill.yml.example` into the test binary's working directory; remove the stray artifact if it appears. [scaffold-20261116T121826-jay-flowers]
 - Programmatically-generated config pattern (dcp.jsonc): `configureFoo(opts *Options) []subToolResult` following `configureOpencodeJSON()`, call site in `initSubTools()` via
   `collect()`, a knownNonEmbeddedFiles entry, and updates to all 5+ initSubTools result-count assertions. Raw-string constants (not embed.FS) suit small fixed-content files.
 - JSONC handling: strip full-line `//` comments before `json.Unmarshal` (no parser dependency); fail safe with a malformed-JSON error result. Trivial helpers (<15 lines) may be
@@ -187,11 +213,20 @@ synthesis_model: gpt-6.2-sol
 - Have the generator and `TestRun_GitignoreBlockTracksRepositoryFile` use the same `gitignoreBlock` constant, with the test asserting every managed line appears in the live repository file rather than repeating an expected string. [scaffold-drift-20261102T013541-jay-flowers]
 - The drift that prompted this check omitted `.uf/config.yaml`, `.uf/dewey/config.yaml`, `.uf/sibling-clones/`, `.uf/sibling-cache/`, `.uf/feedback/`, and `.uf/progress/` from generated ignores even though the live file contained them. [scaffold-drift-20261102T013541-jay-flowers]
 - Comment-only YAML override stubs are safe because the TypeScript consumers, `parseModelMatrix` and `parseReviewMatrixOverride`, independently treat a null or undefined document as a no-op; pin seeder bytes exactly and verify the production loader's empty-document behavior before relying on it. [scaffold-20261102T133007-jay-flowers]
+- A literal anchor-and-splice helper such as `preservePluginDevDependencies` must report whether preservation succeeded, warn, or fail if existing state needs to be preserved but the anchor is absent; silently returning the generated asset is safe only when there was nothing to preserve. [scaffold-20261106T180912-jay-flowers]
+- Otherwise the dropped state may only become visible downstream, for example when `npx` resolves an unpinned version from the registry. [scaffold-20261106T180912-jay-flowers]
 - When asset deployment precedes delegation, use sentinels created only by the delegated tool, such as `.specify/scripts` or `openspec/config.yaml`; the starter constitution created bare `.specify` before delegation and silently skipped `specify init`, a failure that direct `initSubTools()` tests missed. [scaffold-delegation-20261025T183457-jay-flowers]
 - Hoist the tool table, test the production embedded-path mapping against every sentinel, and make sentinel skips visible in results. [scaffold-delegation-20261025T183457-jay-flowers]
 - Standardize failed `subToolResult` construction: `writeExcludeFile` sets `err`, while `writeGitignore`, `ensureOverrideStub`, and `ensureOpencodeGitignore` were observed returning a failed action and detail without it, making those failures invisible to the stealth fatal-error check and the summary's Error line. [scaffold-20261102T055928-jay-flowers]
 - For every `Run()` early exit, map each disposition to `Status`, `FailedSubTools`, and the error return: `OverridesOnly` printed failures but returned an empty `Result` and nil error, unlike the D12 plugin-activation precedent that reports `partial` and counts failures while deliberately keeping the exit code zero. [scaffold-20261102T133010-jay-flowers]
 - Where later writes depend on an earlier safety step, gate them on that step's disposition; call order alone does not enforce the dependency. [scaffold-20261102T133010-jay-flowers]
+- Put activation-failure remedies in the consumer-shipped scaffold and doctor remediation text and doctor `InstallHints`; meta-repo escape hatches such as Makefile `PLUGIN_TEST_NPM`, CI jobs, and `AGENTS.md` do not reach consumers through `uf init`. [scaffold-20261107T164843-jay-flowers]
+- Under D2, update all four remediation constants together (runtime and install in both scaffold and doctor), and update any spec-delta scenario that pins the changed text verbatim, such as SC-FR-004's offline-install command. [scaffold-20261107T164843-jay-flowers]
+- If the remediation constants gain conditional logic, extract them to a shared internal package. [scaffold-20261107T164843-jay-flowers]
+- PR 948 kept the two legacy-directory migrations separate: `migrateCommandDir` does a flat merge, moving old-only files and byte-comparing collisions before keeping the `commands/` copy and deleting the old one, with a warning on differences. [scaffold-20261106T184049-jay-flowers]
+- `migrateSkillDir` walks recursively, creates destination directories for moves, removes byte-identical duplicates or stale tool-owned files recognized by `isScaffoldSkillFile`, and preserves both copies with a warning for other differing collisions; it cleans empty directories deepest-first and reports `skipped` on an idempotent rerun. [scaffold-20261106T184049-jay-flowers]
+- CS-004 requires extraction only when logic appears in more than two locations, so the shared skeleton was deliberately left in place at two call sites. [scaffold-20261106T184049-jay-flowers]
+- Before implementing a third migration policy in `internal/scaffold`, extract the shared `DivisorOnly` guard, `Lstat` probe, silent no-op and symlink skip, atomic rename for an old-only directory, and `subToolResult` reporting across all sites in the same change; keep the per-directory merge policy separate. [scaffold-20261106T184049-jay-flowers]
 
 ### Mirror-sync constraints
 
