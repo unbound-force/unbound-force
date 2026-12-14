@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:49:10Z
+compiled_at: 2026-12-14T09:35:42Z
 compiled_by: dewey-distill-auto
 sources:
   - documentation-gate-20261009T171033-jay-flowers
@@ -105,6 +105,8 @@ sources:
   - documentation-gates-20261102T133013-jay-flowers
   - documentation-pipeline-20261101T233833-jay-flowers
   - issue-triage-20261101T225409-jay-flowers
+  - documentation-gate-20261106T201659-jay-flowers
+  - documentation-gate-20261106T211227-jay-flowers
 topic: documentation-gate
 synthesis_model: gpt-6.2-sol
 ---
@@ -224,6 +226,10 @@ A local Dispositions section is not a website tracker: “to be linked” can be
 #### Search first and verify scope
 
 Search both targets for on-point coverage before filing; reuse an open tracker when its scope absorbs the actual delta, not merely because it names the same pages [documentation-gate-20261027T154819-jay-flowers, documentation-gate-20261027T001602-jay-flowers, documentation-gate-20261101T221943-jay-flowers]. The interactive clarify change read #739's scope table, found that it covered different workflow deltas, filed #840 and website#335, and named overlapping issues as consolidation points at landing rather than assuming absorption [documentation-gate-20261027T001602-jay-flowers]. Where reuse is appropriate, reference parent-owned dispositions and existing epic work, note any wording that predates the extended contract, and tie unresolved decisions to the sibling tracker rather than duplicating them [documentation-gate-20261101T233618-jay-flowers, documentation-gate-20261101T233623-jay-flowers].
+
+When a feature branch stacks on an unmerged lower PR, each user-facing increment needs its own tracker or an explicit extension of an existing tracker's scope before merge [documentation-gate-20261106T201659-jay-flowers]. Compare the tracking issue's scope against the full branch-vs-base diff rather than relying on the PR or issue title [documentation-gate-20261106T201659-jay-flowers]. On unbound-force PR #959, the issue bodies for #970 and website #383 covered only PR 958's linguist/linter scope, not the stacked Determinist-persona increment [documentation-gate-20261106T201659-jay-flowers, documentation-gate-20261106T211227-jay-flowers].
+
+Read the tracker comments with `gh issue view --comments` before concluding that coverage is missing; a comment on unbound-force/website#383 explicitly extended website coverage to PR 959's determinism scope [documentation-gate-20261106T211227-jay-flowers]. An explicit scope extension in a comment satisfies the tracking requirement; flag any stale title or body as a LOW advisory [documentation-gate-20261106T211227-jay-flowers].
 
 Re-verify fold claims against live open website issues by searching for tool and parameter names, then reading each hit's scope [documentation-gate-20261026T105139-jay-flowers]. The #834 record partitioned parent and sibling scope and identified website#317 as its fold target, but review also found open, unlabeled website#329 from parallel work tracking the same spawn-tool contract and linked from neither #834 nor #317 [documentation-gate-20261101T233618-jay-flowers, documentation-gate-20261101T233623-jay-flowers, documentation-gate-20261026T105139-jay-flowers]. A child reviewer can verify and report that gap but cannot file or edit the issues [documentation-gate-20261026T105139-jay-flowers].
 
