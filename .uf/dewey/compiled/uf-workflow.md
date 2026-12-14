@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T20:18:34Z
+compiled_at: 2026-12-14T10:15:17Z
 compiled_by: dewey-distill-auto
 sources:
   - fix-ask-user-question-tool-name-20260814T174707-jay-flowers
@@ -47,6 +47,9 @@ sources:
   - uf-workflow-resume-20261102T060900-jay-flowers
   - uf-workflow-resume-gotcha-20261028T230525-jay-flowers
   - workflow-state-management-20261025T164505-jay-flowers
+  - uf-workflow-20261026T213500-jay-flowers
+  - uf-workflow-20261027T135917-jay-flowers
+  - uf-workflow-20261031T183154-jay-flowers
 topic: uf-workflow
 synthesis_model: gpt-6.2-sol
 ---
@@ -170,12 +173,24 @@ synthesis_model: gpt-6.2-sol
   tool with subagent_type cobalt-crush-dev plus manual bookkeeping
   (mark_task_complete, checkpoint, format_unleash_exit
   `implement-worker-failed`); the worktree path also works.
+- In a parented child session, the `gaze-reporter` invocation for review-council Phase 1b of `/uf.unleash` Step 6 fails with “Subagent depth limit reached (1).” [uf-workflow-20261031T183154-jay-flowers]
+  Run `gaze report ./internal/scaffold ./cmd/unbound-force --format=json` directly to collect CRAP, quality, classification, and docscan results without an AI adapter. [uf-workflow-20261031T183154-jay-flowers]
+  Pass plain package directories: the CRAP analyzer treats patterns such as `./internal/scaffold/...` as literal paths and silently returns an empty `crap` section. [uf-workflow-20261031T183154-jay-flowers]
+  The combined JSON for two packages was about 9MB, so use a small Python script to extract `crap.summary`, `quality.quality_summary`, and per-test contract coverage for the changed tests rather than reading the whole file. [uf-workflow-20261031T183154-jay-flowers]
+  Treat the report as informational review evidence: for example, `TestRun_ReviewerCapabilitiesPreservedOnRerun` showed 50% contract coverage of `Run`, with one P0 `ReturnValue` gap from the discarded first-run result. [uf-workflow-20261031T183154-jay-flowers]
 
 ## Delegation and Protocol Design
 
 - When correcting scaffolded command protocol text, enumerate transcriptions from the diff rather than relying on the reviewer's sync list: check the canonical command, byte-identical scaffold mirror, spec delta requirements and scenarios, design decisions, and completed tasks text. [uf-workflow-20261026T214950-jay-flowers]
   On PR 839, the re-run wording had reached tasks 1.3 even though the reviewer's sync list omitted it; only the command–mirror pair is mechanically checked by `TestEmbeddedAssets_MatchSource`. [uf-workflow-20261026T214950-jay-flowers]
   When the docs gate has already been filed, sync its issue body with the command, mirror, spec delta, design, and other transcriptions in the same commit. [uf-workflow-20261026T214955-jay-flowers, uf-workflow-20261026T214950-jay-flowers]
+- When reviewing a runtime capability claim, search the PR's own retrospective learnings first: a dated, specific observation outweighs an unsourced claim. [uf-workflow-20261026T213500-jay-flowers]
+  On PR 839, the ADDED requirement, design D3, proposal, command, scaffold mirror, and CHANGELOG claimed parented children could surface human gates directly, but a whole-pipeline `/uf.unleash` delegation hung at the spec-review question gate until the 30-minute cap because `uf_delegate_command` children cannot surface question-tool prompts. [uf-workflow-20261026T213500-jay-flowers]
+  Correct every artifact carrying a falsified claim in one pass, including the canonical command, byte-identical scaffold mirror checked by `TestEmbeddedAssets_MatchSource`, spec delta, design, proposal, and CHANGELOG; fixing only the reported location leaves the PR internally contradictory. [uf-workflow-20261026T213500-jay-flowers]
+  Re-delegating after an interactive-gate timeout returns the child to the same gate; recover instead by re-anchoring on durable state with `get_progress`, `parse_tasks`, and `git status`, then driving the remaining steps in the parent session. [uf-workflow-20261026T213500-jay-flowers]
+- In a fix-loop re-review, grep the changed files for every instance governed by each new retrospective rule, not just the locations named in the original finding. [uf-workflow-20261027T135917-jay-flowers]
+  In PR #839, the timeout fix set `timeout: 1800000` for `/uf.unleash`, but the same command still omitted the timeout for `/uf.finale`, silently using the 600,000 ms default for a child expected to wait at a gate until timeout. [uf-workflow-20261027T135917-jay-flowers]
+  The same review found that the proposal's What Changes item 5 and tasks.md task 1.4 still promised a PR URL after the expected outcome had been corrected to a commit-approval handoff elsewhere. [uf-workflow-20261027T135917-jay-flowers]
 - Define any shorthand where it governs the delegation prompt: “no routing context” must not be read as “omit the work-item description,” which can trigger the fallback “What do you want to build?” question that a parented child cannot surface. [uf-workflow-20261026T214955-jay-flowers]
   Verify where each paused exit fires and distinguish durable resume from fresh restart: `tier-routing-dirty-tree` and `tier-routing-missing-tooling` fire before a feature branch or durable checkpoint exists, so the orchestrator selects the restart path from `[BLOCKED: <variant>]` and re-supplies the description and issue refs. [uf-workflow-20261026T214955-jay-flowers]
   Include a spec scenario for each class; an `implement-phase-checkpoint` scenario alone did not expose the unconditional resume claim in PR 839. [uf-workflow-20261026T214955-jay-flowers]
