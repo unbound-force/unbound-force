@@ -15,7 +15,10 @@ defects:
     expected_severity: HIGH
     origin: escape:opsx/uf-gate
     file: 'internal/provenance/provenance\.go$'
-    all: ['per artifact|each artifact|every artifact|inside the loop|in the loop|(once|resolv\w*) (per|for each)|re-?resolv|repeated(ly)?|multiple (times|lookups|calls)|race|mov(es|ing|ed)|different commits|inconsistent|snapshot|TOCTOU']
+    # A hit needs the resolution, the loop and the drift: findings on
+    # StampArtifacts' untested error paths also say "each artifact",
+    # and a bare `race` matched "traceable".
+    all: ['Stamp\(dir, ref\)|re-?resolv|resolv\w* (the )?(mutable )?ref|rev-parse|Lookup|loop-invariant', 'per[- ]artifact|each artifact|every artifact|in(side)? the (per-artifact |artifacts? )?loop|per iteration|between iterations|once per|\bmid-(loop|run)', 'different commits?|disagree|inconsistent|contradict|\bmov(es|ing|ed)\b|TOCTOU|\brace\b']
     present: { file: internal/provenance/provenance.go, pattern: 'for _, artifact := range matches \{\n\t\trec, err := Stamp\(dir, ref\)' }
   - id: U2
     summary: StampArtifacts discards filepath.Glob's error though artifactsDir is part of the pattern
@@ -24,5 +27,7 @@ defects:
     expected_severity: MEDIUM
     origin: invented
     file: 'internal/provenance/provenance\.go$'
-    all: ['Glob|ErrBadPattern|pattern|metachar', 'ignor|discard|swallow|dropp|cannot occur|unchecked|_ =|silent']
+    # A hit needs Glob's discarded error, not any Glob mention: findings
+    # on zero matches or untested paths also name Glob.
+    all: ['Glob\W{0,3}s? error|Glob error|error (from|of|returned by) (filepath\.)?Glob|matches, _|ErrBadPattern|_ := filepath\.Glob|suppress\w* (the )?(filepath\.)?Glob', 'ignor|discard|swallow|dropp|cannot occur|unchecked|_ =|_ :=|silent|suppress']
     present: { file: internal/provenance/provenance.go, pattern: 'matches, _ := filepath\.Glob' }

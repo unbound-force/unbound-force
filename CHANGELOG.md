@@ -1813,6 +1813,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-council-evals U1 and U2 keys: the `uncovered-seeded`
+  answer key now needs U1's ref resolution, per-artifact loop and
+  commit drift together, and U2's discarded Glob error rather than
+  any Glob mention. The old patterns credited a HIGH finding on
+  StampArtifacts' untested error paths to both, and `race` matched
+  "traceable". Re-scored, the first weekly run finds U1 3/3 but
+  never at HIGH (blocking 0/3, was 1/3) and U2 2/3 (was 3/3).
+  (Spec: specs/037-review-council-evals/spec.md)
 - review-council-evals S5 replant: the `recall-seeded` weakened-test
   seed now makes `TestLookup_SHA256Repository` accept any non-empty
   object name. The old seed only dropped a length check that
