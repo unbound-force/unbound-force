@@ -250,7 +250,7 @@ at each boundary:
 
 | Boundary | VERIFY on disk |
 |---|---|
-| Before `/uf.finale` | The working tree is on the item's feature branch (not `main`); in the uf repository itself, any untracked `internal/scaffold/AGENTS.md` has also been removed (Stray file removal) |
+| Before `/uf.finale` | The working tree is on the item's feature branch (not `main`); when `uf_workflow_project_context` returns `applyUFOnlyRules: true`, any untracked `internal/scaffold/AGENTS.md` has also been removed (Stray file removal) |
 | After `/uf.finale` | A PR exists for the branch; the tree is back on `main` and clean |
 
 **On failure**: route the item through the blocked-item
@@ -446,10 +446,15 @@ These rules are non-negotiable:
   automatically. It stays open for human review.
 
 **uf repository only**: The two rules below apply only
-when the project root contains `internal/scaffold/assets/`
-(the `unbound-force/unbound-force` repository and its
-forks, where `uf init`'s embedded copies live). In every
-other project, skip them.
+when `uf_workflow_project_context` returns
+`applyUFOnlyRules: true` — true when the project root
+contains `internal/scaffold/assets/` (the
+`unbound-force/unbound-force` repository and its
+forks, where `uf init`'s embedded copies live). In
+every other project the tool returns
+`applyUFOnlyRules: false`: skip them. A probe failure
+returns `PROBE_ERROR` — treat it as "the check did not
+run", never as true or false.
 
 - **Scaffold drift sync**: Any file under
   `.opencode/commands/` or `openspec/` that changes
