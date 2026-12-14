@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T20:10:26Z
+compiled_at: 2026-12-14T10:02:25Z
 compiled_by: dewey-distill-auto
 sources:
   - schema-design-20261009T171028-jay-flowers
@@ -65,6 +65,13 @@ sources:
   - spec-conventions-20261028T174455-jay-flowers
   - spec-conventions-20261029T155626-jay-flowers
   - spec-governance-20261101T174942-jay-flowers
+  - spec-authoring-20261109T202729-jay-flowers
+  - spec-authoring-20261110T212604-jay-flowers
+  - spec-authoring-20261110T231538-jay-flowers
+  - spec-authoring-20261115T182220-jay-flowers
+  - spec-authoring-20261115T190800-jay-flowers
+  - spec-authoring-20261120T170601-jay-flowers
+  - spec-authoring-20261120T181929-jay-flowers
 topic: spec-authoring
 synthesis_model: gpt-6.2-sol
 ---
@@ -80,6 +87,9 @@ task check lists drift token-by-token, and the regex is the acceptance test — 
 under-checks rather than failing loudly (command-prose-pilot: the ban list appeared five times; the scenario
 regex dropped "terminate" while the prose kept it). Derive every restatement from one canonical list and
 mechanically diff them; count divergence is the aggregate form ("2 defects" vs "3 corrections").
+
+When design states and MUST-level requirements both define an enum, expand every “same result enum as” reference, write the value sets side by side, and check literal set equality before tasks pin either shape in serialization tests [spec-authoring-20261120T181929-jay-flowers].
+In `intent-satisfaction-check`, design D2 borrowed the per-criterion outcomes (`satisfied`, `unsatisfied`, `deviation`) for general-intent outcomes, but RC-FR-012 required `satisfied`, `unsatisfied`, and `unevaluable`; tasks that pinned D2's JSON shapes made both contracts impossible to satisfy as written [spec-authoring-20261120T181929-jay-flowers].
 
 Before listing or counting tool-rendered values, inspect the enum in the working implementation and record what was verified: `format_unleash_exit` had eleven variants, not eight, and heading-based recognition tolerated the stale list even though the tasks would have copied it into shipped documentation [spec-authoring-20261026T153201-jay-flowers].
 Diff phase counts, guardrail counts, requirement counts, and error text across proposal, design, tasks, and delta rather than reviewing each artifact in isolation; the `port-uf-rebase-pr` fallback description said “six phases” where the actual enumeration used nine steps, and line wrapping hid one occurrence from a single-line search [spec-authoring-20261028T173424-jay-flowers].
@@ -144,10 +154,22 @@ Validator tests prove the validator works, not that readers call it; grep for pr
 In issue #561, `ReadEnvelope` unmarshaled without calling `ValidateBytes` or `ValidateArtifact`, leaving downstream artifact searches unvalidated despite CI coverage [input-validation-20261102T052531-jay-flowers, input-validation-20261102T052534-jay-flowers].
 Before enforcing the schema, reconcile the writer with it too: issue #557 tracked the schema-required `context` field that the writer could omit [input-validation-20261102T052531-jay-flowers].
 
+Before approving a tool-extraction spec that mandates schema validation, compare its mapping rules against the target schema's required-field list and state how to derive every required field, even those the old prose never described [spec-authoring-20261115T182220-jay-flowers].
+The `feedback-triage-artifact-tool` spec mapped only `filed` and `replied`, both optional in schema 1.1.0, and left all eight required summary fields without derivations: `total_items`, `accepted`, `modified`, `rejected`, `asked`, `tier1_count`, `tier2_count`, and `divisor_agents_involved` [spec-authoring-20261115T182220-jay-flowers].
+A tool that followed only those mapping rules would fail its own mandated validation [spec-authoring-20261115T182220-jay-flowers].
+
+When a tool binds items by key to another tool's per-item results, specify every value the upstream tool can return for the decision field and which fields are null for each value [spec-authoring-20261115T190800-jay-flowers].
+For `write_feedback_triage_artifact` consuming `post_feedback_replies` results by `comment_id`, an input enum listing only `file` and `reply` contradicted scenarios that also bound `accept`, `modify`, `reject`, and `ask` items; the narrower schema fails closed in tests, but catching it there forces implementation rework [spec-authoring-20261115T190800-jay-flowers].
+
 For documentation and triage, use the producer's actual field list rather than prose labels such as “camelCase”; if the live contract is unavailable, prefer an explicit field list over a casing summary [issue-triage-20261102T021511-jay-flowers].
 Issue #739's unleash-summary contract mixes names such as `change_name` and `review_verdicts` with `whatWasBuilt` and `testResults` [issue-triage-20261102T021511-jay-flowers].
 Likewise, derive machine-readable field names and status buckets from the owning subsystem, not prose synonyms: RD-FR-031's “completed, failed, skipped” did not match the run store's `success` bucket or its distinct `skipped`, `budget_skipped`, `limit_skipped`, and `cancelled` buckets [spec-conventions-20261028T174455-jay-flowers].
 Scope shared-field comments to the operation kinds actually covered by the MUST, or explicitly document the asymmetry; `OperationRecord.warnings` read as general even though RD-FR-031 required recording only for recovery and dispatch settlement omitted it [spec-conventions-20261029T155626-jay-flowers].
+
+When re-bounding a tool result, inventory every field before writing an “unchanged caps” clause, then diff the clause against every field the implementation touches and every constant added to or removed from the limits table; specify auxiliary caps as changes and tell consuming commands about them [spec-authoring-20261110T212604-jay-flowers, spec-authoring-20261110T231538-jay-flowers].
+In `full-lesson-proposals`, the delta listed `findings`, `advisories`, `warnings`, and `verdict_reason` as unchanged but omitted the newly capped `errors` array: at most 5 strings of 256 characters, with an `errors_truncated` flag [spec-authoring-20261110T212604-jay-flowers].
+That cap kept the compact finalization result under 40,960 bytes once full-length proposals became the only droppable array; leaving it out of the delta meant a spec-only implementation could violate the byte-budget MUST or have to invent an undocumented cap [spec-authoring-20261110T231538-jay-flowers].
+The cap shipped with tests and appeared in the CHANGELOG and tool description, but `uf.review-council` §5 and `uf.review-pr` §5 still told parents to read `errors` directly from the compact result without mentioning the cap [spec-authoring-20261110T212604-jay-flowers].
 
 Resolve provenance fields in order: registered schema descriptions, the owning spec's field table, then writer implementation [issue-triage-20261102T052132-jay-flowers-2].
 In issue #556, the separate `schema_version` field legitimately identified the format, while `version` identified the producing hero; hardcoding the latter made provenance inaccurate, and the existing release-time version injection made the correction a wiring change [issue-triage-20261102T052132-jay-flowers-2, issue-triage-20261102T052140-jay-flowers-2].
@@ -212,6 +234,9 @@ In unbound-force/meta, start each delta with the MP-014 allocation header (alloc
 Check the delta directory for `FR-`, `ID: `, and `capability:` at review time; adding IDs after archive runs afoul of MP-002's no-renumbering rule [spec-authoring-20261102T200848-jay-flowers].
 When converting an orphan MODIFIED requirement to ADDED, plan the FR allocation first and rerun `openspec validate --strict` with the ID line present: the roughly 500-character description budget applies to ADDED, not MODIFIED, and any unavoidable omission should be an explicit convention-pack exception in `design.md` rather than an unexplained missing ID [spec-governance-20261101T174942-jay-flowers].
 
+For a new capability's first FR allocation, state the reserved continuation explicitly in the MP-014 header comment alongside the allocated range and sibling-capability locations, for example, “AFC-FR-005+ reserved for future changes of address-feedback-checkout” [spec-authoring-20261109T202729-jay-flowers].
+Check the rule rather than copying the nearest merged delta: several precedents have no header, and the newest precedent reviewed omitted the reserved-range line [spec-authoring-20261109T202729-jay-flowers].
+
 Deltas mandating new tool-call steps need failure-mode scenarios, not just happy paths: bounded-retry
 guidance for side-effect-free calls, explicit degradation (proceed with authoritative data, mark fields
 unavailable, record the gap) for unavailable sources. Prose exclusions are unenforceable when the mandated
@@ -228,6 +253,10 @@ downstream. Reconcile spec/learning contradictions before merge (amend overstate
 surface as a tsc failure" against tsc-silent drift — or add supersession notes). When a fix extracts one
 procedure into a tested tool, sweep sibling procedures in the same requirement — partial extraction
 leaves the class unenforced.
+
+Before writing a governance scenario, verify that the loaded artifacts provide the concrete exit variant, the command step that recognizes the finding type, and the field or artifact that records the decision; naming “pause-and-exit” or “the existing human-judgment gates” does not establish that those mechanisms exist [spec-authoring-20261120T170601-jay-flowers].
+Without a decision record, “resolves only through the recorded governance decision” is unobservable and “while unresolved” has no defined endpoint [spec-authoring-20261120T170601-jay-flowers].
+In `uf.review-council`, per-finding override recording exists only in the Spec Review Mode gate, not in the Code Review Mode fix loop (steps 4-5), so a CODE-mode governance finding needs a recording surface named in the spec or built by a task [spec-authoring-20261120T170601-jay-flowers].
 
 Before marking verification complete, check behavioral MUSTs against the tool's current behavior and search both co-shipped learning files and the knowledge store; a verified observation that falsifies a claim blocks merge even if the verification task is checked [spec-authoring-20261026T212609-jay-flowers, spec-authoring-20261026T213454-jay-flowers].
 On PR #839, the change claimed delegated human gates surfaced directly, while its own learning recorded 30-minute timeouts at question gates that delegated children could not surface [spec-authoring-20261026T212609-jay-flowers, spec-authoring-20261026T213454-jay-flowers].
