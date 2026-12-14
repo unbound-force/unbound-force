@@ -3956,6 +3956,11 @@ func TestOverridesOnly_CreatesExactlyThreeEntries(t *testing.T) {
 		t.Errorf(".gitignore managed region must equal gitignoreBlock, got:\n%s", region)
 	}
 
+	// SC-FR-013 (issue #1465): the freshly created block must carry
+	// the three tool runtime paths by name — the constant-relative
+	// check above cannot detect the constant losing one of them.
+	assertRegionCarriesRuntimePaths(t, string(giContent))
+
 	// Every seeded entry reports its created disposition in the summary.
 	// Symbol-agnostic checks: the disposition text is the contract, the
 	// glyph is presentation (precedent:
@@ -4104,6 +4109,11 @@ func TestOverridesOnly_PreservesExistingOverride(t *testing.T) {
 		t.Errorf("expected the managed block in .gitignore, got:\n%s", giContent)
 	}
 
+	// SC-FR-013 (issue #1465): the same named runtime-path delivery
+	// as the fresh-run case — byte parity with the constant alone
+	// cannot detect the constant losing one of the paths.
+	assertRegionCarriesRuntimePaths(t, string(giContent))
+
 	// Dispositions: the existing file skipped, the absent file created.
 	// Symbol-agnostic: the disposition text is the contract.
 	output := buf.String()
@@ -4194,6 +4204,59 @@ func TestRun_OpencodeGitignore_MergesMissingLinesKeepsUserLines(t *testing.T) {
 	}
 	if !strings.Contains(output, "appended missing lines: bun.lock, package-lock.json, .vitest/, coverage/") {
 		t.Errorf("expected the upgraded detail to name the appended lines, got:\n%s", output)
+	}
+}
+
+// TestRun_OpencodeGitignore_RepairsOpencodeWrittenFile pins the
+// SC-FR-015 issue #1465 repair at the Run() level: a full-mode run over
+// a target whose .opencode/.gitignore was written by opencode's plugin
+// activation — node_modules, package.json, package-lock.json, bun.lock,
+// and the .gitignore self-ignore — removes the subverting .gitignore
+// and package.json lines, keeps the surviving lines in place (their
+// order is opencode's, deliberately unlike the canonical constant:
+// retention preserves order, it never resets), appends the missing
+// canonical lines (.vitest/ and coverage/), and reports the upgraded
+// disposition with both detail segments in the summary.
+func TestRun_OpencodeGitignore_RepairsOpencodeWrittenFile(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".opencode"), 0o755); err != nil {
+		t.Fatalf("mkdir .opencode: %v", err)
+	}
+	const opencodeWritten = "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n"
+	if err := os.WriteFile(filepath.Join(dir, ".opencode", ".gitignore"),
+		[]byte(opencodeWritten), 0o644); err != nil {
+		t.Fatalf("pre-seed .opencode/.gitignore: %v", err)
+	}
+
+	var buf bytes.Buffer
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0-test",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	// The self-ignore and package.json lines are gone; the other
+	// opencode-written lines keep their order and the missing canonical
+	// lines append at end of file. With the self-ignore removed, the
+	// deployed file is visible to git again on the next clone or add.
+	got, err := os.ReadFile(filepath.Join(dir, ".opencode", ".gitignore"))
+	if err != nil {
+		t.Fatalf("read .opencode/.gitignore: %v", err)
+	}
+	const want = "node_modules\npackage-lock.json\nbun.lock\n.vitest/\ncoverage/\n"
+	if string(got) != want {
+		t.Errorf(".opencode/.gitignore repair mismatch:\n got %q\nwant %q", got, want)
+	}
+	output := buf.String()
+	if !strings.Contains(output, ".opencode/.gitignore upgraded") {
+		t.Errorf("expected summary to report .opencode/.gitignore as upgraded, got:\n%s",
+			output)
+	}
+	if !strings.Contains(output, "removed lines: .gitignore, package.json; appended missing lines: .vitest/, coverage/") {
+		t.Errorf("expected the upgraded detail to name the removed and appended lines, got:\n%s",
+			output)
 	}
 }
 
@@ -10317,12 +10380,50 @@ func TestEnsureGitignore_Idempotent(t *testing.T) {
 	}
 }
 
+// assertRegionCarriesRuntimePaths fails the test when the managed
+// region in the .gitignore content giContent is missing any of the
+// three tool runtime paths the fix-init-gitignore-gaps change
+// delivered into gitignoreBlock (SC-FR-013, issue #1465):
+// .uf/gateway.pid, .uf/replicator/replicator.log, and
+// .opencode/undefined/. Callers assert the region against the
+// gitignoreBlock constant where applicable, but parity with the
+// constant cannot catch the constant itself losing a mandated path —
+// both sides of that comparison move together — so the enumerated
+// paths are additionally pinned by name: a splice dropping one, or a
+// constant edit removing one, fails naming the missing path instead
+// of surfacing only through constant-relative comparisons.
+func assertRegionCarriesRuntimePaths(t *testing.T, giContent string) {
+	t.Helper()
+	start, end, ok := extractManagedRegion(giContent, gitignoreMarker, gitignoreTerminator)
+	if !ok {
+		t.Fatalf(".gitignore has no managed region, got:\n%s", giContent)
+	}
+	region := giContent[start:end]
+	for _, path := range []string{
+		".uf/gateway.pid",
+		".uf/replicator/replicator.log",
+		".opencode/undefined/",
+	} {
+		// Exact line membership: anchoring both ends rejects a
+		// negation or suffixed line that merely contains the path.
+		if !strings.Contains("\n"+region, "\n"+path+"\n") {
+			t.Errorf("managed region is missing the SC-FR-013 runtime path %q, got:\n%s",
+				path, region)
+		}
+	}
+}
+
 // TestEnsureGitignore_Dispositions exercises the SC-FR-014 disposition
 // matrix (design D7): created (append), unchanged (current region),
 // upgraded (stale region rewritten in place), and skipped (marker with
 // no terminator). Every case asserts the reported action and the exact
 // resulting file content, so a regression in either the disposition or
-// the splice fails with a byte-level diff.
+// the splice fails with a byte-level diff. The upgraded disposition's
+// realistic fixture — the managed region exactly as it stood before
+// the fix-init-gitignore-gaps change delivered the three tool runtime
+// paths (issue #1465) — also pins the SC-FR-013 delivery: the rewrite
+// carries the new paths and reports upgraded while the trailing user
+// content survives.
 func TestEnsureGitignore_Dispositions(t *testing.T) {
 	// A stale managed region: canonical marker and terminator lines
 	// with an out-of-date body (patterns removed).
@@ -10336,11 +10437,34 @@ func TestEnsureGitignore_Dispositions(t *testing.T) {
 	// file ending in the canonical block's trailing newline.
 	staleRegionEOF := gitignoreMarker + "\n.uf/artifacts/\n" + gitignoreTerminator
 
+	// The managed block as it stood before this change delivered the
+	// three tool runtime paths (SC-FR-013, issue #1465): the
+	// canonical block minus exactly the four lines the change added —
+	// .uf/gateway.pid, .uf/replicator/replicator.log, and the
+	// two-line opencode run-log section (comment plus pattern).
+	// Deriving the fixture from gitignoreBlock instead of pasting a
+	// snapshot keeps the delta to the constant self-evident and
+	// immune to transcription drift: repos scaffolded just before the
+	// change carry this region byte-for-byte, so staying
+	// block-minus-added-lines keeps the fixture a truthful pre-change
+	// shape even as the constant grows.
+	addedByRuntimePathsChange := []string{
+		".uf/gateway.pid",
+		".uf/replicator/replicator.log",
+		"# opencode run logs written under an unresolved path",
+		".opencode/undefined/",
+	}
+	preChangeBlock := strings.Join(slices.DeleteFunc(
+		strings.Split(gitignoreBlock, "\n"),
+		func(line string) bool { return slices.Contains(addedByRuntimePathsChange, line) },
+	), "\n")
+
 	tests := []struct {
-		name        string
-		existing    string // starting .gitignore content; "" means no file
-		wantAction  string
-		wantContent string
+		name                    string
+		existing                string // starting .gitignore content; "" means no file
+		wantAction              string
+		wantContent             string
+		wantRuntimePathDelivery bool // resulting region must carry the three named SC-FR-013 runtime paths
 	}{
 		{
 			name:        "no marker and no file appends the block",
@@ -10365,6 +10489,17 @@ func TestEnsureGitignore_Dispositions(t *testing.T) {
 			existing:    "node_modules/\n" + staleRegion + "\n# user trailer\n*.tmp\n",
 			wantAction:  "upgraded",
 			wantContent: "node_modules/\n" + gitignoreBlock + "\n# user trailer\n*.tmp\n",
+		},
+		{
+			// The issue #1465 upgrade scenario (SC-FR-013): a block
+			// from before this change — missing only the three new
+			// runtime-path lines — upgrades in place, trailing user
+			// content survives, and the rewrite delivers the paths.
+			name:                    "region predating the runtime paths upgrades in place",
+			existing:                "node_modules/\n" + preChangeBlock + "\n# user trailer\n*.tmp\n",
+			wantAction:              "upgraded",
+			wantContent:             "node_modules/\n" + gitignoreBlock + "\n# user trailer\n*.tmp\n",
+			wantRuntimePathDelivery: true,
 		},
 		{
 			name:        "stale region at EOF without trailing newline upgrades",
@@ -10425,6 +10560,15 @@ func TestEnsureGitignore_Dispositions(t *testing.T) {
 			// The managed marker must never be duplicated (SC-FR-014).
 			if n := strings.Count(string(got), gitignoreMarker); n != 1 {
 				t.Errorf("marker count = %d, want 1", n)
+			}
+
+			// Named runtime-path delivery (SC-FR-013): wantContent pins
+			// the paths only transitively, through the gitignoreBlock
+			// constant — if the constant ever loses one, both sides of
+			// the byte comparison move together. The named check fails
+			// with the missing path instead.
+			if tt.wantRuntimePathDelivery {
+				assertRegionCarriesRuntimePaths(t, string(got))
 			}
 		})
 	}
@@ -10678,9 +10822,18 @@ func TestOverrideStubs_WriteFailure(t *testing.T) {
 // Dispositions table shape: an empty existing file receives exactly the
 // canonical lines, a file without a trailing newline gets one synthesized
 // before the appended lines, and a partial canonical set gains only the
-// missing lines with every user line retained in place. Every case
-// asserts the reported action, the exact detail naming the appended
-// lines, and the resulting file content.
+// missing lines with every user line retained in place. The
+// fix-init-gitignore-gaps repair step adds the issue #1465 cases: the
+// opencode-written file (node_modules, package.json,
+// package-lock.json, bun.lock, and the .gitignore self-ignore) loses
+// exactly its subverting lines and gains the missing canonical lines,
+// a self-ignore with nothing missing still upgrades — the repair is
+// never silent — the anchored /.gitignore variant matches too, unknown
+// user lines (including substring, case, and negation variants of
+// removal-set entries) survive byte-for-byte, and a CRLF file keeps
+// every surviving line's carriage return through the removal. Every
+// case asserts the reported action, the exact detail naming the
+// removed and appended lines, and the resulting file content.
 func TestEnsureOpencodeGitignore_MergeSemantics(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -10705,6 +10858,58 @@ func TestEnsureOpencodeGitignore_MergeSemantics(t *testing.T) {
 			existing:    "foo.log\nnode_modules\n",
 			wantContent: "foo.log\nnode_modules\nbun.lock\npackage-lock.json\n.vitest/\ncoverage/\n",
 			wantDetail:  "appended missing lines: bun.lock, package-lock.json, .vitest/, coverage/",
+		},
+		{
+			// The issue #1465 reproduction: opencode's plugin activation
+			// writes the file with the .gitignore self-ignore and the
+			// package.json manifest-ignore; both drop, the other lines
+			// keep their order, and the missing canonical lines append.
+			name:        "opencode-written file is repaired in place",
+			existing:    "node_modules\npackage.json\npackage-lock.json\nbun.lock\n.gitignore\n",
+			wantContent: "node_modules\npackage-lock.json\nbun.lock\n.vitest/\ncoverage/\n",
+			wantDetail:  "removed lines: .gitignore, package.json; appended missing lines: .vitest/, coverage/",
+		},
+		{
+			// All five canonical lines are present, so this input was
+			// unchanged territory before the removal step; it must now
+			// upgrade and write — the repair may never be silent — and
+			// collapses back to the canonical bytes.
+			name:        "self-ignore with nothing missing still reports upgraded",
+			existing:    "node_modules\nbun.lock\npackage-lock.json\n.vitest/\ncoverage/\n.gitignore\n",
+			wantContent: opencodeGitignore,
+			wantDetail:  "removed lines: .gitignore",
+		},
+		{
+			// The anchored form is the same ignore scoped to the file's
+			// directory and matches the removal set exactly like the
+			// bare form (opencode's writer is not the only possible
+			// author).
+			name:        "anchored /.gitignore variant is removed with nothing missing",
+			existing:    "node_modules\nbun.lock\npackage-lock.json\n.vitest/\ncoverage/\n/.gitignore\n",
+			wantContent: opencodeGitignore,
+			wantDetail:  "removed lines: /.gitignore",
+		},
+		{
+			// Unknown user lines survive the removal byte-for-byte:
+			// !.gitignore (negation), docs/.gitignore (substring), and
+			// .GITIGNORE (case variant) all miss exact line equality
+			// with the removal set — matching is never substring or
+			// case-insensitive — while the exact package.json line
+			// drops.
+			name:        "unknown user lines are retained through removal",
+			existing:    "foo.log\n!.gitignore\ndocs/.gitignore\n.GITIGNORE\nnode_modules\npackage.json\n",
+			wantContent: "foo.log\n!.gitignore\ndocs/.gitignore\n.GITIGNORE\nnode_modules\nbun.lock\npackage-lock.json\n.vitest/\ncoverage/\n",
+			wantDetail:  "removed lines: package.json; appended missing lines: bun.lock, package-lock.json, .vitest/, coverage/",
+		},
+		{
+			// On a CRLF file the subverting line still matches under
+			// trailing-\r normalization, and every surviving line keeps
+			// its own \r — split and rejoin on \n is an identity for
+			// untouched lines.
+			name:        "CRLF file keeps surviving lines' carriage returns through removal",
+			existing:    "user.log\r\n.gitignore\r\nnode_modules\r\n",
+			wantContent: "user.log\r\nnode_modules\r\nbun.lock\npackage-lock.json\n.vitest/\ncoverage/\n",
+			wantDetail:  "removed lines: .gitignore; appended missing lines: bun.lock, package-lock.json, .vitest/, coverage/",
 		},
 	}
 	for _, tt := range tests {
@@ -10747,9 +10952,15 @@ func TestEnsureOpencodeGitignore_MergeSemantics(t *testing.T) {
 }
 
 // TestEnsureOpencodeGitignore_RerunIsIdempotent pins the SC-FR-015
-// idempotency at the writer level: after a first run creates the file
-// with the canonical lines, a second run reports unchanged, performs no
-// write, and leaves the bytes stable.
+// idempotency boundary at the writer level: after a first run creates
+// the file with the canonical lines, a second run reports unchanged,
+// performs no write, and leaves the bytes stable. The
+// fix-init-gitignore-gaps repair (design D1) tightens unchanged from
+// "nothing missing" to "nothing missing and nothing subverting": a
+// file whose only delta from canonical is the .gitignore self-ignore
+// line (issue #1465) reports upgraded and writes, and the repaired
+// bytes close the loop — the next call is unchanged again with no
+// further write.
 func TestEnsureOpencodeGitignore_RerunIsIdempotent(t *testing.T) {
 	dir := t.TempDir()
 	opts := &Options{
@@ -10786,6 +10997,47 @@ func TestEnsureOpencodeGitignore_RerunIsIdempotent(t *testing.T) {
 	if !bytes.Equal(got, []byte(opencodeGitignore)) {
 		t.Errorf(".opencode/.gitignore content mismatch after re-run: got %q, want %q",
 			got, opencodeGitignore)
+	}
+
+	// The issue #1465 side of the new boundary: a file whose only delta
+	// from canonical is the .gitignore self-ignore line — nothing
+	// missing but something subverting — must no longer report
+	// unchanged. Seeded directly with os.WriteFile so the recording
+	// WriteFile observes only what the writer itself writes.
+	path := filepath.Join(dir, ".opencode", ".gitignore")
+	if err := os.WriteFile(path, []byte(opencodeGitignore+".gitignore\n"), 0o644); err != nil {
+		t.Fatalf("seed self-ignore-only .opencode/.gitignore: %v", err)
+	}
+	third := ensureOpencodeGitignore(opts)
+	if third.action != "upgraded" {
+		t.Errorf("self-ignore-only file: expected %q, got %q", "upgraded", third.action)
+	}
+	if third.detail != "removed lines: .gitignore" {
+		t.Errorf("self-ignore-only file: detail = %q, want %q",
+			third.detail, "removed lines: .gitignore")
+	}
+	if len(writes) != 1 {
+		t.Errorf("self-ignore-only file: expected exactly one write, got %d: %v",
+			len(writes), writes)
+	}
+	got, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read .opencode/.gitignore after repair: %v", err)
+	}
+	if !bytes.Equal(got, []byte(opencodeGitignore)) {
+		t.Errorf(".opencode/.gitignore content mismatch after repair: got %q, want %q",
+			got, opencodeGitignore)
+	}
+
+	// The repair closes the idempotency loop: the next call is back on
+	// the unchanged side of the boundary with no further write.
+	fourth := ensureOpencodeGitignore(opts)
+	if fourth.action != "unchanged" {
+		t.Errorf("call after repair: expected %q, got %q", "unchanged", fourth.action)
+	}
+	if len(writes) != 1 {
+		t.Errorf("call after repair: the unchanged disposition must not write, got %d writes: %v",
+			len(writes), writes)
 	}
 }
 

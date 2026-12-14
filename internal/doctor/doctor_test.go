@@ -3,10 +3,12 @@ package doctor
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -686,6 +688,18 @@ func TestCheckScaffoldedFiles_Missing(t *testing.T) {
 			}
 			continue
 		}
+		// The visibility advisory also reports Pass in an empty
+		// directory by design (SC-FR-019): this test injects no
+		// ExecCmd, so the advisory's nil guard answers "not checked"
+		// before the absence branch can fail it. Like the stale-pin
+		// advisory it carries no InstallHint, so it is exempt from
+		// both empty-dir expectations below.
+		if r.Name == opencodeGitignoreCheckName {
+			if r.Severity != Pass {
+				t.Errorf("%s severity = %v, want Pass in empty dir without ExecCmd", r.Name, r.Severity)
+			}
+			continue
+		}
 		if r.Severity == Pass {
 			t.Errorf("%s should not pass in empty dir", r.Name)
 		}
@@ -878,6 +892,326 @@ func TestCheckStaleAgentModelPins_NonStalePinPasses(t *testing.T) {
 	}
 }
 
+// opencodeGitignoreCheckName is the CheckResult name the .opencode/.gitignore
+// visibility advisory reports under (SC-FR-019, design D5) — the test-side
+// reference for the name checks.go writes in every branch.
+const opencodeGitignoreCheckName = ".opencode/.gitignore"
+
+// opencodeGitignoreCanonicalFixture is the canonical five-line
+// .opencode/.gitignore content SC-FR-015 deploys. The visibility advisory
+// never reads the content (it stats existence and probes git), but the
+// Run-level fixtures below deploy the real file so their rosters mirror a
+// healthy scaffold.
+const opencodeGitignoreCanonicalFixture = "node_modules\n" +
+	"bun.lock\n" +
+	"package-lock.json\n" +
+	".vitest/\n" +
+	"coverage/\n"
+
+// opencodeGitignoreProbeCmd builds the exact stub key the visibility probe
+// issues for a target dir, so fixtures stubbing the probe assemble the same
+// command string the check produces.
+func opencodeGitignoreProbeCmd(dir string) string {
+	return "env LC_ALL=C git -C " + dir + " check-ignore -q -- .opencode/.gitignore"
+}
+
+// genuineExitOneError mints a genuine *exec.ExitError carrying exit status 1
+// by running a one-shot shell. checkOpencodeGitignoreVisibility reads the
+// exit status off *exec.ExitError via errors.As — os/exec exposes it through
+// no other channel across the ExecCmd seam — so a fabricated error such as
+// fmt.Errorf("exit status 1") never reaches the visible-to-git branch; the
+// healthy-path fixtures need the real thing.
+func genuineExitOneError(t *testing.T) error {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skipf("sh not available: %v", err)
+	}
+	err := exec.Command("sh", "-c", "exit 1").Run()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("minting exit status 1: got %v (%T), want *exec.ExitError", err, err)
+	}
+	if exitErr.ExitCode() != 1 {
+		t.Fatalf("minted exit code = %d, want 1", exitErr.ExitCode())
+	}
+	return err
+}
+
+// TestCheckOpencodeGitignoreVisibility pins every SC-FR-019 outcome of the
+// visibility advisory with a stubbed ExecCmd (the checkTrackedPluginLock
+// test pattern): an ignored file warns naming git and the uf init
+// remediation (the SC-FR-015 merge-path repair); a visible file passes; an
+// absent file fails with the group's missing-artifact hint; outside a git
+// repository the check skips as Pass through the shared not-a-repository
+// signature; any other git failure warns carrying the underlying error and
+// the command output; a nil ExecCmd passes "not checked"; the probe runs
+// under LC_ALL=C so the signature stays locale-stable; and the advisory is
+// registered in the Scaffolded Files group rather than standing alone.
+func TestCheckOpencodeGitignoreVisibility(t *testing.T) {
+	t.Run("warns when git ignores the file", func(t *testing.T) {
+		dir := t.TempDir()
+		// The opencode-written self-ignore line is the issue #1465
+		// reproduction: the file exists and git's ignore machinery
+		// matches it, so check-ignore exits 0 and the advisory warns —
+		// not fails; the next uf init repairs it through the
+		// SC-FR-015 merge path.
+		createFile(t, dir, ".opencode/.gitignore", ".gitignore\n")
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			ExecCmd: stubExecCmd(
+				map[string]string{
+					opencodeGitignoreProbeCmd(dir): "",
+				},
+				nil,
+			),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Name != opencodeGitignoreCheckName {
+			t.Errorf("result name = %q, want %q", result.Name, opencodeGitignoreCheckName)
+		}
+		if result.Severity != Warn {
+			t.Errorf("severity = %v, want Warn (ignored file)", result.Severity)
+		}
+		if !strings.Contains(result.Message, "ignored by git") {
+			t.Errorf("message %q should name git as the cause", result.Message)
+		}
+		if !strings.Contains(result.InstallHint, "uf init") {
+			t.Errorf("install hint %q should name the uf init re-run", result.InstallHint)
+		}
+	})
+
+	t.Run("passes when the file is visible to git", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			// check-ignore exits 1 when no ignore rule matches — the
+			// healthy state. The status is read off *exec.ExitError
+			// via errors.As, so the stub carries a genuine exit-1
+			// error rather than a fabricated "exit status 1" string.
+			ExecCmd: stubExecCmd(
+				nil,
+				map[string]error{
+					opencodeGitignoreProbeCmd(dir): genuineExitOneError(t),
+				},
+			),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Pass {
+			t.Errorf("severity = %v, want Pass (visible)", result.Severity)
+		}
+		if result.Message != "visible to git" {
+			t.Errorf("message = %q, want %q", result.Message, "visible to git")
+		}
+	})
+
+	t.Run("fails with the init hint when the file is absent", func(t *testing.T) {
+		dir := t.TempDir()
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			// Non-nil so the nil guard does not answer before the
+			// absence branch; the probe never fires because absence
+			// is judged first (check-ignore reports ignore rules,
+			// not file existence, so a missing file must never
+			// surface as the healthy state).
+			ExecCmd: stubExecCmd(nil, nil),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Fail {
+			t.Errorf("severity = %v, want Fail (missing scaffold artifact)", result.Severity)
+		}
+		if result.Message != "not found" {
+			t.Errorf("message = %q, want %q", result.Message, "not found")
+		}
+		if result.InstallHint != "Run: uf init" {
+			t.Errorf("install hint = %q, want %q (the group's .specify/ precedent)",
+				result.InstallHint, "Run: uf init")
+		}
+	})
+
+	t.Run("passes outside a git repository", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		// git exits 128 with a fatal message outside a repository.
+		// ExecCmd returns the combined output, so the check can
+		// recognize the shared signature and pass instead of warning.
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			ExecCmd: stubExecCmd(
+				map[string]string{
+					opencodeGitignoreProbeCmd(dir): "fatal: not a git repository (or any of the parent directories): .git\n",
+				},
+				map[string]error{
+					opencodeGitignoreProbeCmd(dir): fmt.Errorf("exit status 128"),
+				},
+			),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Pass {
+			t.Errorf("severity = %v, want Pass (outside a repository)", result.Severity)
+		}
+		// The message names the benign skip, distinguishing it from
+		// the "visible to git" pass and from the Warn branch that
+		// real git failures take.
+		if !strings.Contains(result.Message, "not a git repository") {
+			t.Errorf("message %q should name the outside-repository skip", result.Message)
+		}
+	})
+
+	t.Run("warns when git itself fails", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		// A git failure without the not-a-repository signature (for
+		// example a corrupted checkout) must surface as a warning
+		// rather than silently pass, and carry the underlying error
+		// and the command output so the cause is observable.
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			ExecCmd: stubExecCmd(
+				map[string]string{
+					opencodeGitignoreProbeCmd(dir): "fatal: dubious ownership in repository at '" + dir + "'\n",
+				},
+				map[string]error{
+					opencodeGitignoreProbeCmd(dir): fmt.Errorf("exit status 128"),
+				},
+			),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Warn {
+			t.Errorf("severity = %v, want Warn (git failure)", result.Severity)
+		}
+		if !strings.Contains(result.Message, "git check-ignore failed") {
+			t.Errorf("message %q should name the git failure", result.Message)
+		}
+		if !strings.Contains(result.Message, "exit status 128") {
+			t.Errorf("message %q should carry the underlying error", result.Message)
+		}
+		if !strings.Contains(result.Message, "dubious ownership") {
+			t.Errorf("message %q should surface the git output", result.Message)
+		}
+	})
+
+	t.Run("warns when the path embeds the signature mid-line", func(t *testing.T) {
+		// A TargetDir containing the phrase shows up inside another
+		// git error. The signature must start a line, so this is a
+		// real git failure, not the outside-repository skip.
+		dir := filepath.Join(t.TempDir(), "fatal: not a git repository")
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			ExecCmd: stubExecCmd(
+				map[string]string{
+					opencodeGitignoreProbeCmd(dir): "fatal: cannot change to '" + dir + "': No such file or directory\n",
+				},
+				map[string]error{
+					opencodeGitignoreProbeCmd(dir): fmt.Errorf("exit status 128"),
+				},
+			),
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Warn {
+			t.Errorf("severity = %v, want Warn (spoofed signature is a git failure)", result.Severity)
+		}
+		if !strings.Contains(result.Message, "git check-ignore failed") {
+			t.Errorf("message %q should name the git failure", result.Message)
+		}
+	})
+
+	t.Run("probes under the C locale", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		var got []string
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			ExecCmd: func(name string, args ...string) ([]byte, error) {
+				got = append([]string{name}, args...)
+				// Exit 1 — check-ignore's visible answer — so the
+				// probe routes to the Pass branch and proves the
+				// pointed-at command really ran.
+				return nil, genuineExitOneError(t)
+			},
+		}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Pass {
+			t.Errorf("severity = %v, want Pass (visible probe answer)", result.Severity)
+		}
+		want := []string{"env", "LC_ALL=C", "git", "-C", dir,
+			"check-ignore", "-q", "--", ".opencode/.gitignore"}
+		if len(got) != len(want) {
+			t.Fatalf("command = %q, want %q", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Errorf("command[%d] = %q, want %q (LC_ALL=C keeps the not-a-repository signature locale-stable)",
+					i, got[i], want[i])
+			}
+		}
+	})
+
+	t.Run("passes without an ExecCmd", func(t *testing.T) {
+		dir := t.TempDir()
+		// The file exists, proving the nil guard answers before the
+		// probe — the degradation contract SC-FR-019 inherits from
+		// checkTrackedPluginLock.
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		opts := &Options{TargetDir: dir, ReadFile: os.ReadFile}
+		result := checkOpencodeGitignoreVisibility(opts)
+		if result.Severity != Pass {
+			t.Errorf("severity = %v, want Pass (not checked)", result.Severity)
+		}
+		if result.Message != "not checked" {
+			t.Errorf("message = %q, want %q", result.Message, "not checked")
+		}
+	})
+
+	t.Run("registered in the Scaffolded Files group", func(t *testing.T) {
+		dir := t.TempDir()
+		// A minimal full roster so the group builder runs its whole
+		// pipeline over a healthy scaffold.
+		createFile(t, dir, ".opencode/agents/test.md", "---\ndescription: test\n---\n# Agent")
+		createFile(t, dir, ".opencode/commands/test.md", "# Command")
+		createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+		createFile(t, dir, ".specify/config.yaml", "# config")
+		createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+		createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+			// The probe answers visible so the advisory reports the
+			// healthy Pass, not the nil-guard skip.
+			ExecCmd: stubExecCmd(
+				nil,
+				map[string]error{
+					opencodeGitignoreProbeCmd(dir): genuineExitOneError(t),
+				},
+			),
+		}
+		// Through the group builder rather than the check directly:
+		// group membership in "Scaffolded Files" is part of the
+		// SC-FR-019 contract (the checkStaleAgentModelPins
+		// registration precedent).
+		group := checkScaffoldedFiles(opts)
+		results := resultMap(&group)
+		r, ok := results[opencodeGitignoreCheckName]
+		if !ok {
+			t.Fatalf("visibility advisory missing from %q group results", group.Name)
+		}
+		if r.Severity != Pass {
+			t.Errorf("visibility advisory severity = %v, want Pass (visible file)", r.Severity)
+		}
+		if r.Message != "visible to git" {
+			t.Errorf("visibility advisory message = %q, want %q", r.Message, "visible to git")
+		}
+	})
+}
+
 // TestDoctorRun_StalePinWarningDoesNotFail pins the SC-FR-018
 // never-Fail semantics end to end through Run: over a repo whose
 // agent file carries a stale model pin, with every other check
@@ -905,11 +1239,21 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
 	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
 	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
-	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0o755); err != nil {
+	// The roster gains the deployed .opencode/.gitignore (SC-FR-019):
+	// without it the visibility advisory fails the run, and this test
+	// pins a repo whose only warning is the stale pin.
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
 		t.Fatalf("mkdir .uf/replicator: %v", err)
 	}
 
 	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", so the advisory passes and the stale-pin
+	// warning stays the report's only Warn.
+	visibilityProbeErr := genuineExitOneError(t)
 
 	var buf bytes.Buffer
 	opts := Options{
@@ -931,7 +1275,9 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 				"podman info":                            "host info",
 				"podman machine list --format {{.Name}}": "podman-machine-default",
 			},
-			nil,
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
 		),
 		ExecCmdTimeout: stubExecCmdTimeout(
 			map[string]string{
@@ -1403,11 +1749,21 @@ func TestDoctorRun_AllPass(t *testing.T) {
 	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
 	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
 	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	// The roster gains the deployed .opencode/.gitignore (SC-FR-019):
+	// without it the visibility advisory fails the run and the
+	// all-pass contract breaks.
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
 	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
 		t.Fatalf("mkdir .uf/replicator: %v", err)
 	}
 
 	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", keeping the advisory a Pass so every check in
+	// the report stays green.
+	visibilityProbeErr := genuineExitOneError(t)
 
 	var buf bytes.Buffer
 	opts := Options{
@@ -1429,7 +1785,9 @@ func TestDoctorRun_AllPass(t *testing.T) {
 				"podman info":                            "host info",
 				"podman machine list --format {{.Name}}": "podman-machine-default",
 			},
-			nil,
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
 		),
 		ExecCmdTimeout: stubExecCmdTimeout(
 			map[string]string{
