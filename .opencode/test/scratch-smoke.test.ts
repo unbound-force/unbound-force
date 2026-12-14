@@ -184,6 +184,7 @@ describe("provider-free scratch-repository smoke test", () => {
         "uf_unleash_detect_resume",
         "uf_unleash_resolve_issue",
         "uf_unleash_route_decision",
+        "uf_workflow_project_context",
         "write_feedback_triage_artifact",
         "write_unleash_summary",
       ])
