@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T20:02:52Z
+compiled_at: 2026-12-14T09:54:23Z
 compiled_by: dewey-distill-auto
 sources:
   - opsxoptional-profile-models-20261004T191022-jay-flowers
@@ -105,6 +105,32 @@ sources:
   - review-dispatch-20261101T134627-jay-flowers
   - review-dispatch-20261101T210122-jay-flowers
   - review-dispatch-20261102T174752-jay-flowers
+  - review-dispatch-20261102T001549-jay-flowers
+  - review-dispatch-20261102T014736-jay-flowers
+  - review-dispatch-20261102T035137-jay-flowers
+  - review-dispatch-20261102T035141-jay-flowers
+  - review-dispatch-20261103T164617-jay-flowers
+  - review-dispatch-20261103T211846-jay-flowers
+  - review-dispatch-20261104T150134-jay-flowers
+  - review-dispatch-20261104T200844-jay-flowers
+  - review-dispatch-20261104T225827-jay-flowers
+  - review-dispatch-20261104T225828-jay-flowers
+  - review-dispatch-20261105T152640-jay-flowers
+  - review-dispatch-20261105T152643-jay-flowers
+  - review-dispatch-20261105T161752-jay-flowers
+  - review-dispatch-20261109T194247-jay-flowers
+  - review-dispatch-20261110T203035-jay-flowers
+  - review-dispatch-20261110T212600-jay-flowers
+  - review-dispatch-20261110T212611-jay-flowers
+  - review-dispatch-20261110T231520-jay-flowers
+  - review-dispatch-20261115T043158-jay-flowers
+  - review-dispatch-20261115T050735-jay-flowers
+  - review-dispatch-20261124T192958-jay-flowers
+  - review-dispatch-20261124T200429-jay-flowers
+  - review-dispatch-20261125T010359-jay-flowers
+  - review-dispatch-20261125T213700-jay-flowers
+  - review-dispatch-20261207T001234-jay-flowers
+  - review-dispatch-20261210T212809-jay-flowers
 topic: review-dispatch
 synthesis_model: gpt-6.2-sol
 ---
@@ -132,6 +158,8 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   correlation and `persistEnvelope` retries with a fresh UUID on EEXIST (collision-safe
   publishing). Residual advisory: concurrent aggregate invocations from one session could
   interleave map re-pointing (design D6 closes it).
+- The correlation contract is asymmetric: `dispatch_status` and `consolidate_dispatch` default to the latest session when `correlation_id` is omitted and can address an earlier session when it is supplied. [review-dispatch-20261102T001549-jay-flowers]
+  Both `redispatch_failed_runs` and `discard_orphaned_submissions` require `correlation_id` as their first parameter, because recovery can start in a fresh parent session with no in-process dispatch state. [review-dispatch-20261102T001549-jay-flowers]
 
 ### Recovery and fix loops
 
@@ -184,6 +212,30 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   Follow the redispatch test's example: assert that `prompt_bytes` equals `Buffer.byteLength` of the persisted prompt file. [review-dispatch-20261028T231758-jay-flowers]
 - When adding a Vitest suite that borrows sibling fixtures, audit all borrowed fixtures and hoist them to module scope in the same edit rather than keeping local copies that can drift. [review-dispatch-20261102T174752-jay-flowers]
   In PR #920, `hostLookupClient` was correctly hoisted for the RD-FR-037 and RD-FR-038 suites, but `emptyStandardProfileDeps` duplicated the advisor-fallback suite's empty-profile matrix; the JSDoc reference to the original doesn't keep the copy in sync. [review-dispatch-20261102T174752-jay-flowers]
+- Before changing an observable tool error code, grep for the old literal in unarchived `openspec/changes/*/specs/` deltas, which are live contracts, and check the consuming requirement text. [review-dispatch-20261103T164617-jay-flowers]
+  In PR #937, `diff_not_found` split off from `path_validation_failed` for missing diff paths within an allowed directory; check FR-011 in build-review-prompts for where the codes surface, and leave existing scenarios intact if they do not cover the refined case. [review-dispatch-20261103T164617-jay-flowers]
+- Before shipping a new warning or error kind, grep consuming commands for prose enumerations: Section 4 of `.opencode/commands/uf.review-council.md` silently drops unknown warning kinds during spill validation, so update its allowlist in the same change, as PR #1087 did for `child_empty_response`. [review-dispatch-20261115T043158-jay-flowers, review-dispatch-20261115T050735-jay-flowers]
+  Locate the allowlist by searching `.opencode/commands/` for `orphaned_submissions_excluded`; moving spill validation into a tool or sharing the plugin's kind constant would eliminate the hand-sync. [review-dispatch-20261115T043158-jay-flowers, review-dispatch-20261115T050735-jay-flowers]
+  Record the command edit's instruction-file line and token delta in the change record before merge (DE-004), even if the spec artifacts predate the edit. [review-dispatch-20261115T043158-jay-flowers]
+- When a command posts only part of a rendered result, specify the subset by finding ID or have the tool return the split. [review-dispatch-20261210T212809-jay-flowers]
+  The single `body` from `render_review_findings` is sorted by severity and then input order, not by the agent's top-15 selection; slicing it by position can omit a finding's posted marker and break ID carry-over across review rounds. [review-dispatch-20261210T212809-jay-flowers]
+
+### Durable artifacts and bounded results
+
+- When a result exceeds the host's tool-output window, persist it once under a strict schema and serve bounded pages through a purpose-built reader rather than moving the truncation to a file-read tool. [review-dispatch-20261104T225827-jay-flowers]
+  The `read_dispatch_artifact` design (RD-FR-057) derives its path from a UUID-validated `correlation_id` instead of accepting a caller-supplied path and calls for feature-detecting `O_NOFOLLOW` and `O_NONBLOCK`. [review-dispatch-20261104T225827-jay-flowers]
+- Detect producer version skew using two signals: under RD-FR-056, a non-empty compact preview (capped at 10 entries) paired with an empty full proposal section indicates that the loaded plugin predates durable proposals. [review-dispatch-20261104T225828-jay-flowers]
+  Do not store lessons from the preview: despite that prose rule, PR #955 consumed previews cut to 512 characters and damaged 11 of 12 learnings. [review-dispatch-20261110T231520-jay-flowers]
+  RD-FR-058 makes the preview whole-or-absent: `consolidate_dispatch` copies proposal fields verbatim and drops entire entries that do not fit the 40,960-byte result budget, counting them in `proposals_truncated`. [review-dispatch-20261110T231520-jay-flowers]
+- Define lesson categories once in the `LESSON_CATEGORY_VALUES` const tuple, derive the submission and payload Zod enums from it, and type the intermediate `LessonProposal` category as the tuple's element union. [review-dispatch-20261105T152640-jay-flowers, review-dispatch-20261105T152643-jay-flowers]
+  This removes the cast that let independently declared enums drift until fail-closed validation at finalization or artifact read; keep the JSON Schema copies in sync with valid and invalid category tests and, optionally, an enum parity assertion. [review-dispatch-20261105T152640-jay-flowers, review-dispatch-20261105T152643-jay-flowers]
+- Test a new upper bound directly on both the plugin Zod schema and the JSON Schema registry, not just through a producer that truncates before validation. [review-dispatch-20261105T161752-jay-flowers]
+  For RD-FR-054, entry-length tests covered 16,384 versus 16,385, but the 512-proposal cap needs a separate 513-entry rejection in finalization asserting the `payload.proposals` path and another through `schemas.ValidateBytes`; the producer's `proposals_overflow` test cannot exercise either rejection. [review-dispatch-20261105T161752-jay-flowers]
+- Test the all-entries-dropped boundary of a UTF-8 result budget: 16,384 CJK characters can occupy 49,152 UTF-8 bytes against a 40,960-byte budget even though the string passes a UTF-16 length limit. [review-dispatch-20261110T203035-jay-flowers]
+  Assert that the entries key is absent, the truncation flag is set, and the result stays under budget; an ASCII fixture that always leaves one entry cannot catch a regression that forces the loop to keep one. [review-dispatch-20261110T203035-jay-flowers]
+  Also test the fixed portion of the result with the droppable array empty and every other array at its cap: the loop stops when it has nothing left to drop, so an uncapped remaining field can silently exceed the budget. [review-dispatch-20261110T212600-jay-flowers]
+- Audit recovery for every field newly capped by a result budget: finalization failures return `artifact_path` null and `read_dispatch_artifact` has no errors section, so a truncation flag cannot recover clipped error text. [review-dispatch-20261110T212611-jay-flowers]
+  Size caps against composed errors from the codebase itself; `formatValidationError` in `.opencode/lib/reviewer-manifest.ts` joins all Zod issues and can exceed 256 characters with about three issues. [review-dispatch-20261110T212611-jay-flowers]
 
 ### Diff handling and reviewer inputs
 
@@ -195,6 +247,9 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   working tree at base or another branch (symptoms: pre-change content on reads, diff-added files
   absent from disk — PR #793); working-tree reads are valid only for inventory questions robust
   to the mismatch.
+- When grepping a base checkout for stale references, classify hits by the PR's changed-file list: hits in changed files show base text and must be checked against the diff, while hits in unchanged files can establish that a reference survives. [review-dispatch-20261104T200844-jay-flowers]
+- If instruction-lint with `--base` and `--changed` reports an empty `delta.files` even though the dispatch diff names instruction files, the checkout is not at PR head; the empty scope can hide IL-040/IL-041/IL-042 hints even if pre-flight linted in a detached worktree. [review-dispatch-20261125T213700-jay-flowers]
+  Use `checkout_pr_head` to verify HEAD against the frozen head SHA without discarding local commits, rerun the evidence commands, use the rerun as the evidence of record, and disclose both runs. [review-dispatch-20261125T213700-jay-flowers]
 - If a manifest-delivered chunk exceeds the `read_diff_chunk` display cap (~64KB, as with a 77KB new-file chunk), the persisted full tool output is a single JSON-escaped line that line-based tools can't usefully read. [review-dispatch-20261101T134627-jay-flowers]
   Read the patch itself with the Read tool's offset and limit in slices of at most 400 lines to avoid display truncation. [review-dispatch-20261101T134627-jay-flowers]
   For a new-file hunk headed `@@ -0,0 +1,N @@`, subtract the hunk header's patch line number from the added line's patch line number to get the new-file line number. [review-dispatch-20261101T134627-jay-flowers]
@@ -209,6 +264,12 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   3c4bb53, Oct 24), closing the gap where its documented `diff_path` had no producing step
   (sections 1.2/1.3 stay authoritative for PR metadata); every documented tool input must be
   anchored to a producing step in the same command's flow.
+- Classify mechanically verified scaffold syncs as low-signal or exclude their lines from tier counts in the single canonical classifier (issue #673), rather than adding a parallel rule: `TestEmbeddedAssets_MatchSource` already verifies byte parity, and review of the canonical changes covers the content. [review-dispatch-20261102T035137-jay-flowers, review-dispatch-20261102T035141-jay-flowers]
+  In PR #653, two scaffold syncs accounted for 1083 of 1337 diff lines and inflated a lightweight change to heavy. [review-dispatch-20261102T035137-jay-flowers, review-dispatch-20261102T035141-jay-flowers]
+- A docs-only diff confined to `docs/`, `CHANGELOG.md`, `QUICKSTART.md`, and `README.md` has no instruction-review scope, so planners can omit `divisor-linguist` without losing instruction-quality coverage. [review-dispatch-20261109T194247-jay-flowers]
+  Scope instruction-lint evidence to the PR's changed files: repo-wide or unscoped merge-base fallback warnings outside that diff are existing debt, not PR findings. [review-dispatch-20261109T194247-jay-flowers]
+- A Divisor run with legitimately zero findings, such as a Linguist pass with no changed instruction files, must not call `submit_review_findings`, which requires at least one item. [review-dispatch-20261124T192958-jay-flowers, review-dispatch-20261125T010359-jay-flowers, review-dispatch-20261207T001234-jay-flowers]
+  State zero findings and the verdict in the final text response; the absent submission is the correct signal, not a reason to fabricate a placeholder. [review-dispatch-20261124T192958-jay-flowers, review-dispatch-20261125T010359-jay-flowers, review-dispatch-20261207T001234-jay-flowers]
 
 ### Reliability and environment
 
@@ -233,10 +294,17 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
 - `capture_review_diff` defense-in-depth: `isSafeRelativePath` Zod refine (no absolute paths, no
   `..`), `lstat` symlink detection, per-file 256KB cap, 1MB new-file budget, 8MB diff cap,
   200-file count cap, exclusive-create writes (`wx`, 0o600/0o700), `randomUUID()` paths.
+- A bounded reader that calls `lstat` and then `readFile` resolves the path twice, so a file replacement can defeat both the symlink and size checks, and growth after the check can defeat the size cap. [review-dispatch-20261103T211846-jay-flowers, review-dispatch-20261104T150134-jay-flowers]
+  For RD-FR-057, open with `O_NOFOLLOW` when available, verify regular-file status and size with `fstat` on the returned handle, and read through that same handle so the checks and read address the same inode. [review-dispatch-20261103T211846-jay-flowers, review-dispatch-20261104T150134-jay-flowers]
+  Branch on flag availability: on Windows `O_NOFOLLOW` is undefined and a bitwise OR silently drops it, so retain the `lstat` fallback where unavailable rather than treating it as equivalent protection. [review-dispatch-20261104T150134-jay-flowers]
+  Preserve `ENOENT` as `not_found` and other errors, including `ELOOP` for a symlinked final component, as `invalid_artifact`; the tests assert codes, not messages. [review-dispatch-20261104T150134-jay-flowers]
 - `read_assessment_fields` untrusted-output pattern: boundary Zod (uniqueArray of UUIDs, 64-run
   cap), per-field independent validation with null/unavailable semantics, `JSON.parse` in
   try/catch, `escapeRegExp` on interpolated identifiers (escape, not `^`-anchor, when mid-line
   matching is test-pinned), ReDoS-safe patterns.
+- Moving assessment fields from parsed child prose to structured payload fields does not move the Constitution V trust boundary (#755, D4 task 5.4): validate child output when it enters the store, and specify whether write-side validation is the single enforced gate or `read_assessment_fields` retains bounds checks. [review-dispatch-20261102T014736-jay-flowers]
+  Preserve the same contract: category non-empty and at most 128 characters, objectivity at most 64, reasoning at most 4096, and split recommendations at most 16 strings of at most 512 characters each; type-check every value and skip invalid values as unavailable for that run. [review-dispatch-20261102T014736-jay-flowers]
+- Carry authoritative governance signals, such as human-decision dispositions, in structured `session_metadata`, not `review_context`: `dispatch_review_runs` combines caller context and rendered issue text into one untrusted block, where issue text can impersonate the signal. [review-dispatch-20261124T200429-jay-flowers]
 - correlation_id -> path mapping is layered: UUIDSchema regex, `AgentNameSchema`
   (`^divisor-[a-z0-9-]{1,63}$`), path-join construction, restricted OS temp dir.
 - YAML override merges mitigate prototype pollution (`Object.create(null)`, `hasOwn`); optional
