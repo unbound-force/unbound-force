@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:47:36Z
+compiled_at: 2026-12-14T09:31:59Z
 compiled_by: dewey-distill-auto
 sources:
   - command-authoring-20261015T020325-jay-flowers
@@ -63,6 +63,46 @@ sources:
   - issue-triage-20261102T033539-jay-flowers
   - workflow-state-management-20261025T125927-jay-flowers
   - workflow-state-management-20261025T185042-jay-flowers
+  - determinism-20261105T203121-jay-flowers
+  - determinism-20261105T203123-jay-flowers
+  - determinism-20261105T203126-jay-flowers
+  - determinism-20261105T203128-jay-flowers
+  - determinism-20261106T182506-jay-flowers
+  - determinism-20261106T200303-jay-flowers
+  - determinism-20261106T201702-jay-flowers
+  - determinism-20261106T211231-jay-flowers
+  - determinism-20261108T171654-jay-flowers
+  - determinism-20261108T171710-jay-flowers
+  - determinism-20261108T171720-jay-flowers
+  - determinism-20261108T180413-jay-flowers
+  - determinism-20261108T180414-jay-flowers
+  - determinism-20261108T180419-jay-flowers
+  - determinism-20261108T180810-jay-flowers
+  - determinism-20261108T213307-jay-flowers
+  - determinism-20261108T231638-jay-flowers
+  - determinism-20261109T202715-jay-flowers
+  - determinism-20261109T202726-jay-flowers
+  - determinism-20261109T212633-jay-flowers
+  - determinism-20261110T151950-jay-flowers
+  - determinism-20261110T151951-jay-flowers
+  - determinism-20261110T152117-jay-flowers
+  - determinism-20261110T165505-jay-flowers
+  - determinism-20261110T185013-jay-flowers
+  - determinism-20261110T185022-jay-flowers
+  - determinism-20261110T194947-jay-flowers
+  - determinism-20261110T194954-jay-flowers
+  - determinism-20261110T194958-jay-flowers
+  - determinism-20261110T221605-jay-flowers
+  - determinism-20261110T224510-jay-flowers
+  - determinism-20261110T233157-jay-flowers
+  - determinism-20261112T172754-jay-flowers
+  - determinism-20261114T231830-jay-flowers
+  - determinism-20261114T235818-jay-flowers
+  - determinism-20261115T003411-jay-flowers
+  - determinism-20261115T012134-jay-flowers
+  - determinism-20261115T021509-jay-flowers
+  - determinism-20261115T050620-jay-flowers
+  - determinism-20261115T050622-jay-flowers
 topic: determinism
 synthesis_model: gpt-6.2-sol
 ---
@@ -88,6 +128,8 @@ stay in prose. DE-005: a judgment-free fixed tool-call sequence is itself mechan
 and MUST collapse into one intent-level tool.
 - Apply the boundary to the prose itself: research guidance may state prohibitions and fallbacks and route agents to `acquire_sibling_evidence`, which owns discovery, verification, and pinning; prose that repeats a fixed existence check, branch, and enumeration is the procedure and belongs in the tool [determinism-20261030T212232-jay-flowers].
 - Inventory the whole command before declaring Principle VI satisfied: in the uf-fix-ci review, delegating git operations and CI polling did not cover prerequisite existence checks, PR state fetch and parsing, eligibility branching, fork-aware remote resolution, or per-check log enumeration [determinism-20261029T002846-jay-flowers]. Check existing executable surfaces before accepting a prose-only design: `fetch_pr_review_context` can be extended for PR state and repository metadata, `uf_finale_base_state` and `resolve_base_ref` cover fork-aware resolution, and `uf_finale_ci_poll` covers polling [determinism-20261029T002846-jay-flowers].
+- Design-time judgment does not make runtime evaluation judgment-based: keep chosen thresholds and path sets in the tool under DE-006, and extract the fixed fetch, parse, compare, select, and render procedure in the same increment [determinism-20261108T171654-jay-flowers, determinism-20261108T180413-jay-flowers, determinism-20261108T180419-jay-flowers]. PR #993's light-versus-full re-review evaluator had feasible precedents in `fetch_pr_checks` and `fetch_pr_review_context`; extraction could validate untrusted response schemas, fail closed on compare-fetch as well as review-fetch failures, and pin the sensitive-path matcher [determinism-20261108T171654-jay-flowers, determinism-20261108T180413-jay-flowers].
+- The determinism review surface is path-gated to agent, command, skill, pack, and AGENTS.md instructions plus tool code in `.opencode/plugins` and `.opencode/lib`; human-facing runbooks in `docs/` and changelog prose are outside it, even when they contain copy-paste commands and conditional fallbacks [determinism-20261110T221605-jay-flowers, determinism-20261112T172754-jay-flowers]. Corroborate a docs-only diff with empty instruction-delta and seam lists, then approve without out-of-diff or cross-domain findings; runbook accuracy belongs to Scribe/Curator [determinism-20261110T221605-jay-flowers, determinism-20261112T172754-jay-flowers].
 
 ### Mechanical-prose extraction and DE-001 concessions
 
@@ -120,6 +162,9 @@ cross-step delegated MUSTs need durable checkpoint anchors or die on session res
 - Validate extraction follow-ups by checking that each deferred step has a checkbox and is genuinely mechanical, that the named target plugin and test suite exist, and that provenance cites the originating change, PR, and governing pack rule [determinism-20261101T225413-jay-flowers, issue-triage-20261101T225409-jay-flowers-2]. Tool extraction can also address resilience risks: prose-directed parsing can drift after context compression and lacks schema validation and fail-closed handling [issue-triage-20261101T225409-jay-flowers-2].
 - PR #839's `/uf.run-pipeline-plan` rewrite documents four retained procedures: paused-exit heading recognition, `[BLOCKED: <variant>]` annotation, disk-handoff verification, and the Closes-linkage backstop using `gh pr view` and `gh pr edit` [determinism-20261101T225411-jay-flowers]. Cite issue #842, which tracks extraction into tested `uf-workflow` tooling, rather than refiling the adjudicated deviation [determinism-20261101T225411-jay-flowers, determinism-20261101T225413-jay-flowers]. The recognition tool should own the mapping from paused-exit variants to mid-pipeline or tier-routing re-run classes under DE-006 [determinism-20261101T225411-jay-flowers].
 - An adjudicated deviation is only as well guarded as its interim tests: diff the spec's pinned invocation strings against the contract-test clauses, and classify an omitted normative invocation as DATA-DRIVEN even if choreography fragments are already pinned [determinism-20261029T133158-jay-flowers]. Record any blocking retirement dependency in proposal Dependencies, not just the review thread; imminent retirement makes exact pins more important because the rewiring can leave incomplete tests green [determinism-20261029T133158-jay-flowers].
+- Quick-tier and incident fixes have no authoring-time exemption for new choreography, and modified procedures are also in scope: PR #1007's schema update changed an existing artifact-recording rule without removing its hand-executed round scan, atomic write, and envelope construction [determinism-20261105T203123-jay-flowers, determinism-20261105T203128-jay-flowers, determinism-20261110T151950-jay-flowers]. A CRITICAL DE-001/DE-005 violation stays CRITICAL even if the reviewer labels the thread low or the maintainer schedules the fix for later; severity describes the violation, not the fix timing [determinism-20261105T203123-jay-flowers].
+- A design risk note or Non-Goal is not a remedy: bind any deferred extraction in the same change to a numbered issue referenced from the PR or design, or to a tracked extraction task in `tasks.md`; name the seam-verification work as part of that remedy [determinism-20261108T171710-jay-flowers, determinism-20261108T171720-jay-flowers, determinism-20261108T180419-jay-flowers, determinism-20261110T151950-jay-flowers]. Tracking a follow-up does not exempt newly shipped mechanical prose; same-increment extraction is the compliant shape when the tool is feasible [determinism-20261108T171654-jay-flowers, determinism-20261108T180413-jay-flowers, determinism-20261108T180414-jay-flowers]. PR #993's re-review evaluator and light check had neither a binding task nor a referenced issue, so the CRITICAL finding stood despite the design note [determinism-20261108T171720-jay-flowers, determinism-20261108T180414-jay-flowers].
+- For feedback like PR #955 item 7, verify DE-001/DE-005 and plugin feasibility, then compare the complete extraction footprint with the item's immutable file inventory; if the tool, unit tests, command and mirror collapse, contract-test changes, and DE-007 seams exceed that inventory, use AUTHOR-DECIDES rather than treating the extraction as an in-PR ACCEPT [determinism-20261105T203121-jay-flowers]. When the maintainer explicitly chooses longer-term remediation, use ACCEPT-by-record: check for an existing issue, consolidate parallel recommendations into one tool-creation record, and specify the tool name, return contract, plugin placement, and coupled mirror and test updates [determinism-20261105T203126-jay-flowers]. For a quick increment that cannot absorb the extraction, record the trade-off and tracked follow-up in the same PR and execute the extraction as a spec'd change [determinism-20261105T203128-jay-flowers]. An argument-array tool also removes the local shell-interpolation hazard from PR-derived refnames such as `head_ref` [determinism-20261105T203121-jay-flowers].
 
 ### Feasibility at tool-server boundaries
 
@@ -137,6 +182,12 @@ cross-step delegated MUSTs need durable checkpoint anchors or die on session res
 - Verify platform constraints before committing to a collapse: the SDK client lacks tool invocation, the child executor is directory-scoped, and the per-run timeout caps tool granularity [issue-triage-20261102T013210-jay-flowers, issue-triage-20261102T013220-jay-flowers]. As in #757, ship the feasible phase that absorbs the deterministic decision tail, use a documented spike for the uncertain seam, and leave cross-repo work conditional; state what judgment remains with the LLM and give each phase its own spec tier [issue-triage-20261102T013210-jay-flowers, issue-triage-20261102T013220-jay-flowers].
 - Deduplicate by class, not by file: resume and re-confirmation policy can be defined once and referenced from a skill, but prescribed MANDATORY GATE banners need tool rendering under DE-003 and fixed temporary-file shell choreography needs tested extraction under DE-001 [issue-triage-20261102T033531-jay-flowers, issue-triage-20261102T033537-jay-flowers, issue-triage-20261102T033539-jay-flowers]. If consolidation precedes extraction, frame skill prose as an interim mitigation and name the extraction phase; measure the delta and check active OpenSpec changes as well as open issues for overlap [issue-triage-20261102T033537-jay-flowers]. Older issues such as #661 can identify real duplication while proposing a vehicle that predates Principle VI; retain the problem and reconcile the mechanism at spec time [issue-triage-20261102T033539-jay-flowers].
 - Before compressing guards, grep for actual occurrences and for specs that pin their placement; #661's inventory missed four files and one finale gate, and `harden-implement-gates` pins a CRITICAL RULE resume block within 5 lines of each `AskUserQuestion` instruction [issue-triage-20261102T033531-jay-flowers]. Migrate the structural verification in the same increment rather than assuming a named reference will satisfy the old presence check [issue-triage-20261102T033531-jay-flowers].
+- The twice-test applies across tools as well as runs: when a second CLI uses the same root discovery, I/O injection, git wrappers, or error formatting, share the implementation in that increment [determinism-20261106T182506-jay-flowers]. In PR #959, parallel root helpers disagreed about whether a file named `.opencode` qualified, allowing an empty inventory with a successful exit; unify on the stricter directory predicate and pin it with a unit test [determinism-20261106T182506-jay-flowers].
+- Audit reviewer scoping prose against the evidence tool's existing output before shipping both: the determinism and linguist personas derived a path list for `--only` that `instruction-lint --base` already reported in `delta.files` [determinism-20261106T201702-jay-flowers]. A single `--changed` call should scope findings and delta together; running once to recover the path list and again to apply it is itself a fixed DE-005 chain [determinism-20261106T201702-jay-flowers].
+- A severity-conditioned verdict table is an extraction trigger, not just another row: PR #990's added condition required enumeration, severity recognition, a fail-closed default for unknown severity, and coordinated event, option-set, and body-note selection [determinism-20261108T231638-jay-flowers]. Use structured findings and the existing `canonicalDecision` precedent, keep severity policy inside the tool under DE-006, and convert the spec scenarios into behavior tests rather than pinning the prose clauses [determinism-20261108T231638-jay-flowers].
+- Review the call shape introduced by a shell-safety fix: in PR #1024, the old single call was exempt under DE-005's one-call calibration, but its replacement made the agent relay a temporary path through shell, host file-write, and posting calls with no intervening judgment [determinism-20261110T185013-jay-flowers, determinism-20261110T185022-jay-flowers, determinism-20261110T194947-jay-flowers, determinism-20261110T224510-jay-flowers, determinism-20261110T233157-jay-flowers]. Prefer the approach used by `file_feedback_issue`, `post_feedback_replies`, and `uf_finale_create_pr`: accept composed text as validated input and own temporary-file creation, permissions, serialization, posting, and cleanup inside the tool instead of relying on hand-escaped JSON and path transcription [determinism-20261110T194947-jay-flowers, determinism-20261110T224510-jay-flowers]. Read the changed instructions in full: numbered steps interleaving shell blocks and host tools can evade IL-041 even when the sequence clearly violates DE-005 [determinism-20261110T194954-jay-flowers]. If the compliant security fix exceeds quick-tier scope, use MP-009 tier escalation or split out a tracked spec change before merge; do not treat the prose chain as the finished fix [determinism-20261110T194958-jay-flowers].
+- Before repairing a misbranch by adding prose, run `tool-inventory` owner lookup for the mechanical predicates and check tools the command already invokes [determinism-20261115T050620-jay-flowers]. In PR #1077, the stale same-verdict incident behind issue #1055 led to more classification prose even though `resolve_review_mode` already found the latest review, compared it with the head, and returned prior findings [determinism-20261115T012134-jay-flowers, determinism-20261115T050620-jay-flowers]. Return structured presentation inputs such as the prior verdict, short SHAs, and resolved or new findings where the tool can calculate them; preserve dual-channel visibility, option reasoning, and recommendation wording in prose, and measure the expected command-token reduction [determinism-20261115T050622-jay-flowers].
+- If a gate tool already computes routing, invoke it unconditionally at the gate and branch on its structured result [determinism-20261115T021509-jay-flowers]. In `harden-spec-review-gate`, a prose state check before the relay would make `gate_paused: false` unreachable during correct execution and let a mis-evaluating orchestrator bypass the tool entirely [determinism-20261115T021509-jay-flowers].
 
 ### One grammar per textual marker
 
@@ -154,6 +205,7 @@ unifies or scopes bare forms.
 - Single-sourcing is an executable gate: a source-reading test (vi.importActual around
 a node:fs mock) asserts the duplicate constant absent, the escaped grammar literal
 exactly once, and the shared constant exactly once (unleash-clarify.test.ts).
+- Static source discovery must distinguish code from examples in comments and strings and cover supported entry idioms: `tool-inventory.ts` listed `instruction-lint.ts` because a comment mentioned `import.meta.main`, and a test pinned the accidental result [determinism-20261108T180810-jay-flowers]. Use a code-aware scan such as `skipNonCode` so rewording a comment cannot change review evidence [determinism-20261108T180810-jay-flowers].
 
 ### Command-layer drift tests
 
@@ -179,6 +231,10 @@ matrices — rg scans verify token rules but miss structural ones.
 - When task section numbers drift, use named calls as locators: in `uf.triage-issue.md`, both `dispatch_review_runs` and the no-provenance `consolidate_dispatch` retrieval are in Section 2.3, with finalization in Section 4.6 [forward-aggregate-correlation-id-20261030T211521-jay-flowers]. For RD-CF-001, extract and diff the D5 transient/permanent failure bullets against `uf.review-pr.md` to check byte parity; mirror `normalizeCommandText` by lowercasing and joining whitespace, then run the targeted Go contract tests if later tasks own the broader refresh [forward-aggregate-correlation-id-20261030T211521-jay-flowers].
 - When an authoritative signal changes, grep for the old authority language across preambles, guards, and mirrors, not just the rewritten step; PR #745 changed `/uf.unleash` to artifact-first resume in Step 2 while its opening SESSION-RESUME GUARD still declared checkpoint state authoritative [intent-drift-20261017T124835-jay-flowers].
 - When an enumeration changes, sweep all count-derived prose and derive the enumeration from the canonical source rather than updating a hardcoded count [governance-drift-20261102T000211-jay-flowers]. In #824, the constitution-check agent embedded the old cardinality in its loop, repeat marker, summary count, and ALIGNED criterion, allowing a verdict that omitted Principles V and VI; the procedure should derive its iteration set from the organization constitution's Core Principles section [governance-drift-20261102T000211-jay-flowers].
+- Test twin version pins by reading the Make `?=` default and the workflow YAML literal and asserting equality; a “keep in sync” comment cannot prevent CI and local tests from using different dependency trees after a one-sided bump [determinism-20261106T200303-jay-flowers].
+- For DE-004, name the measurement base and paste the final-head instruction linter's JSON totals and complete per-file line/token rows, including load-token data and small convention or persona edits [determinism-20261106T211231-jay-flowers, determinism-20261108T213307-jay-flowers, determinism-20261110T151951-jay-flowers, determinism-20261110T165505-jay-flowers]. Rerun after the final instruction edit: PR #959 retained mid-branch persona counts after hardening grew both files, while PR #1007's published endpoints did not reproduce against the PR base even though the net line and token deltas matched [determinism-20261108T213307-jay-flowers, determinism-20261110T151951-jay-flowers, determinism-20261110T165505-jay-flowers]. When endpoints disagree, verify the net change and the named base rather than accepting matching deltas as proof that the absolute counts reproduce [determinism-20261110T151951-jay-flowers, determinism-20261110T165505-jay-flowers].
+- For wording-only lint remediation that changes no procedure, review changed-line IL-040/IL-041/IL-042 hints and collect DE-004 size evidence; warning-count reductions are not a substitute for the line and token totals and per-file rows [determinism-20261109T212633-jay-flowers].
+- Check checkout state before trusting empty evidence: a base-side checkout can yield an empty `delta.files` and an empty seam list even when the caller's diff changes instruction files [determinism-20261110T152117-jay-flowers]. In that case, scope from the caller's diff, use its changed-files counts, and disclose the limitation rather than reporting that no instruction files changed [determinism-20261110T152117-jay-flowers].
 
 ### Shared procedures and durable loop state
 
@@ -201,6 +257,9 @@ plus required diff_path. Templates verify each input against that tool's zod sch
 (issue #763: first-call validation failures from a carried-forward description);
 instructed tool calls are checked against plugin source, never session-surfaced schemas.
 - When documenting a tool-enforced constraint such as a 512-character `maxLength`, grep the command for every occurrence of the field and annotate every composition site, including sibling-tool templates that inherit the same contract by reference [delegation-contracts-20261103T164615-jay-flowers]. If a template is intentionally unchanged, say so in the changelog so reviewers can find and assess that decision [delegation-contracts-20261103T164615-jay-flowers].
+- For per-code failure envelopes, assert exact equality between the exported code list and handling bullets in every consuming command copy; the #965 test reads Section 1.2.1 in both copies and compares it with `CHECKOUT_PR_HEAD_ERROR_CODES`, catching omissions and impossible documented errors [determinism-20261109T202715-jay-flowers].
+- Argument arrays protect only the tool's own calls, so validate any returned value that a downstream shell template still interpolates before emitting a success envelope [determinism-20261109T202726-jay-flowers]. The `checkout_pr_head` tool fails closed with `UNSAFE_PUSH_TARGET` for refs outside the allowed character set or remotes that are neither plain names nor userinfo-free HTTPS URLs, because the command still interpolates `HEAD_REMOTE` and `HEAD_MERGE_REF` [determinism-20261109T202726-jay-flowers].
+- In spec review, DE-008 applies when a change adds or edits delegation instructions or explicitly plans delegation calls, not to ordinary implementation checklists in `tasks.md` [determinism-20261115T003411-jay-flowers]. The fail-closed, audited carrier is the delegation call: `uf.unleash` classifies before calling `uf_delegate_command` or `replicator_forge_spawn_subtask` and passes `task_classification` plus `skill` or `skill_absent_reason` [determinism-20261115T003411-jay-flowers]. If a deterministic task has no repo tool, pass the owner-lookup search and result to the author as evidence for a substantive `skill_absent_reason` [determinism-20261115T003411-jay-flowers].
 
 ## History
 
@@ -223,3 +282,8 @@ with golden tests. By Oct 23, reviews treated them as the compliant precedent: e
 the tool (e.g. a persistent per-PR destination option under validateDiffPath's
 project-root allowlist) rather than prescribe shell choreography as prose, closing the
 producer gap that address-feedback-diff-path-input had left.
+
+## Open Conflicts
+
+- **How much of a hybrid confirmation gate must be extracted?** One review classified the combined predicate as judgment when it tested both a commit match and whether findings had materially changed; it treated the inline comparison as permissible and a tool-provided commit-match flag as opportunistic migration [determinism-20261114T231830-jay-flowers]. Other reviews classified the gate's fixed filtering, prior-review selection, SHA comparison, and routing as a mechanical core that must move into `resolve_review_mode` or a sibling, even when the semantic finding-set comparison remains in prose or is supplied as a validated judgment input [determinism-20261114T235818-jay-flowers, determinism-20261115T050620-jay-flowers].
+- **Is the finding-set comparison itself mechanical?** One account leaves matching prior and current findings to assess material change as the semantic judgment left in prose [determinism-20261114T235818-jay-flowers, determinism-20261115T050620-jay-flowers]. Another treats stale-versus-duplicate classification, including the resolved/new/severity diff, as a pure function of structured inputs and assigns both the branch and diff to the tool, with prose limited to presentation and recommendation [determinism-20261115T012134-jay-flowers, determinism-20261115T050622-jay-flowers].
