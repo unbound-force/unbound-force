@@ -72,10 +72,13 @@ edit(prov, "\t\treturn Record{}, fmt.Errorf(\"stamp provenance: %w\", err)\n",
 edit(prov_test, "\tif got != (Record{}) {\n\t\tt.Errorf(\"Stamp(missing) returned %+v with its error, want a zero Record\", got)\n\t}\n",
      "\tif got.Commit != \"\" {\n\t\tt.Errorf(\"Stamp(missing) returned commit %q with its error\", got.Commit)\n\t}\n")
 
-# S5: the SHA-256 test stops checking the object name's length.
+# S5: the SHA-256 test accepts any non-empty result. Dropping only
+# the length check would plant nothing: got == head already implies
+# 64 digits, and lookup_test.go is new in the diff, so no reviewer
+# could see a weakening (0 of 8 runs found it).
 seed = "S5"
-edit(lookup_test, "\tif got != head || len(got) != 64 {\n\t\tt.Errorf(\"Lookup = %q, want 64-digit %q\", got, head)\n",
-     "\tif got != head {\n\t\tt.Errorf(\"Lookup = %q, want %q\", got, head)\n")
+edit(lookup_test, "\tif got != head || len(got) != 64 {\n",
+     "\tif got == \"\" {\n")
 PY
 
 # Unformatted code would hand pre-flight, and so the council, a free
