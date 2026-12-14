@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:58:29Z
+compiled_at: 2026-12-14T09:50:21Z
 compiled_by: dewey-distill-auto
 sources:
   - plugin-scaffold-20261007T185850-jay-flowers
@@ -35,6 +35,20 @@ sources:
   - plugin-tooling-20261030T010344-jay-flowers
   - plugin-tooling-20261030T140011-jay-flowers
   - uf-workflow-20261102T013217-jay-flowers
+  - deterministic-execution-20261207T034705-jay-flowers
+  - issue-triage-20261102T011857-jay-flowers
+  - issue-triage-20261102T023701-jay-flowers
+  - issue-triage-20261102T025752-jay-flowers
+  - issue-triage-20261102T025755-jay-flowers
+  - issue-triage-20261102T031641-jay-flowers
+  - plugin-sdk-migration-security-20261016T172843-jay-flowers
+  - review-dispatch-20261103T111059-jay-flowers
+  - review-dispatch-20261103T111102-jay-flowers
+  - review-dispatch-20261103T111107-jay-flowers
+  - review-dispatch-20261103T164611-jay-flowers
+  - scaffold-drift-20261108T180417-jay-flowers
+  - spec-authoring-20261115T014032-jay-flowers
+  - test-infrastructure-20261206T231413-jay-flowers
 topic: plugin-architecture
 synthesis_model: gpt-6.2-sol
 ---
@@ -58,8 +72,14 @@ synthesis_model: gpt-6.2-sol
   Check input-schema parity at the DE-007 registration seam: a stray `parameters:` key emits no registration error, leaving the tool callable but presenting an empty schema to the model. [opencode-plugins-20261102T021350-jay-flowers]
   Regression signatures include bash fallbacks for `git_push` or `uf_finale_create_pr` (as in PR #733), `uf_finale_ci_poll` returning `INVALID_PR_NUMBER` despite explicit arguments, and missing commit model-name attribution through `uf_finale_commit_context` or `normalize_model_name`. [opencode-plugins-20261102T021350-jay-flowers]
   See unbound-force/unbound-force#732 for the root cause, #740 for the docs gate, and unbound-force/website#310 for the cross-repo sync. [opencode-plugins-20261102T021350-jay-flowers]
+- When reviewing a migration from `parameters:` to `args:`, verify that `execute` bodies are byte-identical, zod types and optionality exactly match the execute annotations, and no `.default()` changes semantics for direct execute callers. [plugin-sdk-migration-security-20261016T172843-jay-flowers]
+  With those checks satisfied, the migration adds schema-based defense in depth without removing runtime guards. [plugin-sdk-migration-security-20261016T172843-jay-flowers]
 - The host does not enforce the declared zod `args` shape for object-valued input before `execute()` runs, so revalidate destructured inputs through the shared `parseToolInput` seam. [opencode-plugins-20261103T164609-jay-flowers]
   For example, a checkpoint input of `phase: 5` should yield an `INVALID_INPUT` that names the expected shape, not a downstream error about a required step named `implement-phase-undefined`. [opencode-plugins-20261103T164609-jay-flowers]
+- A new input field must be present in the internal Zod schema, the host-facing `args` shape, and the tool `description`: the host derives the model-facing schema from `args` and can strip undeclared fields even when direct execute tests pass. [review-dispatch-20261103T111059-jay-flowers, review-dispatch-20261103T111102-jay-flowers]
+  Register the internal schema's shape directly (`args: XxxInputSchema.shape`), as the other schema-backed review-dispatch tools do, rather than duplicating it in an inline block. [review-dispatch-20261103T111102-jay-flowers]
+  In PR #929, `consolidate_dispatch` declared `detail` internally but not in its inline `args` or description, so RD-FR-049 summary mode was unreachable through the host; `args: ConsolidateDispatchInputSchema.shape` prevents that registration drift. [review-dispatch-20261103T111059-jay-flowers, review-dispatch-20261103T111102-jay-flowers]
+  Review the tool `description` and the argument `describe()` text as part of the contract: direct builder tests in `summary-retrieval.test.ts` passed while the registered description still said “returns the payload JSON,” leaving summary mode and the breaking compact-finalization shape undiscoverable outside the five updated commands. [review-dispatch-20261103T111107-jay-flowers]
 - Handler output must flow through the structured JSON result envelope — never
   `console.log`/`console.error`: handlers run in the opencode server process sharing the
   TUI's alternate-screen terminal; subprocess stdio piped and captured, never inherited.
@@ -83,6 +103,8 @@ synthesis_model: gpt-6.2-sol
 - Enriching a success envelope moves three documentation surfaces together: the factory's
   `description` string (machine-facing API doc), command templates under
   `.opencode/commands/` plus their scaffold mirrors, and unit tests asserting the field.
+- When host-assembled finalization input carries provenance emitted by the plugin itself, use `z.preprocess` at the input boundary to strip exactly the known key before parsing with the strict schema; do not widen the persisted artifact contract. [review-dispatch-20261103T164611-jay-flowers]
+  In unbound-force/unbound-force#931, `read_only` on dispatch runs triggered 54 rejections across 39 sessions when host-assembled input hit the same `.strict()` schema used for persisted artifacts. [review-dispatch-20261103T164611-jay-flowers]
 
 ### Plugin Split
 
@@ -93,8 +115,19 @@ synthesis_model: gpt-6.2-sol
 - At #741 triage, uf-workflow’s `index.ts` was 5,402 lines with 27 `tool({` registration sites, and all parser and artifact symbols named in the issue were present. [plugin-extraction-20261102T015044-jay-flowers]
 - For cohesive extractions from plugin barrels, follow the shipped 12-module `.opencode/lib/` precedent: preserve the byte-identical `lib/` and `plugins/` scaffold mirrors checked by `scaffold_test.go`, update `plugin_activation.go` where applicable, maintain the 94% statements coverage floor for the `.opencode/` vitest suite, and use an OpenSpec change as required by `AGENTS.md`. [plugin-extraction-20261102T015044-jay-flowers]
 - Verify extraction proposals against review-council run and dispatch correlation IDs, line counts, named symbols, and the proposed module pattern; related issues targeting different files, such as #741 and #769, are not duplicates, but should coordinate `.opencode/lib/` boundaries. [plugin-extraction-20261102T015044-jay-flowers]
+- Recount against HEAD and record current numbers in the triage assessment: #769 was filed on 2026-10-19 citing a 5,992-line review-dispatch `index.ts` and seven local `withBun` helpers; by 2026-11-01 the file had grown to 8,634 lines. [issue-triage-20261102T011857-jay-flowers]
+  By then, `.opencode/test/helpers/bun-runtime.ts` served two of the original suites and five newer ones, six local `withBun` copies remained, and the post-filing `read-diff-chunk.test.ts` had added its own `withBun` and `scratchProject` copies. [issue-triage-20261102T011857-jay-flowers]
+  Split independent test-only work from production and scaffold-twin work, and link the issues to preserve shared provenance. [issue-triage-20261102T011857-jay-flowers]
 - Before validating a tool-creation issue, grep `.opencode/plugins/` and `internal/scaffold/assets/opencode/plugins/` for shipped equivalents: later phases of the same epic can subsume child issues without linking them. [issue-triage-20261102T032155-jay-flowers]
   Phase 3 of epic #659 shipped the proposed `wait_for_ci` and `check_mergeability` capabilities together as `uf_finale_ci_poll` and closed the epic in the CHANGELOG without referencing #666, leaving that issue targeting prose procedures no longer present in `uf.finale.md`. [issue-triage-20261102T032155-jay-flowers]
+- Search for the underlying logic as well as the proposed tool name: #673 proposed `classify_paths` in uf-workflow, but the change-profile computation feeding `plan_review_dispatch` in `.opencode/plugins/review-dispatch/index.ts` already covered security, cli-ux, test-quality, documentation, ci-cd, dependencies, and standard, plus `security_sensitive`, `user_facing`, and `tier`. [issue-triage-20261102T025752-jay-flowers, issue-triage-20261102T025755-jay-flowers]
+  Treat “encode all patterns in the new tool” as a duplication warning: extract the existing classifier as a pure function in `.opencode/lib/` and wrap it with a thin tool, following `classifyBranch`, `matchTaskLine`, and `sanitizeSlug`. [issue-triage-20261102T025752-jay-flowers, issue-triage-20261102T025755-jay-flowers]
+  When a member comment corrects the proposed implementation, update the issue body or acceptance criteria before implementation so a cold-start implementer does not follow the superseded design. [issue-triage-20261102T025755-jay-flowers]
+- Before drafting impact, design, or tasks for changes to existing tools, grep for their names and follow matches to the implementation and registration. [spec-authoring-20261115T014032-jay-flowers]
+  The harden-spec-review-gate artifacts guessed Go and omitted the plugins directory from research paths, but `consolidate_dispatch` and `dispatch_review_runs` live in `.opencode/plugins/review-dispatch/index.ts`, while `checkpoint` and `get_progress` live in `.opencode/plugins/uf-workflow/index.ts`; the Go matches were scaffold prose-pinning tests. [spec-authoring-20261115T014032-jay-flowers]
+- Fact-check documentation issues without I/O against the live OpenCode session’s tool list when `uf init` has deployed the plugins: #710's 8 uf-finale tools and 10 uf-workflow git tools were all visible there, confirming they had shipped. [issue-triage-20261102T023701-jay-flowers]
+  Read scope-update comments and the corresponding specs as part of the issue’s live scope: fix-tui-git-output-leak added envelope-only output and the `uf_finale_stage` return of `{fileCount, files}` to #710 by comment, and the original finale-token-reduction spec marked the superseded design points. [issue-triage-20261102T023701-jay-flowers]
+  Keep per-change documentation gates distinct even when they update the same `/uf.finale` surface, as with #739's unleash-summary tooling and #810's `uf_finale_base_state`. [issue-triage-20261102T023701-jay-flowers]
 
 ### Dependency Pins
 
@@ -103,6 +136,9 @@ synthesis_model: gpt-6.2-sol
   devDependencies only — the scaffolded mirror ships none (lockless install, D2a).
 - Four plugins are registered in `opencode.json` (invoke-agent, review-dispatch, uf-workflow,
   uf-finale); registration is by directory, so `index.ts` must remain the barrel entry point.
+- Ship each new tool’s `server()` registration, smoke-test name-list update, and explicit presence assertion in `registration-surface.test.ts` in the same change, following the locks for `consolidate_dispatch` and the SYNTH seam parameters. [test-infrastructure-20261206T231413-jay-flowers]
+  Dynamic enumeration sees only registered tools, and exact equality still passes if both the registry and the expected list omit the same names. [test-infrastructure-20261206T231413-jay-flowers]
+  In unbound-force PR #1402, three review-thread factories, including `createResolveAcceptedReviewThreadsTool`, were unregistered even though both commands called the missing tools by name; the suite and the 94% coverage floor stayed green. [test-infrastructure-20261206T231413-jay-flowers]
 
 ### OpenCode v2 Migration
 
@@ -139,6 +175,12 @@ synthesis_model: gpt-6.2-sol
 - Triage of #757 corroborated that the `@opencode-ai/plugin` SDK client at 1.4.10 exposes no tool-invocation method, so Replicator MCP operations such as forge worktree creation, merge, cleanup, and comms reservations must be invoked by the LLM rather than by plugin code. [uf-workflow-20261102T013217-jay-flowers]
 - Plugin code can spawn directory-scoped child sessions through `executeAgentSession` with `query.directory`, as used by `uf_delegate_command` and `dispatch_review_runs`. [uf-workflow-20261102T013217-jay-flowers]
   Bracket plugin-native execution with LLM-driven MCP calls, and keep intent-level tools at per-task or per-batch granularity: whole-phase tools exceed the 1,800,000 ms agent-run ceiling. [uf-workflow-20261102T013217-jay-flowers]
+- Deterministic review-thread handoff now lives in `.opencode/lib/review-threads.ts` behind intent-level tools that resolve the authenticated user via `gh api user` and return the global unresolved count in one call. [deterministic-execution-20261207T034705-jay-flowers]
+  The tools collapse the prose chain under DE-005, and per-tool locks in `registration-surface.test.ts` catch factories left out of the `server()` tool map. [deterministic-execution-20261207T034705-jay-flowers]
+- An intermediate migration can change which rule justifies an extraction without making the issue obsolete: #668 proposed `resolve_conflict` against `uf.finale.md` lines 625–953, but finale-token-reduction shrank the file to 399 lines and replaced the raw git prose in section 7b with `git_fetch → git_merge; if conflicted → git_merge_abort`. [issue-triage-20261102T031641-jay-flowers]
+  The rationale shifted from DE-001 prose extraction to DE-005 collapse of a judgment-free chain; the strategy parameter carries the DE-006 judgment product while option selection stays at the human gate. [issue-triage-20261102T031641-jay-flowers]
+  Find the replacement chain in the current command, confirm the proposed tool is absent from both `.opencode/plugins/uf-workflow/` and the scaffold mirror, and make sure the intent-level tool orchestrates rather than duplicates the existing git tools. [issue-triage-20261102T031641-jay-flowers]
+  Refresh pre-migration token-savings estimates at plan time under DE-004 rather than rejecting the issue for stale estimates or line references. [issue-triage-20261102T031641-jay-flowers]
 
 ### Mirror-Sync Constraints
 
@@ -162,6 +204,8 @@ synthesis_model: gpt-6.2-sol
   `.opencode/` tree, the byte-identical `internal/scaffold/assets/` mirror,
   `expectedAssetPaths`, and `task42CanonicalAssets`; the closure test's import grammar
   understands only the flat `opencode/lib` layout — extend it before any plugin-internal split.
+- Plan a command-prose extraction across at least five surfaces in one increment: the canonical command, its byte-identical scaffold mirror, the plugin that registers the tool, the plugin mirror, and the DE-007 seam tests. [scaffold-drift-20261108T180417-jay-flowers]
+  For review-dispatch precedents such as `fetch_pr_review_context` and `fetch_pr_checks`, seam coverage includes the plugin-integration and scratch-smoke registered-tool lists, `golden-output-shape.test.ts`, and gh-spawn-mock round-trips. [scaffold-drift-20261108T180417-jay-flowers]
 
 ## History
 
