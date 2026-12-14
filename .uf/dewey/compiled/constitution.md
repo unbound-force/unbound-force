@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-02T19:44:18Z
+compiled_at: 2026-12-14T09:25:39Z
 compiled_by: dewey-distill-auto
 sources:
   - shield-constitution-from-force-20260814T213259-jay-flowers
@@ -21,6 +21,10 @@ sources:
   - openspec-20261030T194932-jay-flowers
   - spec-review-20261028T142730-jay-flowers
   - spec-workflow-20261030T194924-jay-flowers
+  - constitution-compliance-20261110T234802-jay-flowers
+  - openspec-20261105T183454-jay-flowers
+  - openspec-governance-20261105T183500-jay-flowers
+  - scaffold-ownership-20261102T040935-jay-flowers
 topic: constitution
 synthesis_model: gpt-6.2-sol
 ---
@@ -43,6 +47,7 @@ synthesis_model: gpt-6.2-sol
   headings to get the current principle count and names, then diff against the proposal's
   Constitution Alignment headings before treating the gate as complete. Record the
   constitution version next to the check so staleness is detectable later.
+- Enumerate the exact Core Principles headings from the referenced version of `.specify/memory/constitution.md` before writing any Constitution Alignment assessment, including for retroactive governance records; workflow duties and other constitutional themes do not count as principles [openspec-20261105T183454-jay-flowers, openspec-governance-20261105T183500-jay-flowers].
 - Principle VI PASS claims require concrete evidence, not assertions: ground each PASS in
   the documented mitigation (identical enforcement command, checked-in values, absorbing
   margins, CI as platform confirmation) rather than denial that a risk exists. Reviewers
@@ -72,6 +77,7 @@ synthesis_model: gpt-6.2-sol
   via a dedicated `isNeverOverwrite` classification, separated from `isToolOwned`
   (council-approved 2026-08-14; exact-string comparison is safe because `relPath` comes
   from `fs.WalkDir` on `embed.FS`, a binary-controlled input).
+- On 2026-10-01, the maintainer confirmed in #585 that `uf init --force` intentionally skips `.specify/memory/constitution.md` and accepted Option B: keep the protection and replace the misleading “use --force to overwrite” hint with a message that distinguishes permanently protected governance files from force-overwritable user-owned files, such as “protected (governance file, not overwritten)” [scaffold-ownership-20261102T040935-jay-flowers]. Option A (remove the protection) and Option C (add a dedicated reset flag) were declined [scaffold-ownership-20261102T040935-jay-flowers].
 - Amendments adding a principle MUST sweep the constitution body AND README for hard-coded
   counts and enumerations in the same change — the SYNC IMPACT REPORT covers only the
   comment block. Grep ordinal count words ("four", "five", "six") and re-enumerate every
@@ -87,6 +93,14 @@ synthesis_model: gpt-6.2-sol
 - Stale-template trap: proposals patterned on pre-amendment peers inherit a four-principle
   (I-IV) assessment shape; the newest principle is often the one a change most directly
   exercises.
+- The #585 wording fix should sweep the CLI skip message, the `--force` help text (“Overwrite all existing files”), and the `docs/architecture` ownership-model note (“Use `--force` to overwrite all files regardless of ownership”) together [scaffold-ownership-20261102T040935-jay-flowers]. The website’s `developer.md` File Ownership Model also needs to account for the never-overwrite governance class; it currently documents only tool-owned and user-owned files [scaffold-ownership-20261102T040935-jay-flowers].
+
+### Quick-Tier Conflict Resolution
+
+- On a `quick/<name>` security-fix branch without spec artifacts, put the written Conflict Resolution justification for interim instruction prose in the CHANGELOG entry or PR body, because the rule’s named locations (“the relevant spec or plan”) do not exist [constitution-compliance-20261110T234802-jay-flowers].
+- Record the explicit Principle V/VI trade-off (close the injection path now with interim instruction prose because the linked issue prescribed that approach), reference the tracked tool-extraction follow-up, and name its DE-007 seam layers: registration surface, documented output shape, and round-trips [constitution-compliance-20261110T234802-jay-flowers].
+- PR #1024’s `triage-issue-heredoc` entry recorded only the mechanical change (+24/-14 instruction delta per DE-004), not the trade-off [constitution-compliance-20261110T234802-jay-flowers]. Without a written record, an interim mitigation can become the default and leave commands addressing the same vulnerability class with different mechanisms, as in #1007 (tool-routed `uf.address-feedback.md`) versus #1011 (prose-choreographed `uf.triage-issue.md`) [constitution-compliance-20261110T234802-jay-flowers].
+- The written record is necessary but does not waive extraction: the determinism pack has no deferral clause for new or modified instructions, so the record accompanies tool extraction rather than replacing it [constitution-compliance-20261110T234802-jay-flowers].
 
 ## History
 
@@ -122,6 +136,7 @@ synthesis_model: gpt-6.2-sol
 - **2026-10-28 — incomplete gate record**: `derive-per-run-timeout` omitted V and VI from both its proposal and verification task, even though both assessments would have passed [constitution-check-20261028T142736-jay-flowers, spec-review-20261028T142730-jay-flowers].
   The repo’s earlier `unleash-deterministic-tools` decision D11 already cited VI, and replacing prose-mediated configuration copying with deterministic tool-layer functions was a strong alignment argument [spec-review-20261028T142730-jay-flowers].
 - **2026-10-30 — drift propagated into tasks**: `forward-aggregate-correlation-id` omitted V and VI from its proposal and from task 5.4 in `tasks.md`, even though VI was directly relevant to adding instruction prose to commands [spec-workflow-20261030T194924-jay-flowers].
+- **Retroactive record with mislabeled principles**: In round 3 of PR #948, `retroactive-push-skill-contracts` listed Deterministic Execution twice and promoted Spec-Driven Development, Review Council Authority, and Knowledge Preservation into principle headings, leaving Composability First, Observable Quality, Testability, and Security by Default unassessed [openspec-20261105T183454-jay-flowers, openspec-governance-20261105T183500-jay-flowers]. The cited precedent, `accept-variantless-parent-model`, used the correct six headings, and the mislabeling became a review finding in the very record written to discharge a governance finding [openspec-governance-20261105T183500-jay-flowers].
 
 ## Open Conflicts
 
@@ -129,3 +144,4 @@ synthesis_model: gpt-6.2-sol
   Another names them Direction, Quality, Prudence, and Transparency [openspec-20261028T142726-jay-flowers].
 - **Amendment sequence:** One record attributes the addition of both V and VI to v1.4.0 on 2026-10-14 [openspec-20261030T194932-jay-flowers].
   Another records that V was added in v1.3.0 and VI in v1.4.0 [constitution-governance-20261102T000209-jay-flowers].
+- **Scaffold force semantics:** FR-003 in `openspec/changes/fix-constitution-scaffold/specs/scaffold-constitution` says the constitution is user-owned and force mode overwrites it (Option A) [scaffold-ownership-20261102T040935-jay-flowers]. The maintainer’s #585 comment is the direct decision record for keeping protection and changing the message (Option B), and shipped code was verified during #649 triage in 2026-11 to evaluate `isNeverOverwrite` before the force branch [scaffold-ownership-20261102T040935-jay-flowers]. Amend or supersede the conflicting change artifact before the message fix lands so the spec and shipped behavior agree [scaffold-ownership-20261102T040935-jay-flowers].
