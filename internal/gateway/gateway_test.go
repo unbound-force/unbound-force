@@ -1928,6 +1928,30 @@ func TestStart_ChildPath_PortConflict(t *testing.T) {
 	}
 }
 
+// waitForGatewayListening blocks until Start's server accepts
+// connections. Start registers its SIGINT handler before it starts
+// listening, so a test may only signal itself after this returns:
+// a SIGINT sent earlier hits Go's default handler and kills the
+// test binary.
+func waitForGatewayListening(t *testing.T, port int, errCh <-chan error) {
+	t.Helper()
+	addr := fmt.Sprintf("127.0.0.1:%d", port)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-errCh:
+			t.Fatalf("Start returned before listening on %s: %v", addr, err)
+		default:
+		}
+		if conn, err := net.DialTimeout("tcp", addr, 100*time.Millisecond); err == nil {
+			_ = conn.Close()
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("gateway did not start listening on %s", addr)
+}
+
 func TestStart_ChildPath_ServerStartsAndShutdown(t *testing.T) {
 	opts := testOpts(t)
 	opts.Getenv = func(key string) string {
@@ -1950,15 +1974,13 @@ func TestStart_ChildPath_ServerStartsAndShutdown(t *testing.T) {
 	opts.Stderr = io.Discard
 
 	// Start the gateway in a goroutine and send SIGINT
-	// after a short delay to trigger graceful shutdown.
+	// once it is listening to trigger graceful shutdown.
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- Start(opts)
 	}()
 
-	// Wait briefly for the server to start, then send
-	// ourselves SIGINT to trigger shutdown.
-	time.Sleep(200 * time.Millisecond)
+	waitForGatewayListening(t, opts.Port, errCh)
 
 	proc, _ := os.FindProcess(os.Getpid())
 	_ = proc.Signal(syscall.SIGINT)
@@ -4374,8 +4396,7 @@ func TestStart_ForegroundNoLogFile(t *testing.T) {
 		errCh <- Start(opts)
 	}()
 
-	// Brief wait for server to start, then signal shutdown.
-	time.Sleep(100 * time.Millisecond)
+	waitForGatewayListening(t, opts.Port, errCh)
 	proc, _ := os.FindProcess(os.Getpid())
 	_ = proc.Signal(syscall.SIGINT)
 
