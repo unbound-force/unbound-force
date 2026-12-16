@@ -27,7 +27,7 @@ Pass these raw inputs to `plan_review_dispatch`:
 | `mode` | `code`, `specs`, `triage`, `feedback`, or `test` |
 | `discovered_agents` | Every discovered `divisor-*` agent name; do not pre-prune |
 | `full` | Whether the validated command arguments contain `--full` |
-| `augment` | Omit to follow the matrix's `risk_augmentation.enabled`; pass a boolean only to override it for one plan |
+| `augment` | Omit to follow the matrix's `risk_augmentation.enabled`; `augment: false` suppresses matrix-enabled augmentation for one plan; `augment: true` never enables it against a disabled matrix |
 | `changed_files` | For non-triage modes, path plus inserted/deleted counts for each changed file |
 | `issue` | For triage, raw title, nullable body, and comments with numeric id, creation time, and body |
 
