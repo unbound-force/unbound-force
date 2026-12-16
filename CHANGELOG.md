@@ -1318,6 +1318,12 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- severity pack, documented trade-offs: a spec, design note or
+  comment that accepts one consequence of a change (such as cost)
+  no longer lowers a Divisor finding about a different consequence
+  (such as correctness). The council eval's `uncovered-seeded`
+  scenario found U1 every run but never above MEDIUM, because its
+  design note calls the per-artifact cost negligible.
 - ci-pr-scope-via-ship: the `changes` jobs in `ci_local.yml` and
   `ci_checks.yml` now call jflowers/ship's reusable
   `pr-scope.yml` (pinned by SHA) instead of

@@ -106,6 +106,24 @@ independent blast radii MUST NOT be artificially
 consolidated. Consolidation applies only when the
 findings are causally linked.
 
+## Documented Trade-Offs
+
+A spec, design note or comment that accepts a consequence
+of a change lowers the severity of that consequence only.
+It MUST NOT lower the severity of a different consequence
+the document does not address.
+
+**Rule**: Before downgrading a finding because a document
+accepts it, name the consequence the document accepts and
+the consequence the finding reports. If they differ, rate
+the finding on its own consequence and cite the document
+as context, not as justification.
+
+| Document says | Finding reports | Severity follows |
+|---------------|-----------------|------------------|
+| "The config file is re-read per request; the overhead is small" | A reload between two reads in one request mixes old and new settings | Correctness, not overhead |
+| "Retries are bounded to keep latency low" | A failed write is dropped after the last retry with no error | Data loss, not latency |
+
 ## Auto-Fix Policy (Spec Review Mode)
 
 | Severity | Action | Rationale |
