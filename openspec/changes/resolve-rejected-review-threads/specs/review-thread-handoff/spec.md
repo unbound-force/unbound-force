@@ -143,7 +143,7 @@ If the thread-state fetch fails (network, 403,
 reported as `unknown` with a warning and MUST NOT
 be reported as zero (fail-closed). The verdict
 remains unchanged; the warning makes the gap
-visible instead of silently unblocking gh-hud.
+visible instead of silently unblocking a merge bot.
 The count is rendered as a single summary line
 `**Unresolved threads (all): N**` (or `unknown`
 on fetch failure) in the command's markdown

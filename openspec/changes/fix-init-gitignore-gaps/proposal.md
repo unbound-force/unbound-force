@@ -46,7 +46,7 @@ family already governed for that directory), and `.opencode/undefined/`
 root `.gitignore` ignores all three -- but only through unmanaged
 local workaround lines outside the managed block (`.gitignore:32-33`,
 `:77`, `:78`), so fresh targets get none of them. Left out, these
-runtime files make agent checkouts dirty, and gh-hud refuses to
+runtime files make agent checkouts dirty, and the agent dispatcher refuses to
 dispatch into a dirty checkout.
 
 Done means (issue #1465): a re-run of `unbound-force init` on a repo

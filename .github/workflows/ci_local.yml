@@ -24,7 +24,7 @@ concurrency:
 
 jobs:
   # Decides whether the gated jobs must run. Pull requests whose files
-  # are all Dewey learnings (.uf/dewey/learnings/*.md), or gh-hud toolkit
+  # are all Dewey learnings (.uf/dewey/learnings/*.md), or toolkit
   # rollouts (jflowers, chore/toolkit-*, all under .opencode/), skip
   # them; pushes and everything else run them. Fails closed.
   changes:

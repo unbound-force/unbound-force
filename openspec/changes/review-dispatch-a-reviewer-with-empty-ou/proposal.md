@@ -9,7 +9,7 @@ Traced at upstream `210f54a6`:
 3. `runVerdict` (`.opencode/plugins/review-dispatch/index.ts:3994`) maps 0 findings to `APPROVE`, assigned at `5085` as `workflow_verdict`.
 4. The only empty signal is `empty_coverage_attestation` at `4912`, which applies only to manifest-mode runs and is advisory. The affected run was inline mode (637-line diff).
 
-Unattended review PRs (gh-hud, and Dewey Phase 5 `dewey#153` rolling review PRs) depend on that vote being real. This is the highest-priority Tier 1 item in the v0.22.0 release plan (#1060). The harness also needs a check for empty/length-terminated sessions.
+Unattended review PRs (from a downstream consumer, and Dewey Phase 5 `dewey#153` rolling review PRs) depend on that vote being real. This is the highest-priority Tier 1 item in the v0.22.0 release plan (#1060). The harness also needs a check for empty/length-terminated sessions.
 
 Fixes #1052.
 
@@ -61,7 +61,7 @@ Assessed against the Unbound Force org constitution (v1.4.0 — six active princ
 
 **Assessment**: PASS
 
-Change preserves artifact-based collaboration: incomplete reviewers are reclassified or verdict-forced at their boundaries into machine-parseable artifacts (`child_empty_response` provenance, forced non-approving verdict). Downstream heroes (dispatch, council report, gh-hud retries) consume the artifact without synchronous negotiation. No runtime coupling added.
+Change preserves artifact-based collaboration: incomplete reviewers are reclassified or verdict-forced at their boundaries into machine-parseable artifacts (`child_empty_response` provenance, forced non-approving verdict). Downstream heroes (dispatch, council report, downstream dispatcher retries) consume the artifact without synchronous negotiation. No runtime coupling added.
 
 ### II. Composability First
 

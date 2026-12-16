@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Chore PRs (Dewey learnings, gh-hud toolkit rollouts) skip these
+  # Chore PRs (Dewey learnings, toolkit rollouts) skip these
   # jobs; see ci_local.yml. Pushes run them.
   scope:
     uses: jflowers/ship/.github/workflows/pr-scope.yml@89679f740f9a24b84eeb70d28ccefec616313f01 # v0.13.0

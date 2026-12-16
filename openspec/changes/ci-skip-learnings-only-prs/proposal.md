@@ -2,7 +2,7 @@
 
 Learnings PRs (`chore(dewey): store learnings from ...` on
 branches `chore/dewey-learnings-*`) only add Markdown files under
-`.uf/dewey/learnings/`. gh-hud opens them from fleet checkouts,
+`.uf/dewey/learnings/`. Automation opens them from fleet checkouts,
 uf-divisor approves them when every changed file is a learning,
 and auto-merge lands them. Nothing in such a PR can affect a
 build, a test, or a lint, yet each one runs this repo's full CI

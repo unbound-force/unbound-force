@@ -104,7 +104,7 @@
 - [x] 4.1 Replay the get-out#140 sequence as an
   end-to-end scenario: council raises finding,
   author triages Reject, re-review approves —
-  assert no unresolved thread remains and gh-hud
+  assert no unresolved thread remains and merge-bot
   eligibility is unblocked (RTH-FR-001 happy
   path).
 

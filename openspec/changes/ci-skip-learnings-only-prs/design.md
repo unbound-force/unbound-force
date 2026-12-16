@@ -149,7 +149,7 @@ inside it would wait on the unreported nested check (code PRs
 are unaffected — every old name still reports), and the swap
 unblocks it immediately. Requiring the aggregates before the
 workflow change merges would hang every PR on checks that do
-not exist yet — strictly worse. gh-hud opens learnings PRs
+not exist yet — strictly worse. Automation opens learnings PRs
 about once a day per checkout, so the collision probability
 is low.
 
@@ -205,7 +205,7 @@ two copies as a drift risk, which this decision removes.
   misconfiguration), though it is not a full Gitleaks run, so
   a token pasted into an AI-written learning is caught only
   if Trivy's secret rules match it. Learnings PRs are opened
-  by gh-hud with a fixed conventional title, so skipping
+  by automation with a fixed conventional title, so skipping
   title validation costs little. If a Gitleaks miss shows up
   in practice, add a Gitleaks step that runs regardless of
   the `changes` output.

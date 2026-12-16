@@ -8,7 +8,7 @@ Two runs of `/uf.address-feedback 159` on `unbound-force/dewey#159` (18 items fr
 
 No question was raised, so neither the auto-question plugin nor a human could answer. The session idle pattern is the same one seen in #853 (question-tool presentation contract across `uf.triage-issue`, `uf.address-feedback`, `uf.review-pr`). The fix must not re-introduce the failure silently.
 
-Per #1013's issue comment, the deterministic repair belongs in `jflowers/opencode-supervisor#65` (detect last-message tool-call-as-text on idle and re-prompt to make the real call) plus `jflowers/gh-hud#9` (flag idle-waiting runs). Those live out-of-repo and are not part of this change. This change is the small in-repo leftover noted in that comment: tighten wording in `.opencode/commands/uf.address-feedback.md` so each per-item decision says plainly to call the `question` tool.
+Per #1013's issue comment, the deterministic repair belongs in `jflowers/opencode-supervisor#65` (detect last-message tool-call-as-text on idle and re-prompt to make the real call) plus a fix in the agent dispatcher (flag idle-waiting runs). Those live out-of-repo and are not part of this change. This change is the small in-repo leftover noted in that comment: tighten wording in `.opencode/commands/uf.address-feedback.md` so each per-item decision says plainly to call the `question` tool.
 
 Current wording already says "Present the **question tool**" and carries a visibility directive ("the printed text and the question tool MUST present the same details and options"). The failure shows that phrasing can be read as "print something that looks like a question" rather than "make a tool call."
 
@@ -22,7 +22,7 @@ Current wording already says "Present the **question tool**" and carries a visib
 
 ### Non-Goals
 - Supervisor idle-detection / re-prompt logic (`opencode-supervisor#65`) — out-of-repo.
-- gh-hud idle-flagging (`gh-hud#9`) — out-of-repo.
+- Agent-dispatcher idle-flagging — out-of-repo.
 - Any change to the four-phase workflow, dispatch, caching (`state.json`), posting, or `feedback-triage` schema.
 - A new deterministic tool or artifact produced by this change.
 

@@ -1,7 +1,7 @@
 ## Why
 
 `/uf.review-pr` is meant to run headless as an approval gate before
-auto-merge: a caller (gh-hud is the first) runs it on a bot-authored
+auto-merge: a caller (a downstream consumer is the first) runs it on a bot-authored
 PR, reads what was decided, and turns any requested changes into an
 instruction for a fix agent. Three things stop that today:
 

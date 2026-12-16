@@ -54,7 +54,7 @@ and `.opencode/undefined/` (opencode run logs under an unresolved
 path). The meta repo's root `.gitignore` carries all three only as
 unmanaged local workarounds (`.gitignore:32-33`, `:77`, `:78`), so
 fresh targets get none of them, and the dirt they cause makes
-gh-hud refuse to dispatch into agent checkouts.
+the agent dispatcher refuse to dispatch into agent checkouts.
 
 Constitution alignment is assessed in the proposal; the decisions
 below note where they lean on it (D1 and D6 on Observable Quality

@@ -19,7 +19,7 @@ handoff is split:
   settled, and skips it.
 
 The result is one orphaned thread. It blocks
-gh-hud direct-merge (which requires no unresolved
+an external merge bot's direct-merge (which requires no unresolved
 threads on a CLEAN Approved PR) and prevents
 GitHub auto-merge from arming (nothing pending).
 
@@ -47,7 +47,7 @@ Deterministic Execution).
   council reaches its verdict.
 - Auto-resolving threads opened by human
   reviewers without the author's explicit choice.
-- Changing gh-hud or GitHub merge rules.
+- Changing the merge bot or GitHub merge rules.
 
 ## Decisions
 
@@ -143,7 +143,7 @@ to resolve.
 
 - **Summary noise** — The global count may include
   threads outside the reviewer's findings. This is
-  intentional: it makes the gh-hud blocker
+  intentional: it makes the merge-bot blocker
   visible.
 
 ## Coverage Strategy
