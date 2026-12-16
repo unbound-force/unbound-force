@@ -402,7 +402,8 @@ const PlanInputSchema = z
     discovered_agents: uniqueArray(AgentNameSchema, 64),
     full: z.boolean().optional().default(false),
     // Omitted: follow the matrix's risk_augmentation.enabled (#1561).
-    // An explicit boolean overrides the matrix for this plan.
+    // augment: false suppresses matrix-enabled augmentation for this
+    // plan; augment: true never enables it against a disabled matrix.
     augment: z.boolean().optional(),
     changed_files: z.array(ChangedFileSchema).max(100_000).optional(),
     issue: IssueContentSchema.optional(),
@@ -2102,7 +2103,7 @@ function buildPlan(
 ): DispatchPlan {
   const mode = matrixMode(input.mode)
   const limits = limitsFor(matrix)
-  // Risk augmentation follows the matrix unless the caller overrides it (#1561).
+  // Risk augmentation follows the matrix unless suppressed with augment: false (#1561).
   const augment = input.augment ?? matrix.risk_augmentation?.enabled === true
   const byAgent = new Map(manifest.reviewers.map((reviewer) => [reviewer.agent, reviewer]))
   const entries: PlanEntry[] = []
