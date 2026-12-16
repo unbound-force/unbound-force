@@ -1322,7 +1322,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
   `ci_checks.yml` now call jflowers/ship's reusable
   `pr-scope.yml` (pinned by SHA) instead of
   `scripts/detect-learnings-only.sh`, which is removed with its
-  test. Besides Dewey learnings PRs it also skips gh-hud toolkit
+  test. Besides Dewey learnings PRs it also skips toolkit
   rollouts (`jflowers`, `chore/toolkit-*`, every file under
   `.opencode/`). `ci_crapload.yml` gains its own `scope` job and
   gates CRAP load analysis and its PR comment on it; security and
@@ -1859,8 +1859,8 @@ Each entry follows the format: `- <change-name>: <summary>`.
   runtime paths uf's own tools write between init runs --
   `.uf/gateway.pid`, `.uf/replicator/replicator.log` and
   `.opencode/undefined/` (opencode run logs under an unresolved
-  path) -- which previously dirtied agent checkouts (gh-hud refuses
-  to dispatch into a dirty checkout); existing repos pick the three
+  path) -- which previously dirtied agent checkouts (the agent
+  dispatcher refuses to dispatch into a dirty checkout); existing repos pick the three
   lines up through the existing in-place managed-region upgrade,
   which reports `upgraded` on the next init run. `uf doctor` gains
   the matching advisory in the existing "Scaffolded Files" group:

@@ -21,4 +21,4 @@ Target: `.opencode/commands/uf.address-feedback.md` (canonical)
 ## 2. Verification
 
 - [x] 2.1 Run `go vet ./...` and `go test -race -count=1 ./internal/scaffold/...` (or `make check` subset) to verify scaffold drift — both copies must be byte-identical; confirm no test regressions in affected package.
-- [x] 2.2 Verify constitution alignment (Principle VI PASS per proposal): confirm no new deterministic procedure is left in prose that belongs in a tool — the in-repo change is wording-only; the deterministic idle-recovery procedure remains in `opencode-supervisor#65` / `gh-hud#9` out-of-scope per design D1.
+- [x] 2.2 Verify constitution alignment (Principle VI PASS per proposal): confirm no new deterministic procedure is left in prose that belongs in a tool — the in-repo change is wording-only; the deterministic idle-recovery procedure remains in `opencode-supervisor#65` / the agent dispatcher out-of-scope per design D1.

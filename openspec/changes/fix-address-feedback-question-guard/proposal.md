@@ -14,10 +14,10 @@ Run 1 (`ses_e424917c7ffeWZUP1N92ZZAGCp`) worked items 1–12 and stopped at item
 
 No tool call was made, so no question was raised. The auto-question plugin had nothing to answer and no human was prompted; the turn ended and the session sat idle. The failure is silent — from outside it looks like normal completion.
 
-The primary fix is out-of-scope for this repo: `jflowers/opencode-supervisor#65` (supervisor detects an idle turn whose last assistant message contains a tool call written as text and re-prompts the agent to make the real call) and `jflowers/gh-hud#9` (flag idle-waiting runs, don't record as success). Per issue comment on #1013, what remains for this change is a small, low-risk tightening: make the wording in `.opencode/commands/uf.address-feedback.md` say plainly at each per-item decision to call the `question` tool. It is not the fix, but it reduces the model's chance of emitting pseudo-XML instead of a tool call.
+The primary fix is out-of-scope for this repo: `jflowers/opencode-supervisor#65` (supervisor detects an idle turn whose last assistant message contains a tool call written as text and re-prompts the agent to make the real call) and a fix in the agent dispatcher (flag idle-waiting runs, don't record as success). Per issue comment on #1013, what remains for this change is a small, low-risk tightening: make the wording in `.opencode/commands/uf.address-feedback.md` say plainly at each per-item decision to call the `question` tool. It is not the fix, but it reduces the model's chance of emitting pseudo-XML instead of a tool call.
 
 Fixes: #1013
-Related: #853 (question-tool presentation contract across uf.triage-issue, uf.address-feedback, uf.review-pr), #746 (dispatch session finalization), opencode-supervisor#65, gh-hud#9
+Related: #853 (question-tool presentation contract across uf.triage-issue, uf.address-feedback, uf.review-pr), #746 (dispatch session finalization), opencode-supervisor#65
 
 ## What Changes
 
@@ -28,7 +28,7 @@ Tighten wording in `.opencode/commands/uf.address-feedback.md` (and its scaffold
 - No behavioral change to the four-phase workflow (Ingest → Assess → Triage → Execute), to dispatch, caching, posting, or schema. No new files.
 - Copy the updated file byte-identically to `internal/scaffold/assets/opencode/commands/uf.address-feedback.md` so scaffold drift tests pass.
 
-Out-of-scope: the supervisor idle-detection/re-prompt fix (opencode-supervisor#65), the gh-hud idle-flag fix (gh-hud#9), any change to the question tool contract itself.
+Out-of-scope: the supervisor idle-detection/re-prompt fix (opencode-supervisor#65), the agent dispatcher's idle-flag fix, any change to the question tool contract itself.
 
 ## Capabilities
 
@@ -86,4 +86,4 @@ No new inputs, external dependencies, credential handling, or workflow mutations
 
 **Assessment**: PASS
 
-This change itself is a prose tightening — the deterministic repair (idle detection, tool-call-as-text recovery, gh-hud flagging) is intentionally placed in executable plugin code per Principle VI (opencode-supervisor#65, gh-hud#9) rather than relying on re-reasoning from prose. Keeping the repo change to a minimal wording guard respects scarce agent context and leaves the real procedure in a tool that can be tested and measured.
+This change itself is a prose tightening — the deterministic repair (idle detection, tool-call-as-text recovery, dispatcher flagging) is intentionally placed in executable plugin code per Principle VI (opencode-supervisor#65 and the agent dispatcher) rather than relying on re-reasoning from prose. Keeping the repo change to a minimal wording guard respects scarce agent context and leaves the real procedure in a tool that can be tested and measured.

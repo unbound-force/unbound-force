@@ -78,8 +78,8 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 Local CI, CI Checks and CRAP Load call jflowers/ship's `pr-scope.yml` as
 their `changes`/`scope` job and gate their jobs on
-`needs.<job>.outputs.code == 'true'`: Dewey learnings PRs and gh-hud
-toolkit rollouts skip them. Security and Dependencies stay ungated on
+`needs.<job>.outputs.code == 'true'`: Dewey learnings PRs and toolkit
+rollouts skip them. Security and Dependencies stay ungated on
 purpose: they are not required checks, and they are the only checks that
 see a toolkit rollout's `.opencode/package.json`. `CI OK` (`ci_local.yml`) and
 `Standardized CI OK` (`ci_checks.yml`) are the required checks; add any
@@ -316,7 +316,7 @@ These rules are non-negotiable. Violations are CRITICAL severity.
   (`.uf/dewey/learnings/*.md`) MUST NOT be committed on a
   feature or PR branch: they stay untracked and reach `main`
   through a separate `chore/dewey-learnings-*` PR, which
-  gh-hud opens once a day per checkout (open one by hand
+  automation opens once a day per checkout (open one by hand
   without it). Compiled articles (`.uf/dewey/compiled/*.md`)
   produced during the change still ride the feature PR.
   Tooling scaffolds (`uf init`, convention pack updates,

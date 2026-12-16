@@ -12,13 +12,13 @@ pull the artifact outside the repository. The feedback cache
 (`.uf/feedback/pr-N/state.json`) in the same file only checks
 the leaf, so it already writes through the same `.uf` link.
 
-Stealth-overlay checkouts (gh-hud/ghws) create `.uf` as a
+Stealth-overlay checkouts (agent dispatcher/ghws) create `.uf` as a
 symlink by design
 (`<checkout>/.uf -> ../.uf/<repo>`, e.g.
 `fullsend-ai@poplar/fullsend/.uf -> ../.uf/fullsend/.uf`)
 alongside `.opencode` and `.specify` links. The blanket
 refusal breaks every artifact write in that layout. Observed
-on 2026-12-06 on a gh-hud feedback run against
+on 2026-12-06 on a dispatched feedback run against
 fullsend-ai/fullsend#9420: `artifact_error` with "refusing
 to write through the symlinked parent", no artifact, and
 uncleared progress state (cleared only on success) with no

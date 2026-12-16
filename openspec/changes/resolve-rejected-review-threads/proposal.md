@@ -10,7 +10,7 @@ No step in the review/feedback loop ever resolves
 it.
 
 That single open thread stalls downstream
-automation: gh-hud merges an approved CLEAN PR
+automation: an external merge bot merges an approved CLEAN PR
 directly only when it has no unresolved threads,
 and GitHub refuses to arm auto-merge on a PR
 with nothing pending. The PR sits approved and
@@ -87,7 +87,7 @@ reviewer never closes it.
 - `uf.review-pr` re-review path (light check and
   full council).
 - `uf.address-feedback` thread triage and summary.
-- gh-hud / auto-merge eligibility (unblocked when
+- Merge-bot / auto-merge eligibility (unblocked when
   no orphaned threads remain).
 
 ### Affected files
@@ -167,7 +167,7 @@ requirement for the reviewer to be present.
 Thread resolution is observable on GitHub and in
 command summaries. The global unresolved-thread
 count makes the PR state machine-parseable for
-downstream automation (gh-hud, auto-merge).
+downstream automation (merge bots, auto-merge).
 
 ### IV. Testability
 

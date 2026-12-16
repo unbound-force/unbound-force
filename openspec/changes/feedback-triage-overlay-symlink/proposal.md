@@ -14,7 +14,7 @@ the artifact root and refuses any symlink, so
 `write_feedback_triage_artifact` fails on every
 overlay checkout with `artifact_error` carrying
 "refusing to write through the symlinked parent". The
-failure was observed on a gh-hud feedback run against
+failure was observed on a dispatched feedback run against
 fullsend-ai/fullsend#9420 on 2026-12-06: no artifact
 was written and the command's progress state was left
 uncleared (cleared only on success), with no recovery

@@ -33,7 +33,7 @@ findings. Four things kept the loop going:
 - Dewey learnings stay off feature and PR branches. `uf_finale_stage`
   no longer stages `.uf/dewey/learnings/`, and the learnings reach
   `main` through a separate `chore/dewey-learnings-*` PR, which
-  gh-hud already opens once a day per checkout.
+  automation already opens once a day per checkout.
 
 ## Capabilities
 
@@ -62,5 +62,5 @@ change moves to the archive without merging their specs.
 - Option-label pins in `internal/scaffold/scaffold_test.go` and the
   `uf_finale_stage` tests.
 - Repositories that refresh their scaffold pick up the new commands
-  and staging behaviour. Without gh-hud, learnings need a learnings
+  and staging behaviour. Without that automation, learnings need a learnings
   PR opened by hand.

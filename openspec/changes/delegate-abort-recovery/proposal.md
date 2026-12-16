@@ -39,9 +39,9 @@ Root cause (investigation on issue 1199): the
 opencode-agent-supervisor plugin's critique delivery
 aborts and re-steers child sessions, and its injected
 turn runs as agent `build` on the default model. The
-supervisor fix is jflowers/opencode-supervisor#86; gh-hud
-dispatch panes run the supervisor in `repair-only` until
-it ships (jflowers/gh-hud#182). The issue's suggested
+supervisor fix is jflowers/opencode-supervisor#86; the
+dispatcher's panes run the supervisor in `repair-only` until
+it ships. The issue's suggested
 model threading is not needed: the executor already
 passes the resolved model in the prompt body, and the
 child honors it until an injected turn replaces it. The

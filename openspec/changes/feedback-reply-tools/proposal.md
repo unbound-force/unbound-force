@@ -10,7 +10,7 @@ threads were only sometimes resolved (#966):
 
 - Resolution sat in its own phase behind its own gate. A session
   end, crash, or declined gate between 4.5 and 4.6 left threads
-  open, and gh-hud reads open threads as unresolved feedback.
+  open, and the agent dispatcher reads open threads as unresolved feedback.
 - The progress list ended at `reply-comments` "(then clear)", so a
   resumed run never re-entered resolution.
 - Phase 1.3 ingests REST endpoints only. They return no GraphQL

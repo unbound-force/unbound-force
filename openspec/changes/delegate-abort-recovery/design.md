@@ -16,8 +16,8 @@ the aborted message), and every finding injects a
 synthetic `[supervisor]` user turn with no agent or
 model, which runs as `build` on the default model and
 becomes the child's final message. The supervisor fix
-(jflowers/opencode-supervisor#86) and the gh-hud
-`repair-only` stopgap (jflowers/gh-hud#182) remove the
+(jflowers/opencode-supervisor#86) and the dispatcher's
+`repair-only` stopgap remove the
 trigger. This change makes the wrapper robust to any
 outside abort or injected turn, from that plugin or
 another.

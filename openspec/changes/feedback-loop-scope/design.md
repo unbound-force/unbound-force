@@ -1,13 +1,13 @@
 ## Context
 
-gh-hud dispatches `/uf.review-pr` on the author's PRs and
+An agent dispatcher runs `/uf.review-pr` on the author's PRs and
 `/uf.address-feedback` when a PR has changes requested or unresolved
 threads. Branch rules dismiss stale approvals, so every push needs a
 fresh review. PR #957 showed how the two commands feed each other:
 each round of fixes produced a push, each push a full review, and
 each full review new findings, mostly LOW.
 
-gh-hud now also caps auto-dispatch at 2 rounds per task per PR. That
+The dispatcher now also caps auto-dispatch at 2 rounds per task per PR. That
 stops the loop; this change makes the rounds that do run converge.
 
 ## Goals / Non-Goals
@@ -25,7 +25,7 @@ stops the loop; this change makes the rounds that do run converge.
 
 - Changing how severity is assigned, or the council itself.
 - Changing `/uf.review-council` or `/uf.unleash` Step 6.
-- Changing gh-hud. Its learnings PR and round limit already exist.
+- Changing the dispatcher. Its learnings PR and round limit already exist.
 
 ## Decisions
 
@@ -38,7 +38,7 @@ authority matrix. MEDIUM and LOW items always stay at Tier 1: a
 Divisor dispatch to assess a change that will not be made is wasted.
 
 FILE and REPLY threads are resolved along with accepted ones. Left
-open, gh-hud reads them as unresolved feedback and starts another
+open, the dispatcher reads them as unresolved feedback and starts another
 feedback run.
 
 The feedback-triage schema has no FILE or REPLY decision. Rather than
@@ -86,7 +86,7 @@ CRITICAL or HIGH finding by itself: it escalates to the council.
 
 `uf_finale_stage` stages with a pathspec that excludes
 `.uf/dewey/learnings` and then unstages anything already staged
-there. Compiled articles still ride the feature PR: gh-hud's
+there. Compiled articles still ride the feature PR: the dispatcher's
 learnings PR only collects `learnings/`.
 
 ## Risks / Trade-offs
@@ -103,10 +103,10 @@ learnings PR only collects `learnings/`.
 - [Issue filing in `/uf.address-feedback` is shell in prose] -> It
   uses temporary files and `gh issue create`, with a stated failure
   path. Moving it into a plugin tool is tracked in #998.
-- [Without gh-hud, learnings stay untracked until someone opens a
+- [Without the dispatcher, learnings stay untracked until someone opens a
   learnings PR] -> `AGENTS.md` says to open one by hand.
 - [Untracked learnings are lost to `git clean -fdx`, worktree
   removal, or a re-clone before the learnings PR collects them] ->
-  gh-hud collects them after each clean agent run, so the window is
+  The dispatcher collects them after each clean agent run, so the window is
   one run, at most a day per checkout. Learnings also live in the
   Dewey store, which those operations do not touch.
