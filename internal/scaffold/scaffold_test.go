@@ -1246,7 +1246,7 @@ func TestUnleashCommand_ToolRoutingContracts(t *testing.T) {
 		if !strings.Contains(codeReviewDispatch, "mode `code`") {
 			t.Error("code review plan_review_dispatch invocation missing code mode")
 		}
-		for _, param := range []string{"full: false", "augment: false", "changed_files"} {
+		for _, param := range []string{"full: false", "no `augment` field", "changed_files"} {
 			if !strings.Contains(specReviewDispatch, param) ||
 				!strings.Contains(codeReviewDispatch, param) {
 				t.Errorf("plan_review_dispatch invocation missing %s parameter", param)

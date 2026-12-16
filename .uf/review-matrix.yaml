@@ -53,6 +53,11 @@ advisor:
 # declaration order.
 # The canonical policy starts without explicit replacements.
 runs: {}
+# Risk augmentation adds one run on the adjacent profile tier for a
+# listed agent when its change qualifies: divisor-adversary on a
+# security-sensitive change, divisor-architect on a diff over 500
+# lines. Review commands follow this setting; set enabled: false to
+# turn it off. --full panels never augment.
 risk_augmentation:
   enabled: true
   agents:

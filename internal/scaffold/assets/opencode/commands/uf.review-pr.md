@@ -591,7 +591,8 @@ Call `plan_review_dispatch` with:
 - command mode `code`;
 - every discovered `divisor-*` agent name;
 - `full: false`;
-- `augment: false`;
+- no `augment` field (the review matrix's `risk_augmentation`
+  setting decides);
 - raw `changed_files` from the immutable reviewed diff (paths plus inserted/deleted counts from Step 2); and
 - no issue input.
 

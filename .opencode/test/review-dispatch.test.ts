@@ -205,6 +205,8 @@ describe("diff profiling and reviewer selection", () => {
           "divisor-architect",
           "divisor-adversary",
         ],
+        // Scope selection only: keep matrix risk augmentation out of the run counts.
+        augment: false,
         changed_files: [changedFile(".github/workflows/ci.yml", 4)],
       },
       dependencies(),
@@ -637,6 +639,55 @@ describe("run resolution and fail-closed limits", () => {
         variant: "high",
       },
     ])
+  })
+
+  describe("risk augmentation follows the matrix by default (#1561)", () => {
+    function adversaryOnlyMatrix(enabled: boolean): MutableMatrixFixture {
+      const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+      delete matrix.runs.code["divisor-adversary"]
+      matrix.risk_augmentation.enabled = enabled
+      return matrix
+    }
+
+    async function plan(matrix: MutableMatrixFixture, augment?: boolean): Promise<DispatchPlan> {
+      return planReviewDispatch(
+        {
+          mode: "code",
+          discovered_agents: ["divisor-adversary"],
+          ...(augment === undefined ? {} : { augment }),
+          changed_files: [changedFile("api/auth.ts", 10)],
+        },
+        dependencies(matrix),
+      )
+    }
+
+    const augmentationRuns = (result: DispatchPlan) =>
+      included(result, "divisor-adversary").filter((entry) => entry.reason_code === "risk-augmentation")
+
+    it("augments when augment is omitted and the matrix enables it", async () => {
+      const result = await plan(adversaryOnlyMatrix(true))
+      expect(result.status).toBe("ready")
+      expect(result.augmentation_requested).toBe(true)
+      expect(augmentationRuns(result)).toHaveLength(1)
+      expect(augmentationRuns(result)[0]).toMatchObject({ tier: "standard" })
+    })
+
+    it("does not augment when augment is omitted and the matrix disables it", async () => {
+      const result = await plan(adversaryOnlyMatrix(false))
+      expect(result.augmentation_requested).toBe(false)
+      expect(augmentationRuns(result)).toHaveLength(0)
+    })
+
+    it("lets an explicit augment: false suppress matrix-enabled augmentation", async () => {
+      const result = await plan(adversaryOnlyMatrix(true), false)
+      expect(result.augmentation_requested).toBe(false)
+      expect(augmentationRuns(result)).toHaveLength(0)
+    })
+
+    it("does not augment on augment: true when the matrix disables it", async () => {
+      const result = await plan(adversaryOnlyMatrix(false), true)
+      expect(augmentationRuns(result)).toHaveLength(0)
+    })
   })
 
   it("fails when Curator has more than one assessment run", async () => {
