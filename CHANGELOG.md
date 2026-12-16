@@ -1813,6 +1813,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-council-evals blocking recall: the council report's
+  "Blocking recall" column now counts CRITICAL or HIGH hits only
+  among defects the key expects at CRITICAL or HIGH; the old
+  measure, which also counted MEDIUM-expected defects, stays as
+  "Blocking, all defects". The eval driver pin moves to `48facfe9`
+  (eval-infra#126; rollback `cbff6988`).
+  (Spec: specs/037-review-council-evals/spec.md)
 - review-council-evals U1 and U2 keys: the `uncovered-seeded`
   answer key now needs U1's ref resolution, per-artifact loop and
   commit drift together, and U2's discarded Glob error rather than
