@@ -199,7 +199,8 @@ Load the `dispatch-advisor` skill, then call `plan_review_dispatch` with exactly
 - every discovered `divisor-*` agent name;
 - `full: false` because this command's strict grammar accepts only one issue
   number and has no `--full` flag;
-- `augment: false`;
+- no `augment` field (the review matrix's `risk_augmentation`
+  setting decides);
 - the exact `{title, body, comments}` object from Phase 1; and
 - no `changed_files` field.
 

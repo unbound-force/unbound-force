@@ -426,7 +426,8 @@ Load the `dispatch-advisor` skill, then call `plan_review_dispatch` with:
 - `mode: "feedback"`;
 - every discovered `divisor-*` agent name;
 - `full: false` because this command has no `--full` argument;
-- `augment: false`;
+- no `augment` field (the review matrix's `risk_augmentation`
+  setting decides);
 - `changed_files` equal to the signal's sorted affected-file objects, mapped
   exactly to `{path, additions, deletions}`; and
 - no `issue` field.

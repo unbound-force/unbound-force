@@ -3,7 +3,7 @@
 The review matrix is the canonical policy input for explicit-first
 Divisor review dispatch. Version 3 defines model profiles (with
 optional `model` fields), mode defaults, advisor allowlists, ordered
-explicit runs, opt-in risk augmentation, and execution limits.
+explicit runs, risk augmentation, and execution limits.
 
 The schema validates structural contracts only. The dispatch planner
 resolves profile references, applies variant overrides, selects host
