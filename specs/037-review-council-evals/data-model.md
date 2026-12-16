@@ -75,7 +75,9 @@ Existing driver run record, extended:
 
 Per variant and scenario: `runs_used`, `runs_excluded[]` with
 reasons, per-defect `hits/runs` and severity list, `recall`,
-`blocking_recall`, `union2_recall`, `false_block_rate`,
+`blocking_recall`, `expected_blocking_recall` (CRITICAL or HIGH
+hits among defects the key expects at CRITICAL or HIGH),
+`union2_recall`, `false_block_rate`,
 `findings_per_run`, `failed_reviewer_runs`, `cost_usd`,
 `duration_s`, `identical_across_reps` (flag, R2). Across variants:
 `cross_union_recall` per pair (FR-010).

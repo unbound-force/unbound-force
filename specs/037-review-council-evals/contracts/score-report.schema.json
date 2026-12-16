@@ -222,6 +222,13 @@
               "null"
             ]
           },
+          "expected_blocking_recall": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Mean share of the defects the key expects at CRITICAL or HIGH that one run hit at CRITICAL or HIGH; null on a clean scenario or a key that expects none."
+          },
           "union2_recall": {
             "type": [
               "number",
