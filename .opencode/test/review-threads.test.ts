@@ -113,8 +113,15 @@ function threadsWithAuthorPage(
             nodes: nodes.map((node) => ({
               id: node.id,
               isResolved: node.isResolved ?? false,
-              author: node.authorLogin === null ? null : { login: node.authorLogin ?? "uf-review-bot" },
-              comments: { nodes: node.comments.map((databaseId) => ({ databaseId })) },
+              // PullRequestReviewThread exposes no `author` field (issue
+              // #1575): the query selects the owner inside the comments
+              // connection, so the stub puts it on every comment node.
+              comments: {
+                nodes: node.comments.map((databaseId) => ({
+                  databaseId,
+                  author: node.authorLogin === null ? null : { login: node.authorLogin ?? "uf-review-bot" },
+                })),
+              },
             })),
           },
         },
@@ -359,6 +366,28 @@ describe("unresolvedCount", () => {
 })
 
 // ---------------------------------------------------------------------------
+// Query text (issue #1575: stubbed responses cannot catch a schema-invalid
+// query, so the selection sets are pinned against GitHub's schema)
+// ---------------------------------------------------------------------------
+
+describe("REVIEW_THREADS_WITH_AUTHOR_QUERY / REVIEW_THREADS_QUERY shape", () => {
+  it("selects the thread owner from the first comment's author, never from the thread node (issue #1575)", () => {
+    // PullRequestReviewThread exposes no `author` field: selecting one fails
+    // the whole query with `Field 'author' doesn't exist on type
+    // 'PullRequestReviewThread'`, the thread-state fetch fails closed, and
+    // no thread is ever resolved. The stubbed-response tests above cannot
+    // catch a schema-invalid query, so the selection set is pinned here.
+    expect(REVIEW_THREADS_WITH_AUTHOR_QUERY).toContain(
+      "nodes { id isResolved comments(first: 100) { nodes { databaseId author { login } } } }",
+    )
+  })
+
+  it("keeps the count-only query's thread-node selection schema-valid", () => {
+    expect(REVIEW_THREADS_QUERY).toContain("nodes { id isResolved comments(first: 100) { nodes { databaseId } } }")
+  })
+})
+
+// ---------------------------------------------------------------------------
 // fetchReviewThreadsWithAuthor
 // ---------------------------------------------------------------------------
 
@@ -389,6 +418,74 @@ describe("fetchReviewThreadsWithAuthor", () => {
     ])
     const threads = fetchReviewThreadsWithAuthor(depsFor(gh), REPO, PR)
     expect(threads.get(11)?.authorLogin).toBe("")
+  })
+
+  it("takes the thread owner from the FIRST comment's author, not a later reply (issue #1575)", () => {
+    // A reply by someone else must not change thread ownership: every
+    // comment ID maps to the same thread, whose owner is comments[0]'s
+    // author — the field PullRequestReviewThread does not expose directly.
+    const page = JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [
+                {
+                  id: "PRRT_A",
+                  isResolved: false,
+                  comments: {
+                    nodes: [
+                      { databaseId: 11, author: { login: "octo" } },
+                      { databaseId: 12, author: { login: "someone-else" } },
+                    ],
+                  },
+                },
+              ],
+            },
+          },
+        },
+      },
+    })
+    const { gh } = fakeGh([{ match: isThreadsWithAuthorQuery, responses: [page] }])
+    const threads = fetchReviewThreadsWithAuthor(depsFor(gh), REPO, PR)
+    expect(threads.get(11)?.authorLogin).toBe("octo")
+    expect(threads.get(12)?.authorLogin).toBe("octo")
+  })
+
+  it("yields an empty authorLogin and no comment IDs for a thread with no comments", () => {
+    // GitHub never returns a thread with an empty comment list (a thread
+    // exists around its first comment), but the parser must fail closed —
+    // empty login, ownership check fails — rather than throw or mis-attribute.
+    const empty = JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ id: "PRRT_A", isResolved: false, comments: { nodes: [] } }],
+            },
+          },
+        },
+      },
+    })
+    const { gh } = fakeGh([{ match: isThreadsWithAuthorQuery, responses: [empty] }])
+    const threads = fetchReviewThreadsWithAuthor(depsFor(gh), REPO, PR)
+    expect(threads.size).toBe(0)
+    const missing = JSON.stringify({
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [{ id: "PRRT_B", isResolved: false }],
+            },
+          },
+        },
+      },
+    })
+    const { gh: ghMissing } = fakeGh([{ match: isThreadsWithAuthorQuery, responses: [missing] }])
+    expect(fetchReviewThreadsWithAuthor(depsFor(ghMissing), REPO, PR).size).toBe(0)
   })
 
   it("throws on a malformed payload", () => {

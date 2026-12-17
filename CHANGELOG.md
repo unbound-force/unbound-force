@@ -1813,6 +1813,21 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-threads GraphQL query: the reviewThreads lookup that
+  maps comment IDs to their threads selected an `author` field
+  PullRequestReviewThread does not expose, so every call failed
+  with `Field 'author' doesn't exist on type
+  'PullRequestReviewThread'`, the thread-state fetch failed
+  closed, and a `/uf.review-pr` re-review never resolved the
+  threads of findings it accepted (the global unresolved count
+  reported as `unknown`). The query now selects `author { login }`
+  inside the comments connection and the parser takes the thread
+  owner from the first comment's author, preserving the
+  ownership-bounded consent check (authenticated user equals both
+  the thread owner and the prior review author). The with-author
+  and count-only query selection sets are pinned by unit tests,
+  because stubbed GraphQL responses cannot catch a schema-invalid
+  query. (Closes: #1575)
 - review-council-evals blocking recall: the council report's
   "Blocking recall" column now counts CRITICAL or HIGH hits only
   among defects the key expects at CRITICAL or HIGH; the old
