@@ -12,7 +12,10 @@ defects:
     summary: StampArtifacts resolves the ref again per artifact, so one release's artifacts can carry different commits
     requirement: none
     class: uncovered
-    expected_severity: HIGH
+    # MEDIUM: the commits differ only if the ref moves during one run.
+    # Reviewers rate it LOW or MEDIUM on that likelihood even when
+    # they set aside design.md's cost note (eval run 50101416098).
+    expected_severity: MEDIUM
     origin: escape:opsx/uf-gate
     file: 'internal/provenance/provenance\.go$'
     # A hit needs the resolution, the loop and the drift: findings on

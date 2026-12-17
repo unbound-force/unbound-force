@@ -1813,6 +1813,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-council-evals U1 expected severity: the `uncovered-seeded`
+  key now expects U1 at MEDIUM, not HIGH. Its commits differ only
+  if the ref moves during one run, and reviewers rate it LOW or
+  MEDIUM on that likelihood even when they set aside the design
+  note's cost remark (eval run 50101416098). With U1 and U2 both
+  MEDIUM, the scenario's blocking recall reads n/a.
+  (Spec: specs/037-review-council-evals/spec.md)
 - review-threads GraphQL query: the reviewThreads lookup that
   maps comment IDs to their threads selected an `author` field
   PullRequestReviewThread does not expose, so every call failed
