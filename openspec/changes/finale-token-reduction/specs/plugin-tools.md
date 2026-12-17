@@ -295,6 +295,12 @@ The tool MUST return:
 - `existingPr`: `{number, url, title}` or `null`
 - `isFork`: boolean
 - `forkParent`: `{owner, repo}` or `null`
+  (Superseded by `fix-finale-fork-detection`,
+  openspec/changes/fix-finale-fork-detection/: fork
+  detection MUST use push-remote-first slug resolution
+  via `git remote get-url --push origin` with strict
+  allow-list validation; fallback is the no-argument `gh`
+  call. That change MUST archive after this change.)
 - `templateSections`: array of section names from
   `.github/PULL_REQUEST_TEMPLATE.md`
 - `commitLog`: array of `{sha, subject}`

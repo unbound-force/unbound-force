@@ -1021,6 +1021,78 @@ describe("uf_finale_push_state", () => {
 // uf_finale_pr_context tests
 // ---------------------------------------------------------------------------
 
+/**
+ * uf_finale_pr_context payload fields the fork-detection tests assert on
+ * (fix-finale-fork-detection design.md D5).
+ */
+interface PrContextForkData {
+  readonly isFork: boolean
+  readonly forkParent: { readonly owner: string; readonly repo: string } | null
+}
+
+/**
+ * Drive uf_finale_pr_context through its fork-detection block with a
+ * controlled origin push URL and a canned `gh repo view` response
+ * (fix-finale-fork-detection design.md D1-D4).
+ *
+ * The injected GitExec answers exactly `remote get-url --push origin` with
+ * `originPushUrl`; passing null makes that call throw, modeling a checkout
+ * with no origin remote (D4 git-failure fallback). The execSync mock fails
+ * `gh pr view` (no existing PR) and serves `repoViewOutput` to the combined
+ * `gh repo view ... --json isFork,parent` call; passing null for the output
+ * makes that call throw (gh failure). Every repo view command string is
+ * captured so tests can pin the exact command form — the explicit
+ * owner/name slug, the no-argument fallback, or the absence of a leaked
+ * credential (typescript pack TC-002: no network, no real gh, no real
+ * repository).
+ *
+ * @param originPushUrl - Push URL the GitExec returns for origin, or null
+ *   to fail the git resolution.
+ * @param repoViewOutput - stdout served to the combined gh call, or null
+ *   to make the call throw.
+ * @returns The parsed tool result and every repo view command issued.
+ */
+async function runForkDetectionCase(
+  originPushUrl: string | null,
+  repoViewOutput: string | null,
+): Promise<{ result: ToolResult<PrContextForkData>; repoViewCommands: string[] }> {
+  const mockExec: GitExec = (args: string[]) => {
+    if (
+      originPushUrl !== null &&
+      args.join(" ") === "remote get-url --push origin"
+    ) {
+      return originPushUrl
+    }
+    throw new Error("skip git commands")
+  }
+  const repoViewCommands: string[] = []
+  vi.mocked(execSync).mockImplementation((cmd) => {
+    const cmdStr = String(cmd)
+    if (cmdStr.includes("gh pr view --json number,url,title")) {
+      throw new Error("no PR for this branch")
+    }
+    if (
+      cmdStr.startsWith("gh repo view") &&
+      cmdStr.endsWith("--json isFork,parent")
+    ) {
+      repoViewCommands.push(cmdStr)
+      if (repoViewOutput === null) {
+        throw new Error("gh repo view failed")
+      }
+      return repoViewOutput
+    }
+    throw new Error(`unexpected execSync call: ${cmdStr}`)
+  })
+  vi.mocked(readFileSync).mockImplementation(() => {
+    throw new Error("ENOENT")
+  })
+  const result = await invokeTool<PrContextForkData>(
+    createUfFinalePrContextTool(mockExec, "/fake"),
+    {},
+  )
+  return { result, repoViewCommands }
+}
+
 describe("uf_finale_pr_context", () => {
   it("returns existing PR when found", async () => {
     const mockExec: GitExec = () => {
@@ -1078,42 +1150,347 @@ describe("uf_finale_pr_context", () => {
     }
   })
 
-  it("detects fork with parent info", async () => {
-    const mockExec: GitExec = () => {
-      throw new Error("skip git commands")
-    }
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      const cmdStr = String(cmd)
-      if (cmdStr.includes("gh pr view")) {
-        throw new Error("no PR")
-      }
-      if (cmdStr.includes("--json isFork --jq")) {
-        return "true"
-      }
-      if (cmdStr.includes("--json parent")) {
-        return JSON.stringify({
-          parent: { owner: { login: "upstream-org" }, name: "upstream-repo" },
-        })
-      }
-      throw new Error("unexpected")
-    })
-    vi.mocked(readFileSync).mockImplementation(() => {
-      throw new Error("ENOENT")
-    })
-
-    const result = await invokeTool<{
-      isFork: boolean
-      forkParent: { owner: string; repo: string } | null
-    }>(createUfFinalePrContextTool(mockExec, "/fake"), {})
+  it("detects a fork from the two-remote layout by asking about origin's push remote", async () => {
+    // Issue #1583 regression (design.md D5): origin points at the fork,
+    // upstream at the parent. gh's no-argument default resolution prefers
+    // upstream and answered isFork: false about the parent; the fix asks
+    // about the repository `git push origin` reaches, in one combined call.
+    // This test fails without the fix (typescript pack TC-001).
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({
+        isFork: true,
+        parent: { owner: { login: "unbound-force" }, name: "unbound-force" },
+      }),
+    )
 
     expect(result.status).toBe("ok")
     if (result.status === "ok") {
       expect(result.data?.isFork).toBe(true)
       expect(result.data?.forkParent).toStrictEqual({
-        owner: "upstream-org",
-        repo: "upstream-repo",
+        owner: "unbound-force",
+        repo: "unbound-force",
       })
     }
+    // Exactly one combined gh call, carrying the explicit fork slug.
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
+  })
+
+  it("reports a non-fork when origin alone points at a standalone HTTPS repository", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "https://github.com/unbound-force/unbound-force.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual([
+      "gh repo view unbound-force/unbound-force --json isFork,parent",
+    ])
+  })
+
+  it("derives the slug from an ssh:// push URL", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "ssh://git@github.com/jflowers/unbound-force.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
+  })
+
+  it("trims surrounding whitespace and newlines from the push URL before deriving the slug", async () => {
+    // `git remote get-url` output ends with a newline; the D1 hygiene trim
+    // keeps real invocations on the slug path instead of the fallback.
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "  git@github.com:jflowers/unbound-force.git\n",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
+  })
+
+  it("strips userinfo from a credential-bearing HTTPS push URL before deriving the slug", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "https://oauth2:secret-token@github.com/jflowers/unbound-force.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
+    // The credential never reaches a command string (D1, SC-002/SC-003).
+    const commands = vi
+      .mocked(execSync)
+      .mock.calls.map((call) => String(call[0]))
+    for (const command of commands) {
+      expect(command).not.toContain("secret-token")
+      expect(command).not.toContain("oauth2:")
+    }
+    // ... and never leaks into the returned artifact either.
+    expect(JSON.stringify(result)).not.toContain("secret-token")
+  })
+
+  it("strips userinfo from a credential-bearing ssh:// push URL before deriving the slug", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "ssh://git:hunter2@github.com/jflowers/unbound-force.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
+    const commands = vi
+      .mocked(execSync)
+      .mock.calls.map((call) => String(call[0]))
+    for (const command of commands) {
+      expect(command).not.toContain("hunter2")
+    }
+  })
+
+  it("falls back to the no-argument gh call for a non-GitHub origin", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@gitlab.com:owner/repo.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+  })
+
+  it("falls back to the no-argument gh call when the push URL is only whitespace", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "   \n  ",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+  })
+
+  it("falls back to the no-argument gh call when the push URL contains control characters", async () => {
+    // trim() does not remove a trailing null byte, so the control-character
+    // bound (D1) marks the URL unparseable instead of parsing it.
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git\u0000",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+  })
+
+  it("falls back to the no-argument gh call when the push URL exceeds the 2048-character bound", async () => {
+    const overLengthUrl = `git@github.com:jflowers/${"a".repeat(2100)}.git`
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      overLengthUrl,
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+  })
+
+  it("rejects a metacharacter-bearing slug and never interpolates it", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force;echo pwned.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    // The D3 allow-lists reject the slug; the fallback call carries none
+    // of the metacharacters into a command string.
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+    const commands = vi
+      .mocked(execSync)
+      .mock.calls.map((call) => String(call[0]))
+    for (const command of commands) {
+      expect(command).not.toContain(";")
+      expect(command).not.toContain("echo pwned")
+    }
+  })
+
+  it("rejects a dot-dot slug segment and never interpolates it", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@github.com:../unbound-force.git",
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+    const commands = vi
+      .mocked(execSync)
+      .mock.calls.map((call) => String(call[0]))
+    for (const command of commands) {
+      expect(command).not.toContain("..")
+    }
+  })
+
+  it("falls back to the no-argument gh call when git cannot resolve the origin push URL", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      null,
+      JSON.stringify({ isFork: false, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
+  })
+
+  it("fails soft when the gh output is not valid JSON", async () => {
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      "not json {",
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+  })
+
+  it("fails soft when the gh output is missing isFork", async () => {
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({ parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+  })
+
+  it("fails soft when isFork is mistyped", async () => {
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({ isFork: "true", parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+  })
+
+  it("fails soft when isFork is true with a null parent", async () => {
+    // D4 pins the new contract: the old two-call parsing returned
+    // isFork: true with forkParent: null here; the combined parse treats
+    // it as malformed output and keeps the fail-soft defaults.
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({ isFork: true, parent: null }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+  })
+
+  it("fails soft when isFork is true with a malformed parent", async () => {
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({ isFork: true, parent: { name: "unbound-force" } }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+  })
+
+  it("fails soft when the gh parent fields fail the segment allow-lists", async () => {
+    // Second trust boundary (D2): the gh JSON is external input feeding PR
+    // targeting, so parent.owner.login / parent.name face the same D3
+    // allow-lists as the local slug.
+    const { result } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      JSON.stringify({
+        isFork: true,
+        parent: { owner: { login: "evil;rm -rf" }, name: "repo" },
+      }),
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    const commands = vi
+      .mocked(execSync)
+      .mock.calls.map((call) => String(call[0]))
+    for (const command of commands) {
+      expect(command).not.toContain("evil")
+    }
+  })
+
+  it("fails soft when the gh repo view call throws", async () => {
+    const { result, repoViewCommands } = await runForkDetectionCase(
+      "git@github.com:jflowers/unbound-force.git",
+      null,
+    )
+
+    expect(result.status).toBe("ok")
+    if (result.status === "ok") {
+      expect(result.data?.isFork).toBe(false)
+      expect(result.data?.forkParent).toBeNull()
+    }
+    expect(repoViewCommands).toEqual([
+      "gh repo view jflowers/unbound-force --json isFork,parent",
+    ])
   })
 
   it("finds PR template sections", async () => {
@@ -2655,9 +3032,12 @@ describe("terminal-write regression (Requirement 1)", () => {
             title: "My PR",
           })
         }
-        if (cmdStr.includes("--json isFork --jq")) return "true"
-        if (cmdStr.includes("--json parent")) {
+        if (
+          cmdStr.startsWith("gh repo view") &&
+          cmdStr.endsWith("--json isFork,parent")
+        ) {
           return JSON.stringify({
+            isFork: true,
             parent: { owner: { login: "upstream-org" }, name: "upstream-repo" },
           })
         }
