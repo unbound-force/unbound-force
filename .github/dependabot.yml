@@ -25,6 +25,11 @@ updates:
       # third-party update can't hold a ship release up.
       ship:
         patterns: ["jflowers/ship*"]
+      # fullsend's reusable workflows (dispatch, prioritize) in one
+      # PR, so they move to the same release together. Each bump
+      # needs a person: its diff is far over the reviewer's budget.
+      fullsend:
+        patterns: ["fullsend-ai/fullsend*"]
 
   - package-ecosystem: gomod
     directory: /
