@@ -1813,6 +1813,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- fix-finale-fork-detection: `uf_finale_pr_context` now detects
+  fork checkouts via the origin push remote, resolving
+  `git remote get-url --push origin` to an `owner/name` slug and
+  asking `gh repo view <owner/name> --json isFork,parent`, so
+  `isFork`/`forkParent` are correct when an `upstream` remote
+  exists instead of gh's upstream-preferring default
+  resolution, which answered about the parent repo and reported
+  `isFork: false`. `/uf.finale`'s fork confirmation gate and
+  fork PR targeting now engage on fork checkouts; unresolvable
+  slugs (no `origin` remote, non-GitHub URL) keep the
+  no-argument fallback and fail-soft behavior.
+  (Spec: openspec/changes/fix-finale-fork-detection/, Refs: #1583)
 - review-council-evals U1 expected severity: the `uncovered-seeded`
   key now expects U1 at MEDIUM, not HIGH. Its commits differ only
   if the ref moves during one run, and reviewers rate it LOW or

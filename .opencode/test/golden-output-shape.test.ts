@@ -1580,7 +1580,10 @@ describe("golden output shapes -- uf-finale registry (9 documented sites)", () =
           title: "Golden tests",
         }),
       ],
-      [/^gh repo view --json isFork --jq '\.isFork'$/, "false"],
+      [
+        /^gh repo view --json isFork,parent$/,
+        JSON.stringify({ isFork: false, parent: null }),
+      ],
     ])
 
     const data = expectOk(
