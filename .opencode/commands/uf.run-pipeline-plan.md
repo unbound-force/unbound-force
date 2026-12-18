@@ -34,10 +34,12 @@ delegations:
 2. **Delegation 2** (`/uf.finale`): delegated with
    `command_path: ".opencode/commands/uf.finale.md"` and
    a prompt carrying the work item's context, only after
-   the demo completes. The child session drives staging
-   and commit preparation, then hands off at its
-   commit-approval gate; the human completes the finale
-   interactively.
+   the demo completes. In attended runs, the child
+   session drives staging and commit preparation, then
+   hands off at its commit-approval gate; the human
+   completes the finale interactively. In unattended
+   runs (question gates answered automatically), the
+   child completes the finale itself.
 
 `/uf.unleash` paused exits are recognized, relayed
 verbatim, and block the work item. After every
@@ -273,8 +275,10 @@ surface to the human: the child returns its exit text
 and the orchestrator relays it verbatim (Unleash
 Paused-Exit Handling below). Question-tool prompts
 inside a delegated child do NOT surface — the parented
-child session cannot carry them to the human, and the
-delegation wedges at the gate until its timeout. The
+child session cannot carry them to the human. In
+attended runs the delegation wedges at the gate until
+its timeout; in unattended runs question gates are
+answered automatically and the child proceeds. The
 orchestrator MUST NOT relay gates via structured values,
 MUST NOT resume children via `task_id`, and MUST NOT
 instruct children to avoid the question tool.
@@ -352,8 +356,10 @@ enforcement-code recovery on `missing_human_decision`,
 `undeclared_step`, or `escalated_advisory_unrelayed`.
 All other
 human interaction happens inside the delegated commands'
-own gate protocols — surfaced to the orchestrator as
-paused exits or timeouts, not as live questions.
+own gate protocols — in attended runs, surfaced to the
+orchestrator as paused exits or timeouts, not as live
+questions; in unattended runs, question gates are
+answered automatically.
 
 ### Unleash Paused-Exit Handling
 
