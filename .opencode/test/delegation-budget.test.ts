@@ -483,6 +483,18 @@ describe("idleDeferralExpired (DT-FR-014)", () => {
     const deadline = anchor + 3_600_000
     expect(idleDeferralExpired([part("no-deadline", null), part("deadline", deadline)], idle, anchor, anchor + idle + IDLE_DEFERRAL_CAP_MS)).toBe(false)
   })
+
+  it("pins IDLE_DEFERRAL_CAP_MS so idle_timeout plus the cap covers the default CI watch (#1577)", () => {
+    // The /uf.finale delegation runs with idle_timeout 300_000 and
+    // uf_finale_ci_poll's default 15-minute (900_000 ms) watch. The
+    // idle-abort horizon (idle_timeout + IDLE_DEFERRAL_CAP_MS, from the
+    // last fingerprint change) MUST cover that watch, or a spec-legal cap
+    // tune below 600_000 aborts an unattended finale mid-poll and recurs
+    // #1577 with kind: "idle". The literals stay on one side so a retune
+    // fails this test rather than moving both sides together.
+    expect(IDLE_DEFERRAL_CAP_MS).toBe(900_000)
+    expect(IDLE_DEFERRAL_CAP_MS + 300_000).toBeGreaterThanOrEqual(15 * 60_000)
+  })
 })
 
 describe("probeSubtreeActivity", () => {
