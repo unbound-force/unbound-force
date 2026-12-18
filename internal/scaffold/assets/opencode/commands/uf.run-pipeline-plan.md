@@ -190,25 +190,27 @@ parented child sessions:
    gate, check for changes and stage, commit message,
    sync with the base branch, push, create or find the
    PR, watch CI checks, return to `main`, and summary.
-   Expected outcome: a designed handoff at the
-   commit-approval gate — the child drives staging and
-   commit preparation, then wedges at its
-   commit-approval question gate (question prompts do
-   not surface from a parented child; see Direct Human
-   Gate Surfacing). The human completes `/uf.finale`
-   interactively on the feature branch from the child's
-   checkpoints. The orchestrator then verifies the
+   Expected outcome, interactive: the child wedges at
+   its commit-approval question gate (question prompts
+   do not surface from a parented child; see Direct
+   Human Gate Surfacing) and the human completes
+   `/uf.finale` on the feature branch from the child's
+   checkpoints. Expected outcome, unattended (question
+   gates answered automatically): the child commits,
+   pushes, opens the PR, watches CI, and returns to
+   `main` itself. The orchestrator then verifies the
    outcome on disk: a PR URL; the PR stays open for
    human review; `Closes #N` threads via
    `originating_issue` in `.openspec.yaml`; the tree
-   returns to `main`. Set `timeout: 600000` (10 minutes)
-   and `idle_timeout: 300000` (5 minutes): the child's
-   work before the commit-approval gate is bounded
-   (branch gate, staging, commit message prep), and the
-   wedge at that gate is the designed handoff — the idle
-   timeout ends the wait at the gate with
-   `timeout.pending_question: true`, and the wall clock
-   bounds the rest before gate-timeout recovery engages.
+   returns to `main`. Set `timeout: 1500000` (25 minutes)
+   and `idle_timeout: 300000` (5 minutes): the wall
+   clock covers finale's CI watch (`uf_finale_ci_poll`
+   waits up to 15 minutes, issue #1577) plus 10 minutes
+   for the steps around it, so an unattended finale
+   returns to `main` before the clock fires. The idle
+   timeout still ends the wait at the commit-approval
+   gate with `timeout.pending_question: true`, and idle
+   defers while the CI poll runs (DT-FR-014).
    Omit
    `task_classification`, `checkpoint_step`, and
    `expected_artifact` as above.

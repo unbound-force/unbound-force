@@ -1813,6 +1813,17 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- fix-finale-timeout: `/uf.run-pipeline-plan` now gives the
+  `/uf.finale` delegation a 25-minute wall clock
+  (`timeout: 1500000`, was 10 minutes), enough for finale's
+  15-minute `uf_finale_ci_poll` watch plus the steps around it.
+  Unattended finales no longer time out inside the CI watch
+  after the PR exists, leaving the orchestrator to poll CI
+  itself on the feature branch. `/uf.finale` step 7 now handles
+  `CI_POLL_TIMEOUT` by reporting the pending checks and
+  returning to `main`. The delegation's documented outcome now
+  covers unattended runs, where question gates are answered
+  automatically. (Fixes #1577)
 - review-dispatch run file per plan entry: a plan that includes
   one agent twice (risk augmentation adds `divisor-architect` at
   sequence 2 beside its sequence-1 advisor run) no longer fails
