@@ -2688,6 +2688,48 @@ describe("uf_finale_ci_poll", () => {
     }
   })
 
+  it("returns CI_POLL_TIMEOUT at the default 15-minute watch when timeoutMinutes is omitted (#1577)", async () => {
+    vi.useFakeTimers()
+    try {
+      const mockExec: GitExec = () => ""
+      mockMergeablePrView()
+      const result = await withSequentialSpawn(
+        [
+          {
+            stdout: JSON.stringify([
+              { name: "CI", state: "PENDING", bucket: "pending", link: "https://ci/1" },
+            ]),
+            stderr: "",
+            exitCode: 8,
+          },
+        ],
+        async () => {
+          // No timeoutMinutes: this is the path every real /uf.finale
+          // step-7 call takes (uf.finale.md passes {prNumber} only), so the
+          // default (`args.timeoutMinutes ?? 15`) governs the watch. The
+          // /uf.run-pipeline-plan wall clock (1_500_000 ms) is sized against
+          // this 15-minute default; a default bump without a wall-clock bump
+          // recurs #1577.
+          const promise = invokeTool(
+            createUfFinaleCiPollTool(mockExec, "/fake"),
+            { prNumber: 42 },
+          )
+          await vi.advanceTimersByTimeAsync(15 * 60_000)
+          return await promise
+        },
+      )
+
+      expect(result.status).toBe("error")
+      if (result.status === "error") {
+        expect(result.code).toBe("CI_POLL_TIMEOUT")
+        expect(result.retryable).toBe(true)
+        expect(result.message).toContain("did not complete within 15 minutes")
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("classifies an aborted/hung invocation as GH_CLI_ERROR", async () => {
     const mockExec: GitExec = () => ""
     mockMergeablePrView()
