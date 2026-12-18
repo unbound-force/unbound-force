@@ -1,6 +1,6 @@
 import type { PluginInput, ToolContext } from "@opencode-ai/plugin"
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, writeFile, rm } from "node:fs/promises"
+import { mkdir, readFile, readdir, writeFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { describe, expect, it, afterEach } from "vitest"
@@ -8,6 +8,7 @@ import { describe, expect, it, afterEach } from "vitest"
 import { ReviewDispatchPlugin, createConsolidateDispatchTool, createFinalizationDependencies, _getSessionCorrelationMap, finalizeReviewDispatch, deduplicateProposals, readDispatchArtifact } from "../plugins/review-dispatch/index.js"
 import { withBun } from "./helpers/bun-runtime.js"
 import {
+  dispatchDir,
   dispatchParentContext,
   fakeClient,
   makeAggregateDispatchRunner,
@@ -3563,6 +3564,65 @@ describe("lesson harvest path keeps the full proposal text (RD-FR-058, issue #96
       const page = await readDispatchArtifact({ correlation_id: correlationId, section: "proposals" }, directory)
       expect(page).toMatchObject({ status: "ok", total: 1, next_offset: null })
       expect(page.entries).toEqual(summary.proposals)
+    })
+  })
+})
+
+describe("same-agent plan entries keep separate run files", () => {
+  it("dispatches two plan entries for one agent concurrently and finalizes both runs", async () => {
+    // Risk augmentation can add a second run of an agent already in the
+    // plan (divisor-architect at sequence 2 beside its sequence-1 advisor
+    // run). Run files keyed by agent alone made the two concurrent runs
+    // write one run-divisor-architect.json, the second overwrote the
+    // first, and finalization failed closed with "included plan entry
+    // divisor-architect/1 has no run". Both entries here resolve the same
+    // model, as two model-less profiles do when they fall back to the host
+    // model, so nothing but the plan entry tells the runs apart.
+    await withBun(async () => {
+      const { directory, diffPath } = await dispatchScratchProject()
+      const hooks = await ReviewDispatchPlugin.server({
+        client: fakeClient(),
+        directory,
+        worktree: directory,
+      } as unknown as PluginInput)
+
+      const first = makePlanEntry({ agent: "divisor-architect", sequence: 1, model: "provider/standard" })
+      const second = makePlanEntry({
+        agent: "divisor-architect",
+        sequence: 2,
+        reason_code: "risk-augmentation",
+        model: "provider/standard",
+      })
+      const input = makeBaseInput(diffPath, [first, second], "opsx/same-agent-plan-entries")
+      ;(input.session_metadata as Record<string, unknown>).plan = [first, second]
+      const correlationId = await aggregateDispatch(hooks, input)
+
+      const dir = dispatchDir(correlationId)
+      const runFiles = (await readdir(dir)).filter((name) => name.startsWith("run-") && name.endsWith(".json")).sort()
+      expect(runFiles).toEqual(["run-divisor-architect.2.json", "run-divisor-architect.json"])
+      const sequenceOne = JSON.parse(await readFile(join(dir, "run-divisor-architect.json"), "utf8"))
+      const sequenceTwo = JSON.parse(await readFile(join(dir, "run-divisor-architect.2.json"), "utf8"))
+      expect(sequenceOne.sequence).toBe(1)
+      expect(sequenceTwo.sequence).toBe(2)
+      expect(sequenceOne.run_id).not.toBe(sequenceTwo.run_id)
+
+      const tool = createConsolidateDispatchTool(createFinalizationDependencies(directory))
+      const compact = JSON.parse(
+        (
+          await tool.execute(
+            { correlation_id: correlationId, provenance: provenance("opsx/same-agent-plan-entries") },
+            aggregateParentContext(),
+          )
+        ).output,
+      )
+      expect(compact.errors).toEqual([])
+      expect(compact.status).toBe("success")
+      const persistedPayload = (await readPersistedArtifact(compact)).payload
+      const runs = persistedPayload.runs as Array<{ agent: string; sequence: number }>
+      expect(runs.map((run) => `${run.agent}/${run.sequence}`).sort()).toEqual([
+        "divisor-architect/1",
+        "divisor-architect/2",
+      ])
     })
   })
 })

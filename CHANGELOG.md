@@ -1813,6 +1813,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- review-dispatch run file per plan entry: a plan that includes
+  one agent twice (risk augmentation adds `divisor-architect` at
+  sequence 2 beside its sequence-1 advisor run) no longer fails
+  closed as INCONCLUSIVE with "included plan entry
+  divisor-architect/1 has no run". Run files were keyed by agent,
+  so the two concurrent runs wrote one `run-<agent>.json` and the
+  second overwrote the first. Sequence 1 keeps `run-<agent>.json`;
+  later sequences write `run-<agent>.<sequence>.json`.
+  `redispatch_failed_runs` archives a run under its own file's
+  name (`superseded/run-<agent>.<sequence>-<run_id>.json`), so
+  stranded-archive restore returns it to its plan entry.
+  (Refs: #1603)
 - fix-finale-fork-detection: `uf_finale_pr_context` now detects
   fork checkouts via the origin push remote, resolving
   `git remote get-url --push origin` to an `owner/name` slug and

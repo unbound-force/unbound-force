@@ -945,14 +945,16 @@ describe("redispatch_failed_runs", () => {
         note: "Run reclassified from failed to success per RD-FR-026.",
       },
     })
-    const adversaryRun = makeRun("divisor-adversary", { status: "success", sequence: 2 })
-    const architectRun = makeRun("divisor-architect", { status: "cancelled", sequence: 3 })
+    // Sequences are per agent (each agent's first planned run is 1), so the
+    // re-run's replacement lands back on run-divisor-architect.json.
+    const adversaryRun = makeRun("divisor-adversary", { status: "success", sequence: 1 })
+    const architectRun = makeRun("divisor-architect", { status: "cancelled", sequence: 1 })
     const { correlationId, dir } = await setupSession(
       [guardRun, adversaryRun, architectRun],
       [
         planEntry("divisor-guard"),
-        planEntry("divisor-adversary", { sequence: 2 }),
-        planEntry("divisor-architect", { sequence: 3 }),
+        planEntry("divisor-adversary", { sequence: 1 }),
+        planEntry("divisor-architect", { sequence: 1 }),
       ],
     )
     const before = await Promise.all(
@@ -1662,12 +1664,12 @@ describe("redispatch_failed_runs", () => {
 
   it("derives redispatch windows from the session's matrix limits, not schema defaults (RD-FR-029)", async () => {
     const guardRun = makeRun("divisor-guard", { status: "failed", sequence: 1 })
-    const adversaryRun = makeRun("divisor-adversary", { status: "failed", sequence: 2 })
+    const adversaryRun = makeRun("divisor-adversary", { status: "failed", sequence: 1 })
     const { correlationId, dir } = await setupSession(
       [guardRun, adversaryRun],
       [
         planEntry("divisor-guard", { model: null, tier: "standard", sequence: 1 }),
-        planEntry("divisor-adversary", { model: null, tier: "heavy", sequence: 2 }),
+        planEntry("divisor-adversary", { model: null, tier: "heavy", sequence: 1 }),
       ],
     )
 
@@ -1812,6 +1814,91 @@ describe("redispatch_failed_runs", () => {
       const untouched = JSON.parse(await readFile(join(dir, "run-divisor-guard.json"), "utf8"))
       expect(untouched.run_id).toBe(successRun.run_id)
       expect(untouched.status).toBe("success")
+    })
+  })
+
+  it("re-runs only the failed entry of an agent planned twice and keeps per-entry run files", async () => {
+    // Risk augmentation can plan one agent twice (divisor-architect at
+    // sequences 1 and 2). Each plan entry has its own run file —
+    // run-divisor-architect.json and run-divisor-architect.2.json — so a
+    // failed second entry is a re-run target on its own, and its archive
+    // and replacement never touch the first entry's run.
+    const firstRun = makeRun("divisor-architect", { status: "success", sequence: 1 })
+    const secondRun = makeRun("divisor-architect", { status: "failed", sequence: 2 })
+    const { correlationId, dir } = await setupSession(
+      [],
+      [planEntry("divisor-architect", { sequence: 1 }), planEntry("divisor-architect", { sequence: 2 })],
+    )
+    const firstBytes = JSON.stringify(firstRun, null, 2)
+    await writeFile(join(dir, "run-divisor-architect.json"), firstBytes, "utf8")
+    await writeFile(join(dir, "run-divisor-architect.2.json"), JSON.stringify(secondRun, null, 2), "utf8")
+
+    await withBun(async () => {
+      const project = await scratchProject()
+      const hooks = await activate(fakeClient(), project)
+
+      const result = await hooks.tool.redispatch_failed_runs.execute({ correlation_id: correlationId }, noopContext())
+      const data = JSON.parse(result.output)
+      expect(data.status).toBe("ok")
+      expect(data.total_runs).toBe(1)
+      expect(data.redispatched_runs).toBe(1)
+      expect(data.runs[0].agent).toBe("divisor-architect")
+      expect(data.runs[0].run_id).toBe(secondRun.run_id)
+      expect(data.runs[0].outcome).toBe("redispatched")
+      expect(data.runs[0].superseded_run_file).toBe(`superseded/run-divisor-architect.2-${secondRun.run_id}.json`)
+
+      const activeFiles = (await readdir(dir)).filter((n) => n.startsWith("run-") && n.endsWith(".json")).sort()
+      expect(activeFiles).toEqual(["run-divisor-architect.2.json", "run-divisor-architect.json"])
+      expect(await readFile(join(dir, "run-divisor-architect.json"), "utf8")).toBe(firstBytes)
+      const replacement = JSON.parse(await readFile(join(dir, "run-divisor-architect.2.json"), "utf8"))
+      expect(replacement.run_id).toBe(data.runs[0].new_run_id)
+      expect(replacement.sequence).toBe(2)
+      expect(replacement.status).toBe("success")
+
+      const finalized = JSON.parse(
+        (await hooks.tool.consolidate_dispatch.execute(finalizeArgs(correlationId), noopContext())).output,
+      )
+      expect(finalized.errors).toEqual([])
+      expect(finalized.status).toBe("success")
+      expect(finalized.operation_verdict).toBe("APPROVE")
+    })
+  })
+
+  it("restores a stranded second-entry archive while the agent's first entry has an active run file (DR-FR-002)", async () => {
+    // The archive is named for its plan entry's run file
+    // (run-divisor-architect.2-<run_id>.json), so the active sequence-1
+    // file does not mask it: the stranded sequence-2 run is restored to
+    // run-divisor-architect.2.json and re-run.
+    const firstRun = makeRun("divisor-architect", { status: "success", sequence: 1 })
+    const strandedRun = makeRun("divisor-architect", { status: "failed", sequence: 2 })
+    const { correlationId, dir } = await setupSession(
+      [firstRun],
+      [planEntry("divisor-architect", { sequence: 1 }), planEntry("divisor-architect", { sequence: 2 })],
+    )
+    const firstBytes = await readFile(join(dir, "run-divisor-architect.json"), "utf8")
+    await mkdir(join(dir, "superseded"), { recursive: true })
+    await writeFile(
+      join(dir, "superseded", `run-divisor-architect.2-${strandedRun.run_id}.json`),
+      JSON.stringify(strandedRun),
+    )
+
+    await withBun(async () => {
+      const project = await scratchProject()
+      const hooks = await activate(fakeClient(), project)
+      const result = await hooks.tool.redispatch_failed_runs.execute({ correlation_id: correlationId }, noopContext())
+      const data = JSON.parse(result.output)
+
+      expect(data.status).toBe("ok")
+      expect(data.restored_runs).toBe(1)
+      expect(data.restored_agents).toEqual(["divisor-architect"])
+      expect(data.runs).toHaveLength(1)
+      expect(data.runs[0].run_id).toBe(strandedRun.run_id)
+      expect(data.runs[0].outcome).toBe("redispatched")
+
+      expect(await readFile(join(dir, "run-divisor-architect.json"), "utf8")).toBe(firstBytes)
+      const replacement = JSON.parse(await readFile(join(dir, "run-divisor-architect.2.json"), "utf8"))
+      expect(replacement.run_id).not.toBe(strandedRun.run_id)
+      expect(replacement.sequence).toBe(2)
     })
   })
 

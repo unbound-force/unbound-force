@@ -476,9 +476,11 @@ describe("dispatch_review_runs", () => {
           worktree: directory,
         } as unknown as PluginInput)
 
+        // The planner numbers sequences per agent, so distinct agents each
+        // run at sequence 1 (sequence-1 runs persist as run-<agent>.json).
         const input = makeBaseInput(diffPath, [
           makePlanEntry({ agent: "divisor-guard", sequence: 1 }),
-          makePlanEntry({ agent: "divisor-adversary", sequence: 2 }),
+          makePlanEntry({ agent: "divisor-adversary", sequence: 1 }),
         ])
 
         const response = await hooks.tool.dispatch_review_runs.execute(input, toolContext())
@@ -2182,8 +2184,8 @@ describe("dispatch_review_runs", () => {
 
         const input = makeBaseInput(diffPath, [
           makePlanEntry({ agent: "divisor-guard", sequence: 1 }),
-          makePlanEntry({ agent: "divisor-architect", tier: "lightweight", sequence: 2 }),
-          makePlanEntry({ agent: "divisor-testing", tier: "heavy", sequence: 3 }),
+          makePlanEntry({ agent: "divisor-architect", tier: "lightweight", sequence: 1 }),
+          makePlanEntry({ agent: "divisor-testing", tier: "heavy", sequence: 1 }),
         ])
 
         const response = await hooks.tool.dispatch_review_runs.execute(input, toolContext())
