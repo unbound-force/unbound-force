@@ -305,6 +305,11 @@ what likely went wrong. Use **question tool**:
 **`"no-checks-no-workflows"`**: Report "No CI workflows
 configured" and proceed to step 8.
 
+**`CI_POLL_TIMEOUT`** (failure envelope): CI is still
+running. Report the PR URL and that checks were still
+pending, and proceed to step 8; never leave the checkout
+on the feature branch to keep waiting.
+
 #### 7b. Conflict Recovery
 
 Determine target remote (upstream if fork, else origin)

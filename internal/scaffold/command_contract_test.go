@@ -161,7 +161,7 @@ func TestCommandContracts_RunPipelinePlanTimeoutRecovery(t *testing.T) {
 		{name: "command-path ceiling", all: []string{"set `timeout: 14400000`", "omit `idle_timeout`", "nested delegations inside the child are clamped to its remaining budget"}},
 		{name: "timeout envelope fields", all: []string{"**delegation timeout recovery**", "`timeout` object (`kind`, `child_active`, `pending_question`, `running_tool`)", "`resume` (`last_checkpoint_step`, `completed_steps`)"}},
 		{name: "branch on timeout kind", all: []string{"`timeout.pending_question: true`", "apply gate-timeout recovery", "`timeout.kind: \"idle\"` without a pending question", "re-delegate the same command once as a resume", "the re-run is effectively a fresh start", "a second idle timeout on the same item routes through the blocked-item protocol", "`timeout.kind: \"wall_clock\"`", "`timeout.kind: \"budget\"`"}},
-		{name: "finale idle window", all: []string{"set `timeout: 600000` (10 minutes) and `idle_timeout: 300000` (5 minutes)"}},
+		{name: "finale idle window", all: []string{"set `timeout: 1500000` (25 minutes) and `idle_timeout: 300000` (5 minutes)", "`uf_finale_ci_poll` waits up to 15 minutes"}},
 		{name: "no fresh restart", all: []string{"when `resume.last_checkpoint_step` is non-null, never restart the item fresh on `main`"}},
 	}
 
@@ -170,6 +170,11 @@ func TestCommandContracts_RunPipelinePlanTimeoutRecovery(t *testing.T) {
 	for _, copy := range loadCommandCopies(t, "uf.run-pipeline-plan.md", true) {
 		if strings.Contains(normalizeCommandText(copy.text), "set `timeout: 1800000`") {
 			t.Errorf("%s: stale 30-minute /uf.unleash delegation timeout remains", copy.name)
+		}
+		// Issue #1577: a 10-minute finale wall clock is shorter than
+		// finale's own 15-minute CI watch.
+		if strings.Contains(normalizeCommandText(copy.text), "set `timeout: 600000`") {
+			t.Errorf("%s: stale 10-minute /uf.finale delegation timeout remains", copy.name)
 		}
 	}
 }
