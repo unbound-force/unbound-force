@@ -26,11 +26,15 @@ function finaleDelegationBudget(): { timeoutMs: number; idleMs: number } {
   const start = text.indexOf("**Delegation 2** (`/uf.finale`)")
   expect(start).toBeGreaterThanOrEqual(0)
   const section = text.slice(start)
-  const timeout = /Set `timeout: (\d+)`/.exec(section)
-  const idle = /`idle_timeout: (\d+)`/.exec(section)
-  expect(timeout).not.toBeNull()
-  expect(idle).not.toBeNull()
-  return { timeoutMs: Number(timeout![1]), idleMs: Number(idle![1]) }
+  // Anchored to Delegation 2's own budget sentence: Delegation 1's line
+  // reads "Set `timeout: 14400000` (the 4-hour command-path ceiling) and
+  // omit `idle_timeout`", which this pattern cannot match.
+  const budget =
+    /Set `timeout: (\d+)` \((\d+) minutes\) and `idle_timeout: (\d+)`/.exec(
+      section
+    )
+  expect(budget).not.toBeNull()
+  return { timeoutMs: Number(budget![1]), idleMs: Number(budget![3]) }
 }
 
 describe("finale delegation budget (#1577)", () => {
