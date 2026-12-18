@@ -6,6 +6,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
+  replays three recorded delegated-child timelines (trimmed JSON
+  under `.opencode/test/fixtures/storm-replay/`) through the real
+  compaction-storm detector at every 30 s sampling phase and pins
+  how many phases reach the storm threshold: a 4-compaction storm
+  21/30 at threshold 3, a 2-compaction child 0/30, and an
+  8-compaction control 30/30 at 3 and 0/30 at 10. Test-only;
+  removes the sampling luck behind live storm runs (#1576,
+  eval-infra#138).
 - review-council-evals blocking regressions: the council eval
   baseline comparison now also flags a planted defect the council
   still finds but no longer rates CRITICAL or HIGH (measure
