@@ -152,6 +152,18 @@ func TestCommandContracts_TriageIssuePostingStructure(t *testing.T) {
 	}
 }
 
+// TestCommandContracts_FinaleCIWatchTimeout pins /uf.finale's handling of
+// a CI watch that ends with checks still pending (issue #1577): finale
+// reports them and returns to main instead of waiting on the feature
+// branch, and other CI poll failures stop as unknown state.
+func TestCommandContracts_FinaleCIWatchTimeout(t *testing.T) {
+	assertCommandCopies(t, "uf.finale.md", true, []commandClause{
+		{name: "pending checks return to main", all: []string{"code `CI_POLL_TIMEOUT`): CI is still running.", "proceed to step 8 with the checks-pending flag; never leave the checkout on the feature branch to keep waiting."}},
+		{name: "other poll failures stop", all: []string{"`GH_CLI_ERROR`, `INVALID_PR_NUMBER`, `PR_NOT_FOUND`, or `CI_POLL_ERROR`", "check state is unknown, not pending."}},
+		{name: "pending summary", all: []string{"`**Checks:** still running when the CI watch ended`"}},
+	})
+}
+
 // TestCommandContracts_RunPipelinePlanTimeoutRecovery pins the
 // delegation-timeout-budgets recovery protocol (issue #930): the
 // /uf.unleash delegation runs at the command-path ceiling, and timeout
@@ -173,7 +185,7 @@ func TestCommandContracts_RunPipelinePlanTimeoutRecovery(t *testing.T) {
 		}
 		// Issue #1577: a 10-minute finale wall clock is shorter than
 		// finale's own 15-minute CI watch.
-		if strings.Contains(normalizeCommandText(copy.text), "set `timeout: 600000`") {
+		if strings.Contains(normalizeCommandText(copy.text), normalizeCommandText("`timeout: 600000`")) {
 			t.Errorf("%s: stale 10-minute /uf.finale delegation timeout remains", copy.name)
 		}
 	}
