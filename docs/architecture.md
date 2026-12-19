@@ -202,7 +202,7 @@ adds `/gaze` and `/gaze-fix`, Replicator adds `/forge`,
 `/forge-status`, `/handoff`, `/inbox`, and `/org`.
 A full scaffold produces ~47 command files total.
 
-**Agent personas** (user-owned, 16 active agents):
+**Agent personas** (shipped Divisor personas tool-owned, other agents user-owned):
 ```
 .opencode/agents/
   cobalt-crush-dev.md     gaze-reporter.md

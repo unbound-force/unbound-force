@@ -1327,6 +1327,17 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- uf-init-update-divisor-personas: shipped Divisor personas
+  (`.opencode/agents/divisor-*.md`) are tool-owned: `uf init`
+  rewrites an outdated persona and reports it under "updated"
+  instead of hiding the staleness behind "skipped"; a current
+  persona stays "skipped" and a repo's own agent files are
+  never touched. The stale-model-pin advisory (`uf init` and
+  `uf doctor`) no longer warns for shipped personas -- they
+  refresh automatically -- and keeps covering user-owned
+  agents. (Spec:
+  openspec/changes/uf-init-update-divisor-personas/,
+  Fixes: #1617)
 - ci-pr-scope-via-ship: the `changes` jobs in `ci_local.yml` and
   `ci_checks.yml` now call jflowers/ship's reusable
   `pr-scope.yml` (pinned by SHA) instead of
