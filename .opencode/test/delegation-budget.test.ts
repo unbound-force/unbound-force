@@ -15,6 +15,7 @@ import {
   MAX_ANCESTRY_DEPTH,
   MAX_CONTINUATION_PROMPT_LENGTH,
   MAX_PROBE_SESSIONS,
+  PROBE_MESSAGE_WINDOWS,
   MAX_SYNTHETIC_WRAPPER_LENGTH,
   MIN_NESTED_BUDGET_MS,
   READ_ONLY_TOOLS,
@@ -1108,6 +1109,192 @@ describe("probeSubtreeActivity compaction accounting", () => {
     expect(registeredProbeCounters(probeRoot)?.compactionCount).toBe(1)
     unregisterProbeState(probeRoot)
     expect(registeredProbeCounters(probeRoot)).toBeUndefined()
+  })
+})
+
+describe("probeSubtreeActivity message windows (uf#1576)", () => {
+  const roots: string[] = []
+  const root = (id: string): string => {
+    roots.push(id)
+    return id
+  }
+
+  afterEach(() => {
+    for (const id of roots.splice(0)) {
+      unregisterProbeState(id)
+    }
+  })
+
+  /**
+   * A one-session client over a growing message history that honours
+   * the request's limit, as the host does, and records each limit.
+   */
+  function historyClient(): { client: Client; history: Record<string, unknown>[]; limits: number[] } {
+    const history: Record<string, unknown>[] = []
+    const limits: number[] = []
+    const session = {
+      messages: async (request: { query: { limit: number } }) => {
+        limits.push(request.query.limit)
+        return { data: history.slice(Math.max(0, history.length - request.query.limit)) }
+      },
+      children: async () => ({ data: [] }),
+    }
+    return { client: { session } as unknown as Client, history, limits }
+  }
+
+  const trigger = (id: string) => message(id, [{ id: `${id}-p`, type: "compaction" }], { role: "user" })
+  const summary = (id: string, parts = 1) =>
+    message(
+      id,
+      Array.from({ length: parts }, (_, i) => ({ id: `${id}-p${i}`, type: "text", text: "summary" })),
+      { role: "assistant", mode: "compaction", agent: "compaction" },
+    )
+  const continuation = (id: string) =>
+    message(id, [{ id: `${id}-p`, type: "text", text: "go on", metadata: { compaction_continue: true } }], { role: "user" })
+  const step = (id: string, tool: string, status = "completed") =>
+    message(id, [{ id: `${id}-t`, type: "tool", tool, state: { status } }], { role: "assistant" })
+
+  it("sees non-read work that finished between samples", async () => {
+    const probeRoot = root("w-between")
+    const fake = historyClient()
+    const probe = () => probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history.push(step("a1", "read"))
+    await probe()
+    // Between samples: a compaction, an edit, and then more reading.
+    // The latest message is a read, yet the window shows the edit.
+    fake.history.push(trigger("c1"), summary("s1"), continuation("k1"), step("a2", "edit"), step("a3", "read"))
+    const sample = await probe()
+    expect(sample?.maxSessionCompactionsSinceProgress).toBe(0)
+    expect(sample?.compactionCount).toBe(1)
+    expect(sample?.nonReadProgressCount).toBe(1)
+    // Previous message a1 was 6 back: windows of 1, 4, then 16.
+    expect(fake.limits).toEqual([1, 1, 4, 16])
+  })
+
+  it("reads only the latest message while it is still the previous sample's", async () => {
+    const probeRoot = root("w-same")
+    const fake = historyClient()
+    fake.history.push(step("a1", "read"), step("a2", "bash", "running"))
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history[1] = step("a2", "bash")
+    const sample = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(fake.limits).toEqual([1, 1])
+    // The bash completed inside the re-observed message: counted once.
+    expect(sample?.nonReadProgressCount).toBe(1)
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(registeredProbeCounters(probeRoot)?.nonReadProgressCount).toBe(1)
+  })
+
+  it("counts one compaction once across its trigger, summary, and continuation", async () => {
+    const probeRoot = root("w-once")
+    const fake = historyClient()
+    const probe = () => probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history.push(step("a1", "read"))
+    await probe()
+    fake.history.push(trigger("c1"))
+    await probe()
+    // The summary grows while it streams: still the same compaction.
+    fake.history.push(summary("s1", 1))
+    await probe()
+    fake.history[fake.history.length - 1] = summary("s1", 3)
+    await probe()
+    fake.history.push(continuation("k1"))
+    const sample = await probe()
+    expect(sample?.compactionCount).toBe(1)
+    expect(sample?.maxSessionCompactionsSinceProgress).toBe(1)
+  })
+
+  it("still climbs one per compaction when only reads separate them", async () => {
+    const probeRoot = root("w-reads")
+    const fake = historyClient()
+    const probe = () => probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history.push(step("a0", "read"))
+    await probe()
+    for (const n of [1, 2, 3]) {
+      fake.history.push(trigger(`c${n}`), summary(`s${n}`), continuation(`k${n}`), step(`r${n}`, "read"), step(`f${n}`, "bash", "error"))
+      await probe()
+    }
+    expect(registeredProbeCounters(probeRoot)).toEqual({
+      maxSessionCompactionsSinceProgress: 3,
+      stormSessionID: probeRoot,
+      nonReadProgressCount: 0,
+      compactionCount: 3,
+    })
+  })
+
+  it("counts back-to-back compactions separately: the continuation closes each one", async () => {
+    const probeRoot = root("w-back-to-back")
+    const fake = historyClient()
+    fake.history.push(step("a0", "read"))
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    for (const n of [1, 2, 3]) {
+      fake.history.push(trigger(`c${n}`), summary(`s${n}`), continuation(`k${n}`))
+    }
+    const sample = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(sample?.compactionCount).toBe(3)
+    expect(sample?.maxSessionCompactionsSinceProgress).toBe(3)
+  })
+
+  it("recognises a continuation prompt by its text when the part carries no flag", async () => {
+    const probeRoot = root("w-text-continuation")
+    const fake = historyClient()
+    const prompt = (id: string) =>
+      message(
+        id,
+        [{ id: `${id}-p`, type: "text", text: "Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed." }],
+        { role: "user" },
+      )
+    fake.history.push(step("a0", "read"))
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history.push(trigger("c1"), summary("s1"), prompt("k1"), trigger("c2"), summary("s2"), prompt("k2"))
+    const sample = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(sample?.compactionCount).toBe(2)
+  })
+
+  it("stops widening at the last window and counts what it shows", async () => {
+    const probeRoot = root("w-cap")
+    const fake = historyClient()
+    fake.history.push(step("a0", "read"))
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    const widest = PROBE_MESSAGE_WINDOWS[PROBE_MESSAGE_WINDOWS.length - 1]
+    for (let n = 0; n < widest; n++) {
+      fake.history.push(step(`r${n}`, "read"))
+    }
+    fake.history.push(trigger("c1"), summary("s1"), continuation("k1"))
+    const sample = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(fake.limits).toEqual([1, ...PROBE_MESSAGE_WINDOWS])
+    expect(sample?.compactionCount).toBe(1)
+    expect(sample?.maxSessionCompactionsSinceProgress).toBe(1)
+  })
+
+  it("returns null when a widening request returns no data", async () => {
+    const probeRoot = root("w-null")
+    let calls = 0
+    const client = {
+      session: {
+        messages: async () => {
+          calls += 1
+          return calls === 3 ? { data: undefined } : { data: [step(`a${calls}`, "read")] }
+        },
+        children: async () => ({ data: [] }),
+      },
+    } as unknown as Client
+    await probeSubtreeActivity(client, probeRoot, DIRECTORY, signal)
+    // a2 is new, its window of 1 is full, so the probe widens; the
+    // widening request fails and the probe reports nothing.
+    expect(await probeSubtreeActivity(client, probeRoot, DIRECTORY, signal)).toBeNull()
+  })
+
+  it("identifies a completed part without an id by its message and position", async () => {
+    const probeRoot = root("w-no-part-id")
+    const fake = historyClient()
+    fake.history.push(trigger("c1"))
+    await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    fake.history.push(message("e1", [{ type: "tool", tool: "edit", state: { status: "completed" } }]))
+    const first = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(first?.maxSessionCompactionsSinceProgress).toBe(0)
+    const again = await probeSubtreeActivity(fake.client, probeRoot, DIRECTORY, signal)
+    expect(again?.nonReadProgressCount).toBe(1)
   })
 })
 

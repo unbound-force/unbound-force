@@ -1831,6 +1831,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   whose question cites no other iteration's correlation id; it then
   counts as a plain APPROVE. No covering decision, REQUEST CHANGES
   and plain APPROVE behave as before (#1578).
+- storm-progress-between-samples: the compaction-storm detector no
+  longer aborts delegated children that work between compactions
+  (#1576). Each probe reads every message since its previous
+  sample (windows of 1, 4, 16, 64, widened only when the latest
+  message changed), counts each compaction once however many
+  marker messages it spans (the continuation prompt closes it),
+  and counts any completed non-read tool part in those messages
+  as progress. A child that compacts with only reads or failed
+  calls in between still climbs one per compaction, and
+  `storm_threshold` keeps its meaning. The storm replay test now
+  pins 0/30 aborting phases at threshold 3 for all three recorded
+  children, plus two synthetic storms that abort in 30/30.
 - fix-finale-timeout: `/uf.run-pipeline-plan` now gives the
   `/uf.finale` delegation a 25-minute wall clock
   (`timeout: 1500000`, was 10 minutes), enough for finale's

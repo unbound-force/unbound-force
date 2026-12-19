@@ -113,12 +113,16 @@ function scriptClient(options: ScriptOptions) {
       return { data: true }
     },
     children: async () => ({ data: [] }),
-    messages: async () => {
+    // A probe reads the latest message (limit 1) first; a wider window
+    // re-reads the same instant, so only limit-1 reads advance the script.
+    messages: async (request: { query?: { limit?: number } }) => {
       calls.probes++
       if (options.failMessagesFromCall !== undefined && calls.probes >= options.failMessagesFromCall) {
         return { data: undefined }
       }
-      index = Math.min(index + 1, options.script.length - 1)
+      if ((request.query?.limit ?? 1) === 1) {
+        index = Math.min(index + 1, options.script.length - 1)
+      }
       return { data: [options.script[index]] }
     },
   }
@@ -183,9 +187,14 @@ function treeScriptClient(options: TreeScriptOptions) {
       const ids = options.sessions[request.path.id]?.children ?? []
       return { data: ids.map((id, index) => ({ id, time: { created: index } })) }
     },
-    messages: async (request: { path: { id: string } }) => {
-      calls.probed.push(request.path.id)
+    // As in scriptClient, only a probe's limit-1 read advances a script;
+    // a wider window re-reads the same instant.
+    messages: async (request: { path: { id: string }; query?: { limit?: number } }) => {
       const script = options.sessions[request.path.id]?.script
+      if ((request.query?.limit ?? 1) !== 1) {
+        return { data: script === undefined || script.length === 0 ? [] : [script[indices.get(request.path.id) ?? 0]] }
+      }
+      calls.probed.push(request.path.id)
       if (script === undefined || script.length === 0) {
         return { data: [] }
       }
