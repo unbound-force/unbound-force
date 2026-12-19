@@ -1822,6 +1822,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
 
 ### Fixed
+- discharged-advisory-resume: a resumed `/uf.unleash` no longer
+  sends a run back to spec review, or re-asks the human, about an
+  APPROVE WITH ADVISORIES result the human already accepted.
+  `uf_unleash_detect_resume` and `relay_spec_review_gate` treat the
+  escalation as discharged when the state's `human_decision_ref`
+  names a recorded decision made at or after the latest iteration,
+  whose question cites no other iteration's correlation id; it then
+  counts as a plain APPROVE. No covering decision, REQUEST CHANGES
+  and plain APPROVE behave as before (#1578).
 - fix-finale-timeout: `/uf.run-pipeline-plan` now gives the
   `/uf.finale` delegation a 25-minute wall clock
   (`timeout: 1500000`, was 10 minutes), enough for finale's
