@@ -1027,6 +1027,9 @@ const staleAgentModelPinsName = "stale model pins"
 // the uf init warning reaches through
 // scaffold.FindStaleAgentModelPins — rather than reimplementing the
 // glob, parse, and compare logic, so the two surfaces cannot drift.
+// The scan covers only user-owned agent files: shipped Divisor
+// personas are tool-owned (SC-FR-020) and excluded by the shared
+// core, so the advisory never names a file uf init itself refreshes.
 // Deployed-file reads route through the doctor ReadFile seam (the
 // injection every other content-reading check honors); the template
 // side still compares against the scaffold's embedded template set,

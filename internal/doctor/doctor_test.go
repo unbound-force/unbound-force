@@ -757,6 +757,10 @@ func TestCheckScaffoldedFiles_LegacyCommandDir(t *testing.T) {
 // These tests pin the doctor surface of the advisory wired into
 // checkScaffoldedFiles: severity, name, message rendering,
 // InstallHint, group membership, and exit-code neutrality. The
+// advisory covers only user-owned agent files: shipped Divisor
+// personas are tool-owned (SC-FR-020) and excluded by the shared
+// core — pinned here by
+// TestCheckStaleAgentModelPins_ExcludesShippedPersonas. The
 // detection helper (scaffold.FindStaleAgentModelPins) and the shared
 // sanitizer (scaffold.SanitizePinnedModel) are pinned by the scaffold
 // suite in internal/scaffold/agent_model_pins_test.go and are
@@ -829,10 +833,11 @@ func TestCheckStaleAgentModelPins_StalePinWarns(t *testing.T) {
 // check as an absent optional tool.
 func TestCheckStaleAgentModelPins_NoStalePinsPasses(t *testing.T) {
 	dir := t.TempDir()
-	// divisor-guard.md matches an embedded template basename; with no
-	// model key in frontmatter there is no pin to compare.
-	createFile(t, dir, ".opencode/agents/divisor-guard.md",
-		"---\ndescription: \"Intent drift detector.\"\nmode: subagent\n---\n\n# Role\n")
+	// model-matrix-classifier.md is a user-owned embedded template
+	// basename (SC-FR-020); with no model key in frontmatter there is
+	// no pin to compare — the persona exclusion is not what passes.
+	createFile(t, dir, ".opencode/agents/model-matrix-classifier.md",
+		"---\ndescription: \"Model matrix classifier.\"\nmode: subagent\n---\n\n# Role\n")
 
 	opts := &Options{
 		TargetDir: dir,
@@ -890,6 +895,63 @@ func TestCheckStaleAgentModelPins_NonStalePinPasses(t *testing.T) {
 	if r.Message != "no stale pins" {
 		t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
 	}
+}
+
+// TestCheckStaleAgentModelPins_ExcludesShippedPersonas pins the
+// SC-FR-018 narrowing: shipped Divisor personas are tool-owned
+// (SC-FR-020) and excluded by the shared comparison core, so a
+// persona pin that the prior scope would have flagged produces no
+// warning — Pass on its own, and never named alongside a real
+// user-owned pin. uf doctor never runs the scaffold walk, so the
+// persona's stale pin is still on disk at check time; excluding it is
+// the advisory's own contract, not a side effect of a refresh.
+func TestCheckStaleAgentModelPins_ExcludesShippedPersonas(t *testing.T) {
+	t.Run("persona-only repo reports Pass", func(t *testing.T) {
+		dir := t.TempDir()
+		// Stale by the pre-narrowing definition: known embedded
+		// template basename, deployed model: pin, template that
+		// sets none.
+		createFile(t, dir, ".opencode/agents/divisor-curator.md",
+			"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
+
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+		}
+		r := checkStaleAgentModelPins(opts)
+		if r.Severity != Pass {
+			t.Errorf("advisory severity = %v, want Pass with the shipped persona excluded", r.Severity)
+		}
+		if r.Message != "no stale pins" {
+			t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
+		}
+	})
+
+	t.Run("persona is not named alongside a user-owned pin", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/agents/divisor-curator.md",
+			"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
+		// Control: the identical staleness in a user-owned agent
+		// still warns, so the persona's absence from the message is
+		// the exclusion, not a wiring bug that skipped everything.
+		createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+			"---\nmodel: provider/user-owned-model@default\n---\n\n# Role\n")
+
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+		}
+		r := checkStaleAgentModelPins(opts)
+		if r.Severity != Warn {
+			t.Errorf("advisory severity = %v, want Warn for the user-owned pin", r.Severity)
+		}
+		if !strings.Contains(r.Message, "cobalt-crush-dev.md: provider/user-owned-model@default") {
+			t.Errorf("advisory message = %q, want it to name the user-owned file and pinned model", r.Message)
+		}
+		if strings.Contains(r.Message, "divisor-curator.md") {
+			t.Errorf("advisory message = %q, must not name the excluded shipped persona", r.Message)
+		}
+	})
 }
 
 // opencodeGitignoreCheckName is the CheckResult name the .opencode/.gitignore
@@ -1341,7 +1403,10 @@ func TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel(t *testing.T) {
 	content := "---\n" +
 		"model: \"evil\\nmodel\\u001b[2J" + strings.Repeat("x", 220) + "\"\n" +
 		"---\n\n# Role\n"
-	createFile(t, dir, ".opencode/agents/divisor-adversary.md", content)
+	// constitution-check.md stays user-owned (SC-FR-020), so the
+	// hostile pin reaches the advisory the persona exclusion would
+	// otherwise block.
+	createFile(t, dir, ".opencode/agents/constitution-check.md", content)
 
 	opts := &Options{
 		TargetDir: dir,
@@ -1357,7 +1422,7 @@ func TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel(t *testing.T) {
 	// "evil model [2J" + 220 x runes, then truncation keeps the first
 	// sanitizedModelMaxRunes-1 content runes and appends the ellipsis.
 	collapsed := "evil model [2J"
-	want := "divisor-adversary.md: " + collapsed +
+	want := "constitution-check.md: " + collapsed +
 		strings.Repeat("x", sanitizedModelMaxRunes-len([]rune(collapsed))-1) + "…"
 	if !strings.Contains(r.Message, want) {
 		t.Errorf("advisory message = %q, want the collapsed, truncated entry %q", r.Message, want)

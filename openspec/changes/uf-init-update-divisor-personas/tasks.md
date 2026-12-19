@@ -12,7 +12,7 @@
 
 ## 1. Ownership reclassification (SC-FR-020)
 
-- [ ] 1.1 Make shipped Divisor personas tool-owned in
+- [x] 1.1 Make shipped Divisor personas tool-owned in
       `internal/scaffold/scaffold.go`: in `isToolOwned`,
       return `true` for `opencode/agents/divisor-*`
       embedded asset paths; fix the function's comment
@@ -21,7 +21,7 @@
       a non-persona-agent-false case; keep `isDivisorAsset`
       unchanged (it governs `--divisor` filtering, not
       ownership).
-- [ ] 1.2 Cover the scaffold walk contract for the three
+- [x] 1.2 Cover the scaffold walk contract for the three
       done-when cases in `internal/scaffold/scaffold_test.go`
       (extend `TestRun_OverwriteOnDiff_ToolOwned` or add
       a dedicated test): outdated shipped persona is
@@ -31,7 +31,7 @@
 
 ## 2. Stale-model-pin advisory narrowing (SC-FR-017/018)
 
-- [ ] 2.1 Narrow `internal/scaffold/agent_model_pins.go`
+- [x] 2.1 Narrow `internal/scaffold/agent_model_pins.go`
       (and the `uf doctor` check that reuses it) to
       exclude shipped Divisor personas
       (`opencode/agents/divisor-*.md`) from the
@@ -43,15 +43,15 @@
 
 ## 3. Verification
 
-- [ ] 3.1 Run `go vet ./...` and `go test -race -count=1
+- [x] 3.1 Run `go vet ./...` and `go test -race -count=1
       ./internal/scaffold/...` and
       `go test -race -count=1 ./internal/doctor/...` and
       confirm pass (or `make check` local CI guard).
-- [ ] 3.2 Spot-check: temp repo with a stale
+- [x] 3.2 Spot-check: temp repo with a stale
       `divisor-curator.md` rewrites on `uf init` and
       reports "updated"; a current persona reports
       "skipped"; a custom agent file is untouched.
-- [ ] 3.3 Verify constitution alignment: the change is a
+- [x] 3.3 Verify constitution alignment: the change is a
       deterministic predicate in a tool with tests,
       adds no new dependency, network, or runtime
       coupling, and preserves the observable

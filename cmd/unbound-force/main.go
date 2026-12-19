@@ -160,10 +160,12 @@ OpenCode commands and agents, Divisor review personas and
 convention packs, and OpenSpec schema files needed for both
 strategic and tactical specification workflows.
 
-User-owned files (templates, scripts, agents, config) are
-skipped if they already exist. Tool-owned files (speckit
-commands, OpenSpec schema, convention packs) are updated if
-their content has changed.
+User-owned files (templates, scripts, config, and agent
+files other than shipped Divisor personas) are skipped if
+they already exist. Tool-owned files (speckit commands,
+OpenSpec schema, convention packs, shipped Divisor personas
+opencode/agents/divisor-*.md) are updated if their content
+has changed.
 
 Use --divisor to deploy only The Divisor review agents,
 the /uf.review-council command, and convention packs.

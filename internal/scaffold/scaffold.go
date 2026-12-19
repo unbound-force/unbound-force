@@ -714,9 +714,12 @@ func warnStaleCommandRefs(w io.Writer, targetDir string) {
 // isToolOwned returns true if the file is maintained by the
 // unbound tool and should be overwritten when content differs.
 // Tool-owned files: all OpenCode commands, OpenSpec schema
-// files, and canonical convention packs (but NOT custom packs).
-// Agent files (including Divisor personas) are user-owned and
-// fall through to the default return false.
+// files, shipped Divisor personas, and canonical convention
+// packs (but NOT custom packs). Agent files split into two
+// ownership classes: shipped Divisor personas
+// (opencode/agents/divisor-*) are tool-owned; every other
+// agent file is user-owned and falls through to the default
+// return false.
 func isToolOwned(relPath string) bool {
 	if strings.HasPrefix(relPath, "openspec/schemas/") {
 		return true
@@ -729,6 +732,15 @@ func isToolOwned(relPath string) bool {
 	}
 	// Skill files are tool-owned (maintained by unbound init).
 	if strings.HasPrefix(relPath, "opencode/skills/") {
+		return true
+	}
+	// Shipped Divisor personas are tool-owned (SC-FR-020): the
+	// prefix match covers the nine shipped personas and any
+	// future persona under the same prefix. The scaffold walk
+	// calls this predicate only with embedded asset paths, so a
+	// repo's own agent files never reach this branch; other
+	// agent files remain user-owned.
+	if strings.HasPrefix(relPath, "opencode/agents/divisor-") {
 		return true
 	}
 	if relPath == pluginManifestAsset {

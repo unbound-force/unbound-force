@@ -4824,6 +4824,304 @@ func TestRun_OverwriteOnDiff_SkipsIdentical(t *testing.T) {
 	}
 }
 
+// TestSCFR020_DivisorPersonaWalkDispositions pins the scaffold walk
+// contract for shipped Divisor personas (SC-FR-020): a deployed persona
+// whose content differs from the embedded asset is rewritten and listed
+// under "updated"; a byte-identical persona is listed under "skipped"
+// and left unchanged; a repo's own agent file with no matching embedded
+// asset is never visited by the walk, so it is never evaluated as
+// tool-owned and never created, overwritten, or deleted. The first run
+// also covers the remaining disposition: a tool-owned persona absent
+// from disk is listed under "created". Each disposition is pinned in
+// its own subtest so a single contract breach reports and fails in
+// isolation.
+func TestSCFR020_DivisorPersonaWalkDispositions(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// First run deploys the embedded assets, including the nine
+	// shipped personas.
+	first, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("first Run() error: %v", err)
+	}
+
+	const curatorRel = ".opencode/agents/divisor-curator.md"
+	const guardRel = ".opencode/agents/divisor-guard.md"
+	const customRel = ".opencode/agents/my-custom-agent.md"
+
+	curatorPath := filepath.Join(dir, ".opencode", "agents", "divisor-curator.md")
+	currentCurator, err := os.ReadFile(curatorPath)
+	if err != nil {
+		t.Fatalf("read deployed curator persona: %v", err)
+	}
+
+	// The guard persona stays untouched; it is byte-identical to the
+	// embedded asset (after marker insertion) and stands in for the
+	// current-persona scenario.
+	guardPath := filepath.Join(dir, ".opencode", "agents", "divisor-guard.md")
+	currentGuard, err := os.ReadFile(guardPath)
+	if err != nil {
+		t.Fatalf("read deployed guard persona: %v", err)
+	}
+
+	// Outdated persona: swap the detected-repo target for the
+	// hard-coded website target, mirroring the pre-cfd5b68c content
+	// the spec scenario names. Any differing content exercises the
+	// update path; this variant keeps the stale file realistic.
+	staleCurator := bytes.ReplaceAll(currentCurator,
+		[]byte("--repo <detected-repo>"),
+		[]byte("--repo unbound-force/website"))
+	if bytes.Equal(staleCurator, currentCurator) {
+		t.Fatal("stale curator variant is identical to the deployed content; the embedded asset no longer carries the detected-repo target")
+	}
+	if err := os.WriteFile(curatorPath, staleCurator, 0o644); err != nil {
+		t.Fatalf("write stale curator persona: %v", err)
+	}
+
+	// Non-shipped agent file with no matching embedded asset.
+	customContent := "# My custom agent\n\nArbitrary user-owned content.\n"
+	customPath := filepath.Join(dir, ".opencode", "agents", "my-custom-agent.md")
+	if err := os.WriteFile(customPath, []byte(customContent), 0o644); err != nil {
+		t.Fatalf("write custom agent: %v", err)
+	}
+
+	// Re-run without --force.
+	buf.Reset()
+	second, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("second Run() error: %v", err)
+	}
+
+	t.Run("absent persona is created", func(t *testing.T) {
+		foundCuratorCreate := false
+		for _, f := range first.Created {
+			if f == curatorRel {
+				foundCuratorCreate = true
+				break
+			}
+		}
+		if !foundCuratorCreate {
+			t.Errorf("expected %s in first-run Created list, got Created=%v", curatorRel, first.Created)
+		}
+	})
+
+	t.Run("outdated persona is updated", func(t *testing.T) {
+		// Overwritten and listed under "updated", never "skipped".
+		foundCuratorUpdate := false
+		for _, f := range second.Updated {
+			if f == curatorRel {
+				foundCuratorUpdate = true
+				break
+			}
+		}
+		if !foundCuratorUpdate {
+			t.Errorf("expected %s in Updated list, got Updated=%v", curatorRel, second.Updated)
+		}
+		for _, f := range second.Skipped {
+			if f == curatorRel {
+				t.Errorf("%s must not be listed as Skipped when its content differs from the embedded asset", curatorRel)
+				break
+			}
+		}
+
+		// The rewrite must produce exactly the bytes the walk computes
+		// from the embedded asset: content plus the version marker
+		// inserted after frontmatter.
+		embeddedCurator, err := assetContent("opencode/agents/divisor-curator.md")
+		if err != nil {
+			t.Fatalf("read embedded divisor-curator.md: %v", err)
+		}
+		wantCurator := insertMarkerAfterFrontmatter(embeddedCurator, versionMarker("1.0.0", ".md"))
+		restoredCurator, err := os.ReadFile(curatorPath)
+		if err != nil {
+			t.Fatalf("read rewritten curator persona: %v", err)
+		}
+		if !bytes.Equal(restoredCurator, wantCurator) {
+			t.Errorf("curator persona was not rewritten to the embedded content: got %d bytes, want %d bytes",
+				len(restoredCurator), len(wantCurator))
+		}
+	})
+
+	t.Run("current persona is skipped", func(t *testing.T) {
+		// Listed under "skipped", never "updated", and its bytes are
+		// unchanged.
+		foundGuardSkip := false
+		for _, f := range second.Skipped {
+			if f == guardRel {
+				foundGuardSkip = true
+				break
+			}
+		}
+		if !foundGuardSkip {
+			t.Errorf("expected %s in Skipped list, got Skipped=%v", guardRel, second.Skipped)
+		}
+		for _, f := range second.Updated {
+			if f == guardRel {
+				t.Errorf("%s must not be listed as Updated when its content is identical to the embedded asset", guardRel)
+				break
+			}
+		}
+		afterGuard, err := os.ReadFile(guardPath)
+		if err != nil {
+			t.Fatalf("read guard persona after re-run: %v", err)
+		}
+		if !bytes.Equal(afterGuard, currentGuard) {
+			t.Error("current persona content changed on an identical re-run")
+		}
+	})
+
+	t.Run("non-shipped agent is untouched", func(t *testing.T) {
+		// The walk visits only embedded asset paths, so the file must
+		// not appear in any disposition and must survive the run
+		// byte-for-byte.
+		dispositions := []struct {
+			name string
+			list []string
+		}{
+			{"Created", second.Created},
+			{"Skipped", second.Skipped},
+			{"Updated", second.Updated},
+			{"Overwritten", second.Overwritten},
+		}
+		for _, d := range dispositions {
+			for _, f := range d.list {
+				if f == customRel {
+					t.Errorf("non-shipped agent %s must never appear in the %s disposition", customRel, d.name)
+				}
+			}
+		}
+		afterCustom, err := os.ReadFile(customPath)
+		if err != nil {
+			t.Fatalf("read custom agent after re-run: %v", err)
+		}
+		if string(afterCustom) != customContent {
+			t.Errorf("custom agent content changed; got %q, want %q", string(afterCustom), customContent)
+		}
+	})
+}
+
+// TestSCFR020_DivisorOnlyRefreshesOutdatedPersona pins the SC-FR-020
+// outdated-persona refresh through the --divisor (DivisorOnly)
+// deployment mode. The mode filter (isDivisorAsset) runs upstream of
+// the shared isToolOwned disposition branch, so a --divisor re-run
+// against a stale persona must refresh it exactly like the full walk
+// does. The DivisorOnly subset tests pin only the Created disposition
+// against fresh directories; this test closes that gap so a
+// mode-specific regression in persona refresh cannot pass the suite.
+func TestSCFR020_DivisorOnlyRefreshesOutdatedPersona(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// First --divisor run deploys the nine shipped personas.
+	_, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir:   dir,
+		DivisorOnly: true,
+		Version:     "1.0.0",
+		Stdout:      &buf,
+	})
+	if err != nil {
+		t.Fatalf("first Run() error: %v", err)
+	}
+
+	const curatorRel = ".opencode/agents/divisor-curator.md"
+	const guardRel = ".opencode/agents/divisor-guard.md"
+
+	curatorPath := filepath.Join(dir, ".opencode", "agents", "divisor-curator.md")
+	currentCurator, err := os.ReadFile(curatorPath)
+	if err != nil {
+		t.Fatalf("read deployed curator persona: %v", err)
+	}
+
+	// Outdated persona: swap the detected-repo target for the
+	// hard-coded website target, mirroring the pre-cfd5b68c content
+	// the spec scenario names. Any differing content exercises the
+	// update path; this variant keeps the stale file realistic.
+	staleCurator := bytes.ReplaceAll(currentCurator,
+		[]byte("--repo <detected-repo>"),
+		[]byte("--repo unbound-force/website"))
+	if bytes.Equal(staleCurator, currentCurator) {
+		t.Fatal("stale curator variant is identical to the deployed content; the embedded asset no longer carries the detected-repo target")
+	}
+	if err := os.WriteFile(curatorPath, staleCurator, 0o644); err != nil {
+		t.Fatalf("write stale curator persona: %v", err)
+	}
+
+	// Re-run --divisor without --force.
+	buf.Reset()
+	second, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir:   dir,
+		DivisorOnly: true,
+		Version:     "1.0.0",
+		Stdout:      &buf,
+	})
+	if err != nil {
+		t.Fatalf("second Run() error: %v", err)
+	}
+
+	t.Run("outdated persona is updated", func(t *testing.T) {
+		// Overwritten and listed under "updated", never "skipped".
+		foundCuratorUpdate := false
+		for _, f := range second.Updated {
+			if f == curatorRel {
+				foundCuratorUpdate = true
+				break
+			}
+		}
+		if !foundCuratorUpdate {
+			t.Errorf("expected %s in Updated list, got Updated=%v", curatorRel, second.Updated)
+		}
+		for _, f := range second.Skipped {
+			if f == curatorRel {
+				t.Errorf("%s must not be listed as Skipped when its content differs from the embedded asset", curatorRel)
+				break
+			}
+		}
+
+		// The rewrite must produce exactly the bytes the walk computes
+		// from the embedded asset: content plus the version marker
+		// inserted after frontmatter.
+		embeddedCurator, err := assetContent("opencode/agents/divisor-curator.md")
+		if err != nil {
+			t.Fatalf("read embedded divisor-curator.md: %v", err)
+		}
+		wantCurator := insertMarkerAfterFrontmatter(embeddedCurator, versionMarker("1.0.0", ".md"))
+		restoredCurator, err := os.ReadFile(curatorPath)
+		if err != nil {
+			t.Fatalf("read rewritten curator persona: %v", err)
+		}
+		if !bytes.Equal(restoredCurator, wantCurator) {
+			t.Errorf("curator persona was not rewritten to the embedded content: got %d bytes, want %d bytes",
+				len(restoredCurator), len(wantCurator))
+		}
+	})
+
+	t.Run("current persona is skipped", func(t *testing.T) {
+		// A byte-identical persona must take the complementary
+		// Skipped disposition through the same entry point; without
+		// this, a mode regression that rewrote every persona would
+		// still pass.
+		foundGuardSkip := false
+		for _, f := range second.Skipped {
+			if f == guardRel {
+				foundGuardSkip = true
+				break
+			}
+		}
+		if !foundGuardSkip {
+			t.Errorf("expected %s in Skipped list, got Skipped=%v", guardRel, second.Skipped)
+		}
+	})
+}
+
 func TestIsToolOwned(t *testing.T) {
 	tests := []struct {
 		path     string
@@ -4909,12 +5207,17 @@ func TestIsToolOwned(t *testing.T) {
 		{"opencode/uf/packs/ci-custom.md", false},
 		// User-owned: convention packs (custom) — meta-prompt
 		{"opencode/uf/packs/meta-prompt-custom.md", false},
-		// User-owned: agents (including Divisor personas and Cobalt-Crush)
-		{"opencode/agents/divisor-guard.md", false},
-		{"opencode/agents/divisor-architect.md", false},
+		// Tool-owned: shipped Divisor personas (SC-FR-020) — the
+		// prefix match covers the nine shipped personas and any
+		// future persona under the same prefix
+		{"opencode/agents/divisor-guard.md", true},
+		{"opencode/agents/divisor-architect.md", true},
+		{"opencode/agents/divisor-curator.md", true},
+		// User-owned: non-persona agent files
 		{"opencode/agents/cobalt-crush-dev.md", false},
-		// User-owned: model-matrix classifier subagent (agent files are
-		// user-owned; deleting or editing it degrades gracefully)
+		// User-owned: model-matrix classifier subagent (non-persona
+		// agent files are user-owned; deleting or editing it degrades
+		// gracefully)
 		{"opencode/agents/model-matrix-classifier.md", false},
 		// User-owned: other
 		{"opencode/agents/constitution-check.md", false},
