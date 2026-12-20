@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:45:58Z
+compiled_at: 2026-12-20T20:30:57Z
 compiled_by: dewey-distill-auto
 sources:
   - issue-triage-20261011T232450-jay-flowers
@@ -95,6 +95,38 @@ sources:
   - issue-triage-20261101T232106-jay-flowers
   - issue-triage-20261101T232109-jay-flowers
   - issue-triage-20261101T233338-jay-flowers
+  - issue-triage-20261102T001504-jay-flowers
+  - issue-triage-20261102T001505-jay-flowers
+  - issue-triage-20261102T001507-jay-flowers
+  - issue-triage-20261102T002920-jay-flowers
+  - issue-triage-20261102T002923-jay-flowers
+  - issue-triage-20261102T002940-jay-flowers
+  - issue-triage-20261102T002942-jay-flowers
+  - issue-triage-20261102T002945-jay-flowers
+  - issue-triage-20261102T003334-jay-flowers
+  - issue-triage-20261102T003358-jay-flowers
+  - issue-triage-20261102T004301-jay-flowers
+  - issue-triage-20261102T005713-jay-flowers
+  - issue-triage-20261102T005715-jay-flowers
+  - issue-triage-20261102T005727-jay-flowers
+  - issue-triage-20261102T005731-jay-flowers
+  - issue-triage-20261102T005734-jay-flowers
+  - issue-triage-20261102T010036-jay-flowers
+  - issue-triage-20261102T010038-jay-flowers
+  - issue-triage-20261102T010040-jay-flowers
+  - issue-triage-20261102T010042-jay-flowers
+  - issue-triage-20261102T011832-jay-flowers
+  - issue-triage-20261102T011859-jay-flowers
+  - issue-triage-20261102T013052-jay-flowers
+  - issue-triage-20261102T014737-jay-flowers
+  - issue-triage-20261102T023802-jay-flowers
+  - issue-triage-20261102T033628-jay-flowers
+  - issue-triage-20261102T035444-jay-flowers
+  - issue-triage-20261102T035454-jay-flowers
+  - issue-triage-20261102T043641-jay-flowers
+  - issue-triage-20261102T043837-jay-flowers
+  - issue-triage-20261102T043838-jay-flowers
+  - issue-triage-20261102T043843-jay-flowers
 topic: issue-triage
 synthesis_model: gpt-6.2-sol
 ---
@@ -123,9 +155,39 @@ Distinguish an absent artifact from an invalid citation: #869 remained VALID as 
 
 When the delivering artifacts are absent locally, search indexed tracker content for the PR and compare its stated contract against the follow-up; an open PR can explain the missing files, and a stale index makes a search miss weak evidence of nonexistence. [issue-triage-20261101T222243-jay-flowers] A deferred integration is VALID / enhancement when it names the parent acceptance criterion, the delivering design's deferral, and a machine-checkable contract; for PR #582 and parent #514, that contract is `uf gate --phase <phase> --format json`, exit codes 0/1/2, JSON on stdout, and errors on stderr. [issue-triage-20261101T222245-jay-flowers] A documented coverage percentage cannot fail a regression, and an optional rider is not tracking; give a coverage ratchet its own issue and spec-governed approval path. [issue-triage-20261101T222245-jay-flowers]
 
+An open-issue search misses in-flight implementation: before finalizing a VALID enhancement verdict, search the knowledge graph for PRs that say `Closes #N` or `Fixes #N`, and cite any implementing PR rather than recommending fresh spec work. [issue-triage-20261102T043641-jay-flowers] An indexed PR corroborates the gap but does not establish live merge or closure state; a merged PR with a closing keyword closes the issue, while a closed-unmerged PR leaves the issue as the live tracker. [issue-triage-20261102T043641-jay-flowers]
+
 For determinism debt deferred as a Non-Goal, verify that the proposal names the mechanical prose steps and the tracker, that the steps remain in the command, and that shipped tool factories provide a tested extraction precedent. [issue-triage-20261101T225419-jay-flowers] Tracker #842 is VALID / enhancement / objective without a split because its extractions share one command, its byte-identical scaffold mirror, one plugin, and one test suite. [issue-triage-20261101T225419-jay-flowers]
 
 For audit-filed issues, use the stated fix shape as the scope and split adjacent gaps mentioned only in the body into separately tracked issues. [issue-triage-20261101T233338-jay-flowers] In #825, the Website checklist correction and label standardization were in scope, but the lack of an enforcing checklist to carry learnings into new changes would lose GitHub tracking at closure. [issue-triage-20261101T233338-jay-flowers]
+
+### Recheck the Premise and Classify the Request
+
+Verify an advisory's fix locus, regression tests, and requirement or PR references before routing new work: #771 was filed after iteration 2, but PR #776's iteration 3 already delivered the persisted-flag gate, restore-on-failure path, and `dispatch-recovery.test.ts` coverage, so the tracker needed closure or a quick verification rather than another fix. [issue-triage-20261102T011832-jay-flowers] Likewise, grep for the structure an epic child proposes to change and check whether a sibling phase delivered the goal by another mechanism: #662's inline prompt was already gone after #680 moved prompt assembly to `dispatch_review_runs` and dispatched children began reading their own agent definitions. [issue-triage-20261102T033628-jay-flowers]
+
+Re-derive a duplication-removal inventory by searching for the duplicated symbol in the current tree; #769's CS-004 violation remained valid even though two listed suites had moved to `helpers/bun-runtime.ts` and the unlisted `read-diff-chunk.test.ts` had gained a local copy. [issue-triage-20261102T011859-jay-flowers] When a fix excludes a sibling artifact, verify the rationale against every criterion in the defect class: the absence of proposals-array references in `speckit-testreview` did not establish that it respected the counts-only `dispatch_review_runs` return or placed `consolidate_dispatch` retrieval correctly, so #756 tracked the unaudited criteria. [issue-triage-20261102T013052-jay-flowers]
+
+A predecessor spec issue and a follow-up implementing one of its tasks are not duplicates: #754 owned the spec artifacts, while #755 owned the implementation of design D4 task 5.4. [issue-triage-20261102T014737-jay-flowers]
+
+An RFC is VALID / enhancement when it explains which options were ruled out and why, grounds its recommendation in verifiable evidence, and makes intent, scope, and expected outcome clear; the seven open questions in #645 belonged in RFC discussion and spec clarification, not in a NEEDS-CLARIFICATION verdict. [issue-triage-20261102T035444-jay-flowers]
+
+Check the convention packs before calling a request subjective: #637 implements the policy in `.opencode/uf/packs/severity.md` by auto-fixing LOW/MEDIUM findings and reporting HIGH/CRITICAL findings unless a human explicitly consents to the suggested fix for that finding. [issue-triage-20261102T035454-jay-flowers] Adding a mode that follows an existing policy is objectively grounded; changing severity boundaries, auto-fix eligibility, or iteration limits is a gate modification requiring explicit human authorization. [issue-triage-20261102T035454-jay-flowers]
+
+### Phased Migrations and Umbrella Trackers
+
+Treat an explicit “Umbrella: #N” header as lineage, not duplication: verify the parent exists and that the child owns a bounded phase while the umbrella owns cross-phase coordination and gate decisions. [issue-triage-20261102T002920-jay-flowers, issue-triage-20261102T002923-jay-flowers, issue-triage-20261102T002945-jay-flowers] Check the linkage in both directions, as with #801 and #797; if the child's header is missing, inspect the candidate parent's phase checklist before calling the child a duplicate. [issue-triage-20261102T003358-jay-flowers] When triaging the umbrella itself, check its own checklist for search hits such as #802 and #805, confirm the referenced trackers exist and are open, and leave the split recommendation null if the phases already have dedicated trackers. [issue-triage-20261102T005731-jay-flowers, issue-triage-20261102T005734-jay-flowers] Check how the umbrella reconciles any predecessor's tracking decisions rather than mistaking supersession for duplicate reporting. [issue-triage-20261102T005731-jay-flowers]
+
+Compare the target repository, phase, and deliverable before judging overlapping titles or labels: Phase 3 trackers #802, #803, #804, and #805 under #797 cover separate repositories. [issue-triage-20261102T003334-jay-flowers] Even in the same phase and repository, separate checklist entries and distinct completion criteria can establish complementary work: #714 owns the dual-version plugin port and manual validation plan, while #800 owns continuous verification in CI. [issue-triage-20261102T005713-jay-flowers, issue-triage-20261102T005715-jay-flowers] The shared migration label likewise does not make #799 a duplicate of #797 or #798: #799 owns the governance artifact that supersedes #714 decision 4 and records the spike findings from #798. [issue-triage-20261102T005727-jay-flowers]
+
+A phase tracker with a verified umbrella and phase, enumerated in-scope surfaces, explicit deferrals, the correct label, and a testable “Done when” supports a VALID / enhancement / objective verdict without clarification or another split. [issue-triage-20261102T002940-jay-flowers, issue-triage-20261102T002945-jay-flowers, issue-triage-20261102T003334-jay-flowers] For #805, the same committed tree working under both tool versions is a binary completion test, and documentation updates are expressly deferred to cutover. [issue-triage-20261102T002942-jay-flowers] Preserve phase-specific exit evidence on the child issue, such as the dogfood gate status, rather than collapsing it into the umbrella. [issue-triage-20261102T002923-jay-flowers] For centrally filed trackers, name the execution repository explicitly wherever “this repo” would be ambiguous: #803 is filed in the umbrella repository but targets gaze's config-only surface. [issue-triage-20261102T004301-jay-flowers]
+
+Split work with different completion horizons: #807 can close when the cutover gate, config conversion, default flip, release tag, and support-branch cut are complete. [issue-triage-20261102T001505-jay-flowers, issue-triage-20261102T001507-jay-flowers] File a separate follow-up linked to umbrella #797 at cutover, with both trigger conditions explicit: the 90-day support window has elapsed and no v1 consumers remain before removing the v1 `server()` implementations. [issue-triage-20261102T001504-jay-flowers, issue-triage-20261102T001505-jay-flowers, issue-triage-20261102T001507-jay-flowers]
+
+### Spike and Verification Checklists
+
+If a migration spike will post credential checks or config-normalization findings publicly, require redaction before posting, including tokens in MCP environment blocks, and record the exact installed tool version rather than relying on a latest-version install or the umbrella's pinning instruction. [issue-triage-20261102T010036-jay-flowers]
+
+Reconcile hardcoded checklist totals against both the current filesystem and `AGENTS.md`, distinguishing visible, hidden, and disabled entries; have executors derive the inventory at run time so newly added surfaces are not silently skipped. [issue-triage-20261102T010038-jay-flowers, issue-triage-20261102T010042-jay-flowers] The live-tree recount for #798 found 17 agent files, including the hidden classifier, which explains the target of 16 visible agents; its target of 32 commands still differed from the 34 live files and the 33 documented files. [issue-triage-20261102T010038-jay-flowers] Flag residual count or pin drift without blocking a spike whose intent is clear, and carry the verified figures into the follow-up spec; #797 likewise records that #714's plugin pin of 1.4.10 was stale against the verified 1.19.0. [issue-triage-20261102T010038-jay-flowers, issue-triage-20261102T010040-jay-flowers]
 
 ## Documentation-Gate Issue Triage
 
@@ -148,6 +210,8 @@ Follow the links in both directions: verify the change directory and gate task, 
 Require a disposition for each applicable surface: `CHANGELOG.md`, `AGENTS.md`, documentation pages, `README.md`, and content coverage, with explicit reasons for no-change and declined content; verify the dispositions against the repository and the originating documentation phase. [issue-triage-20261101T221608-jay-flowers, issue-triage-20261101T221610-jay-flowers, issue-triage-20261101T221619-jay-flowers] The `/uf.rebase-pr` tracker #856 is a close-ready VALID example: the command row and count bump, usage and architecture rows, CHANGELOG traceability, and scaffold registration were checkable, while the README needed no change because it has no per-command reference table. [issue-triage-20261101T221606-jay-flowers, issue-triage-20261101T221608-jay-flowers, issue-triage-20261101T221615-jay-flowers] Grep the change name for entries and table rows, and grep distinctive command text across the live and mirrored files for a quick parity signal; a glob rooted at a dot-directory can miss files that exist. [issue-triage-20261101T221617-jay-flowers]
 
 Use the gate citation, the originating task's filing record, and the per-file dispositions as a verification chain; link the feature, companion tooling, and website trackers, and tie acceptance boxes to a landed entry, an updated file, or a reasoned no-change record. [issue-triage-20261101T223910-jay-flowers, issue-triage-20261101T223912-jay-flowers, issue-triage-20261101T225413-jay-flowers] In #862, the `/uf.fix-ci [N]` command row and the count bumps of 32→33 in `AGENTS.md`, 11→12 for scaffolded commands and embedded assets, and ~46→~47 in architecture docs turn a vague update request into checks against the diff. [issue-triage-20261101T223910-jay-flowers, issue-triage-20261101T223914-jay-flowers, issue-triage-20261101T223919-jay-flowers] Compare counts across the issue, landed text and registration, and actual files added; discrepancies in either direction signal drift. [issue-triage-20261101T223914-jay-flowers] A multi-phase command can still have a reasoned content decline if it complements an existing capability family; verify each decline against the final proposal and tasks before treating an otherwise complete tracker as close-ready. [issue-triage-20261101T223912-jay-flowers, issue-triage-20261101T223917-jay-flowers] The original tutorial decline in #862 lagged the review-round decision to file #870, so recommend updating the body or appending a comment rather than invalidating the tracker. [issue-triage-20261101T223917-jay-flowers]
+
+For convention packs, compare all three listings—`AGENTS.md` Convention Packs, `docs/usage.md` Customization, and `docs/architecture.md` Pack Types—with the live `.opencode/uf/packs/` directory, and update them together when deploying a pack. [issue-triage-20261102T023802-jay-flowers] In #719, every named gap had been fixed, yet the docs pages still listed only 15 of 18 packs because `determinism.md` and the meta-prompt pair arrived after filing; the acceptance criterion to reconcile all listings therefore still applied. [issue-triage-20261102T023802-jay-flowers]
 
 A gate record can validly conclude that no reference-document edits are needed: #873 supported that disposition with searches for the tool names, a merge-base diff showing no command or agent files added or removed, and confirmation that the scaffold assets were already registered; the change still tracked its CHANGELOG entry. [issue-triage-20261101T221936-jay-flowers] Date-reconcile quoted structure counts before flagging drift: #873's comment correctly recorded 16 active agents at the time, before a later change brought the count to 17, and pre-existing command-count discrepancies were out of scope. [issue-triage-20261101T221947-jay-flowers]
 
@@ -184,6 +248,8 @@ Constitution V before surfacing fields to dispatched agents.
 ### Triage-Issue Tool and Artifact Contracts
 
 Check every field named in command prose against the tool's actual return type and the consuming schema. [instruction-quality-20261116T182124-jay-flowers] In `uf.triage-issue` step 4.4, take `issue_number` and `issue_url` from `create_child_issue` and the title from the confirmation gate's confirmed list, not the tool response; together they supply the `{number, title, url}` entries required by issue-triage v1.0.0 for `child_issues_created` and `split_issues`. [instruction-quality-20261116T182124-jay-flowers] Apply the same check to `post_issue_comment`, which returns only `comment_id` and `comment_url`. [instruction-quality-20261116T182124-jay-flowers]
+
+Strict enum validation can turn a substantive response into an unavailable assessment: category values such as “improvement” or “release-pipeline” and an objectivity value of “high” are outside the taxonomy, and in gaze#249 triage (unbound-force#581), only three of five dispatched agents counted toward consensus. [issue-triage-20261102T043837-jay-flowers, issue-triage-20261102T043838-jay-flowers, issue-triage-20261102T043843-jay-flowers] The proposed recovery is exactly one corrective re-prompt to the same agent with the validation failure, the permitted values, and an instruction to retain its substantive reasoning; count the assessment as failed only if that attempt also fails, and never infer a taxonomy value from a subsystem label. [issue-triage-20261102T043838-jay-flowers, issue-triage-20261102T043843-jay-flowers] Preserve raw invalid responses and correction details as artifact provenance, and derive separate available, contacted, responded, schema-valid, corrected, and failed counts at run time from the dispatch roster and outcomes. [issue-triage-20261102T043838-jay-flowers, issue-triage-20261102T043843-jay-flowers] Keep permitted values single-sourced or mechanically synchronized across the command response contract, assessment-field validation, and `schemas/issue-triage`, including its CI-tested negative-enum samples. [issue-triage-20261102T043837-jay-flowers]
 
 ### Address-Feedback Flow and Diff Producer
 
@@ -290,3 +356,5 @@ hard-gate results — zero failures need no baseline analysis.
 
 - **Read-only GitHub access for a dispatched Curator:** The PR #955 learning says the child cannot access external services, so it should provide the exact `gh issue list` command to the parent, disclose that the search did not run, and note that an existing issue moots the finding. [curator-20261105T214916-jay-flowers]
 - **Read-only GitHub access for a dispatched Curator:** The PR #990 learning calls for verifying absence before reporting with read-only `gh issue list` searches in both repos, using both label enumeration and label-agnostic full-text searches, while leaving issue creation to the author. [documentation-pipeline-20261108T231631-jay-flowers]
+- **Documented agent count for #798:** One learning quotes `AGENTS.md` as listing “17 active, model-matrix-classifier hidden.” [issue-triage-20261102T010038-jay-flowers]
+- **Documented agent count for #798:** Another learning describes `AGENTS.md` as listing 17 active agents plus the hidden `model-matrix-classifier`. [issue-triage-20261102T010042-jay-flowers]
