@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:50:21Z
+compiled_at: 2026-12-20T20:35:38Z
 compiled_by: dewey-distill-auto
 sources:
   - plugin-scaffold-20261007T185850-jay-flowers
@@ -49,6 +49,7 @@ sources:
   - scaffold-drift-20261108T180417-jay-flowers
   - spec-authoring-20261115T014032-jay-flowers
   - test-infrastructure-20261206T231413-jay-flowers
+  - determinism-20261207T004845-jay-flowers
 topic: plugin-architecture
 synthesis_model: gpt-6.2-sol
 ---
@@ -139,6 +140,7 @@ synthesis_model: gpt-6.2-sol
 - Ship each new tool’s `server()` registration, smoke-test name-list update, and explicit presence assertion in `registration-surface.test.ts` in the same change, following the locks for `consolidate_dispatch` and the SYNTH seam parameters. [test-infrastructure-20261206T231413-jay-flowers]
   Dynamic enumeration sees only registered tools, and exact equality still passes if both the registry and the expected list omit the same names. [test-infrastructure-20261206T231413-jay-flowers]
   In unbound-force PR #1402, three review-thread factories, including `createResolveAcceptedReviewThreadsTool`, were unregistered even though both commands called the missing tools by name; the suite and the 94% coverage floor stayed green. [test-infrastructure-20261206T231413-jay-flowers]
+  An unregistered factory also vanishes from `tool-inventory --seams`, so a seam report of `[]` when tool code changed is a signal to check for a registration gap. [determinism-20261207T004845-jay-flowers]
 
 ### OpenCode v2 Migration
 
@@ -177,6 +179,10 @@ synthesis_model: gpt-6.2-sol
   Bracket plugin-native execution with LLM-driven MCP calls, and keep intent-level tools at per-task or per-batch granularity: whole-phase tools exceed the 1,800,000 ms agent-run ceiling. [uf-workflow-20261102T013217-jay-flowers]
 - Deterministic review-thread handoff now lives in `.opencode/lib/review-threads.ts` behind intent-level tools that resolve the authenticated user via `gh api user` and return the global unresolved count in one call. [deterministic-execution-20261207T034705-jay-flowers]
   The tools collapse the prose chain under DE-005, and per-tool locks in `registration-surface.test.ts` catch factories left out of the `server()` tool map. [deterministic-execution-20261207T034705-jay-flowers]
+- A prose-to-tool migration that stops at pure functions in `.opencode/lib/` still violates DE-005: without a registered tool exposing those functions, command prose keeps reimplementing the fetch, filter, and match logic, and the two implementations can drift independently. [determinism-20261207T004845-jay-flowers]
+  In PR 1402, `uf.address-feedback` §4.6b item 1 still derived backstop matches in prose while `findBackstopCandidates` had no call sites; the library fabricated `BackstopCandidate.approvalUrl` from `commitId`, while the prose carried the review’s `html_url`. [determinism-20261207T004845-jay-flowers]
+  When a change adds both a library function and command prose implementing the same procedure, grep for call sites of the exported function; zero call sites means the extraction is incomplete. [determinism-20261207T004845-jay-flowers]
+  Complete the migration in one increment by registering the tool factory in the plugin’s `server()` map, rewriting the command to call the tool, and testing all three DE-007 seam layers: registration surface, golden output shape, and write-to-read round-trip. [determinism-20261207T004845-jay-flowers]
 - An intermediate migration can change which rule justifies an extraction without making the issue obsolete: #668 proposed `resolve_conflict` against `uf.finale.md` lines 625–953, but finale-token-reduction shrank the file to 399 lines and replaced the raw git prose in section 7b with `git_fetch → git_merge; if conflicted → git_merge_abort`. [issue-triage-20261102T031641-jay-flowers]
   The rationale shifted from DE-001 prose extraction to DE-005 collapse of a judgment-free chain; the strategy parameter carries the DE-006 judgment product while option selection stays at the human gate. [issue-triage-20261102T031641-jay-flowers]
   Find the replacement chain in the current command, confirm the proposed tool is absent from both `.opencode/plugins/uf-workflow/` and the scaffold mirror, and make sure the intent-level tool orchestrates rather than duplicates the existing git tools. [issue-triage-20261102T031641-jay-flowers]
