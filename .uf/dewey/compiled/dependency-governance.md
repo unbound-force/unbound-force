@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:28:43Z
+compiled_at: 2026-12-20T20:16:30Z
 compiled_by: dewey-distill-auto
 sources:
   - dependency-governance-20261019T022428-jay-flowers
@@ -65,6 +65,10 @@ sources:
   - dependency-management-20261105T145807-jay-flowers
   - dependency-management-20261105T191452-jay-flowers
   - dependency-management-20261106T180908-jay-flowers
+  - dependency-management-20261110T190800-jay-flowers
+  - dependency-management-20261110T200520-jay-flowers
+  - dependency-pins-20261110T200522-jay-flowers
+  - governance-20261110T233200-jay-flowers
 topic: dependency-governance
 synthesis_model: gpt-6.2-sol
 ---
@@ -125,6 +129,14 @@ A static provenance record compared only with test constants proves copy consist
 A root pin bump does not displace a vulnerable nested copy that a direct dependency pins exactly; an npm `overrides` entry forces all resolutions to the fixed version, as with `effect` 4.0.0-beta.103 for GHSA-chp3-j5qr-2vfr [dependencies-20261110T185012-jay-flowers]. Move the canonical manifest, scaffold mirror, provenance JSON, and scaffold test expectations together, including the expected override map, upstream git head, registry `sha512` integrity, and matching `verified_at` date [dependencies-20261110T185012-jay-flowers, dependencies-20261110T200528-jay-flowers]. Check map cardinality and per-key equality for the manifest overrides and cardinality for the provenance records: checking only that each provenance entry exists in the manifest misses ungoverned additions [dependency-governance-20261110T212615-jay-flowers].
 
 Give even a feature-branch hotfix its own CHANGELOG entry with the advisory, old and new versions, verified provenance date, validation evidence, and rollback; check for the advisory ID before concluding that provenance and tests satisfy the documentation gate [dependencies-20261110T185012-jay-flowers, dependencies-20261110T195024-jay-flowers]. Keep the adopter guide’s rollback instructions current as overrides accumulate: identify the introducing commit for each override, or tell operators to revert the commit that introduced it rather than pointing every rollback at the original PR [dependencies-20261110T204333-jay-flowers]. Record when to retire the override, since it can silently force a downgrade once the direct dependency declares a newer fixed version and an advisory scan need not flag that skew [dependencies-20261110T202836-jay-flowers]. Where `uf doctor` does not inspect overrides, the manual `npm ls` check and expected-version list must cover every security override in scope, including `uuid` 13.0.1 when the guide lists it alongside `zod` and `toml` [dependencies-20261109T194237-jay-flowers, dependencies-20261110T202836-jay-flowers]. On refresh, `uf init` replaces the target’s `overrides` block wholesale while preserving user-added dependencies and devDependencies, so a shipped override reaches hero repos on their next refresh without a separate migration [dependencies-20261110T212612-jay-flowers].
+
+Treat `docs/osv-transitive-scan.md` as part of the same lockstep change: the manifests, provenance JSON, and scaffold expectations are machine-checked, but the runbook has no drift test [dependency-pins-20261110T200522-jay-flowers]. When adding or bumping an override, grep the runbook for every enumeration of the existing override set and update the section heading, pin table, fenced `npm ls` command, and expected-version sentence, not just the surrounding prose [dependency-management-20261110T190800-jay-flowers, dependency-pins-20261110T200522-jay-flowers]. PR #1026 updated the runbook prose and provenance wording for the `effect` 4.0.0-beta.103 override for GHSA-chp3-j5qr-2vfr, but the heading, table, command, and expected-version sentence still omitted the new override; the runbook’s only verification recipe could not confirm the fix, and `uf doctor` checked only direct pins [dependency-management-20261110T190800-jay-flowers, dependency-pins-20261110T200522-jay-flowers].
+
+A scaffold test can make the recipe drift fail the build: parse the fenced `npm ls` command in `docs/osv-transitive-scan.md` and assert that its package list equals the keys of the `overrides` block in `.opencode/package.json` (effect, toml, uuid, and zod at the time) [dependency-management-20261110T200520-jay-flowers]. Use `TestPluginTestNpmPin_TwinsCISecurityPin` as the cross-file test precedent: it compares the Makefile’s `PLUGIN_TEST_NPM` pin with every `npx -y npm@` occurrence in `ci_security.yml` [dependency-management-20261110T200520-jay-flowers].
+
+### Deferred determinism extractions
+
+When a security fix must ship before its procedural prose can be extracted into a tool, document the decision to sequence Principle V ahead of Principle VI under the constitution’s conflict-resolution rule [governance-20261110T233200-jay-flowers]. File a tracked GitHub issue naming the extraction and its DE-007 seam layers: registration surface, documented output shape, and write→read round-trips [governance-20261110T233200-jay-flowers]. Link the tracker from the CHANGELOG so the change record identifies the prose as interim; mentioning a follow-up in a review thread or changelog without a tracker leaves the work unactionable and the gate debt untracked [governance-20261110T233200-jay-flowers]. Weigh downstream cost before deferring: command templates are mirrored byte-for-byte into `internal/scaffold/assets/`, so `uf init` ships the interim choreography to every hero repo [governance-20261110T233200-jay-flowers].
 
 ### Install paths after lockfile removal
 
