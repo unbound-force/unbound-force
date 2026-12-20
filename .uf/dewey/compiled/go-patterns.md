@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:42:59Z
+compiled_at: 2026-12-20T20:25:36Z
 compiled_by: dewey-distill-auto
 sources:
   - go-patterns-1
@@ -56,6 +56,11 @@ sources:
   - test-quality-20261107T174552-jay-flowers
   - test-quality-20261130T005359-jay-flowers
   - test-quality-20261130T184213-jay-flowers
+  - determinism-20261115T163039-jay-flowers
+  - determinism-20261125T043708-jay-flowers
+  - determinism-20261216T185430-jay-flowers
+  - doctor-20261213T224005-jay-flowers
+  - test-quality-20261215T201211-jay-flowers
 topic: go-patterns
 synthesis_model: gpt-6.2-sol
 ---
@@ -103,6 +108,9 @@ synthesis_model: gpt-6.2-sol
 - Pass each caller's injected dependencies through to the shared core rather than bypassing the seam or cloning the implementation; prove the seam works by showing that real reads produce the warning and stubbed `ErrNotExist` reads produce a clean result. [determinism-20261130T184206-jay-flowers]
 - Doctor's `stubExecCmd` keys on the exact joined command and fails on unstubbed calls, so invocation changes such as adding `env LC_ALL=C` must also update the stubs. [go-testing-20261110T202825-jay-flowers]
 - If an invocation change touches more than two stub sites, extract a command builder such as `trackedLockCmd(dir)` so production and test arguments cannot drift independently. [go-testing-20261110T202825-jay-flowers]
+- When a doctor check branches on `errors.As(err, &exitErr) && exitErr.ExitCode() == 1`, inject a genuine `*exec.ExitError` through the `ExecCmd` seam; `fmt.Errorf("exit status 1")` does not match and silently takes the Warn path in `checkOpencodeGitignoreVisibility`. [doctor-20261213T224005-jay-flowers]
+- In doctor_test.go, `genuineExitOneError` uses `exec.Command("sh", "-c", "exit 1").Run()` after checking for `sh` with `exec.LookPath`, and skips with `t.Skip` if the shell is unavailable. [doctor-20261213T224005-jay-flowers]
+- Put the error in the `stubExecCmd` errors map under the exact probe string, `env LC_ALL=C git -C <dir> check-ignore -q -- .opencode/.gitignore`, using `opencodeGitignoreProbeCmd` to keep the fixture and production invocation in sync. [doctor-20261213T224005-jay-flowers]
 
 ### Options structs and constructors
 
@@ -157,6 +165,9 @@ synthesis_model: gpt-6.2-sol
 - Sweep the whole extraction diff for new copies of adjacent patterns: PR #959 centralized CLI plumbing in `cli-common.ts` while both consumers duplicated the `TOOL_VERSION` initializer and the provenance construction governed by DDP-FR-002. [code-duplication-20261108T224019-jay-flowers]
 - Before declaring an enum, search for an existing constant for the same value set and derive validators and types from it; review-dispatch already had `LESSON_CATEGORY_VALUES`, but a new inline `z.enum` and a narrowing cast let category declarations drift until strict validation at finalization. [review-dispatch-20261105T152647-jay-flowers]
 - A TypeScript constant cannot itself keep the pinned JSON Schema artifact in sync; use the Go schema test against the sample to check that boundary. [review-dispatch-20261105T152647-jay-flowers]
+- Scope extraction fixes to every exact-shape pin the original change added, not just the golden output-shape suite: the full-output `toEqual` in review-head-root.test.ts:234, the prose fragments in command_contract_test.go (for example, `local gates: not run (<code>): <message>`), and the CHANGELOG DE-004 deltas all fail closed. [determinism-20261125T043708-jay-flowers]
+- Later commits can change the instruction-file line counts: PR #1211 recorded 599→634 / 1309→1349 / 1487→1538, but the merge-head linter reported final counts of 637 / 1353 / 1543. [determinism-20261125T043708-jay-flowers]
+- At fix time, rerun `instruction-lint --json --base <ref> --changed` and use the numbers it reports rather than the ones captured when the changelog entry was drafted. [determinism-20261125T043708-jay-flowers]
 
 ### Test assertions and guard tests
 
@@ -164,6 +175,8 @@ synthesis_model: gpt-6.2-sol
 - In internal/doctor, the zero value of `Severity` is `Pass`, so a test can pass when a sub-check stops emitting its result; `TestCheckReplicator_AllPass` and `TestCheckReplicator_VersionFloor` show how to check for presence explicitly. [go-testing-20261027T182835-jay-flowers]
 - `TestCheckReplicator_AllPass` checks for every expected name and then checks every emitted result for `Pass`, so a newly added result must pass too. [go-testing-20261027T182849-jay-flowers, go-testing-20261027T190732-jay-flowers]
 - A presence loop cannot enforce removals: for an explicit “and no X” requirement, assert the forbidden key is absent or combine expected-key checks with exact cardinality. [test-quality-20261130T005359-jay-flowers]
+- In `TestDoctorRun_AllPass` and `TestDoctorRun_StalePinWarningDoesNotFail`, create `.opencode/.gitignore` and stub the visibility probe with a genuine exit-status-1 error: a missing file makes the SC-FR-019 advisory Fail, while an unstubbed probe adds a Warn through the not-a-repository-signature branch. [doctor-20261213T224005-jay-flowers]
+- Give `TestCheckScaffoldedFiles_Missing` the same empty-directory Pass exemption as the stale-pin advisory, because the nil-`ExecCmd` guard reports “not checked” before the absence branch. [doctor-20261213T224005-jay-flowers]
 - Guard tests for a production data set should call the shared enumeration helper rather than duplicate the walk: in internal/scaffold, use `assetPaths()` instead of inlining `fs.WalkDir`, so a change to production enumeration cannot leave the test checking a stale set. [test-architecture-20261025T200951-jay-flowers]
 - Describe the raw `embed.FS` enumeration as a conservative superset of the paths `Run()` writes, not an exact match: `Run()` applies devcontainer, activation-gated, and DivisorOnly/pack filters. [test-architecture-20261025T200951-jay-flowers]
 - `scaffold_test.go` and `command_contract_test.go` already use `assetPaths()`; a fresh walk would be a third copy alongside `Run()` and the helper. [scaffold-testing-20261025T183451-jay-flowers]
@@ -171,6 +184,10 @@ synthesis_model: gpt-6.2-sol
 - Check that flipping the branch result fails the test, and place a would-be finding inside the scope skipped by a fail-open branch before asserting zero findings. [test-quality-20261130T184213-jay-flowers]
 - Scope positive and negative command-template pins to each delegation subsection with `between()`: a whole-step positive can be satisfied by a sibling call, while a whole-step negative can blame the wrong call and miss prose that drops punctuation from a token such as `command_path:`. [test-quality-20261025T131750-jay-flowers, test-quality-20261025T133555-jay-flowers]
 - For payload-heredoc gates, scope matching to shell fences or command positions rather than rejecting `<< identifier` anywhere in a template, where left-shift or stream-insertion examples can trigger false failures. [test-gates-20261110T195004-jay-flowers]
+- Before sending `proc.Signal(syscall.SIGINT)` to the test process, synchronize on an observable effect that occurs after handler registration rather than sleeping for a fixed interval. [test-quality-20261215T201211-jay-flowers]
+- A signal sent before `signal.NotifyContext` runs or after `Start` returns and deferred `sigStop()` unregisters the handler can kill the test binary via Go's default handler, masking the underlying failure as “signal: interrupt” with no `--- FAIL` line. [test-quality-20261215T201211-jay-flowers]
+- In internal/gateway/gateway_test.go, `waitForGatewayListening` dials until the TCP handshake succeeds and checks the `Start` error channel inside the polling loop so an early start failure is reported directly; the kernel can complete the handshake against the bound socket before accept. [test-quality-20261215T201211-jay-flowers]
+- This fix shipped in PR #1554 after a flake first seen on #1499 CI and depends on gateway.go registering `signal.NotifyContext` at line 475 before spawning `ListenAndServe` at line 495; only a comment protects that ordering, so reordering can silently reintroduce the flake. [test-quality-20261215T201211-jay-flowers]
 
 ### JSON schema and artifact writers
 
@@ -205,11 +222,21 @@ synthesis_model: gpt-6.2-sol
 - For paths under hidden directories such as `.opencode/`, `.uf/`, `.github/`, and `.specify/`, confirm a file with a direct read before reporting it missing; default glob behavior can miss even an exact relative path through a dot-directory. [review-tooling-20261102T211411-jay-flowers]
 - Review-dispatch category lists cannot express file-based ownership: tool TypeScript and production Go both classify as `standard`, while plugin tests classify as `test-quality`, so tuning categories trades false dispatches for missed ones. [review-dispatch-20261106T181353-jay-flowers]
 - Use path-aware scope selection in the dispatch planner when the intended review surface is defined by paths. [review-dispatch-20261106T181353-jay-flowers]
+- When every caller supplies the same constant for a tool parameter, derive that routing value inside the tool instead of repeating it at the boundary; PR #1562 applied this to `plan_review_dispatch`'s `augment`, addressing the pattern identified for `automation_allowlist` in PR #1402. [determinism-20261216T185430-jay-flowers]
+- Remove the schema default and resolve the effective value from policy in `buildPlan` with `input.augment ?? matrix.risk_augmentation?.enabled === true`, so omission follows policy and explicit booleans override it. [determinism-20261216T185430-jay-flowers]
+- Replace `augment: false` with omission at every instruction site, update the Go contract tests to pin “no `augment` field,” and test all four planner cases: omitted with the matrix on and off, explicit false with it on, and explicit true with it off. [determinism-20261216T185430-jay-flowers]
 - Update review-dispatch source and its byte-identical scaffold mirror together: `TestEmbeddedAssets_MatchSource` enforces parity, and `uf init` deploys the mirror. [review-dispatch-20261104T150138-jay-flowers]
 - When changing the artifact-file guard, preserve caller-visible error codes and reject non-regular or oversized files before reading; the PR #949 change needed to keep `ELOOP` mapped to `invalid_artifact` and `ENOENT` to `not_found`, handle platforms without `O_NOFOLLOW`, and prevent blocking on a FIFO. [review-dispatch-20261104T150138-jay-flowers]
 - Test every new guard branch and honor the plugin suite's 94 percent statements coverage gate. [review-dispatch-20261104T150138-jay-flowers]
 - When tool output changes, grep a stable fragment of the old shape across the live and scaffold command templates, and update each pair along with the tool description, changelog, and tests. [review-dispatch-20261104T152442-jay-flowers]
 - For issue #946, searching `completed, <failed> failed` exposed five command pairs documenting the summary contract that needed to reflect the new error suffix. [review-dispatch-20261104T152442-jay-flowers]
+- When a command gate needs mechanical classification, extract it into a registered plugin tool with a strict Zod input schema, leaving only materiality judgment and the human gate in prose. [determinism-20261115T163039-jay-flowers]
+- In issue #1055 and PR #1077, `assess_prior_review_staleness` retrieves reviews through paginated `gh` reads, selects the latest standing review by `submitted_at`, maps verdicts to review states through a constant table, and compares `commit_id` against the frozen `head_sha` from the caller's context rather than the live PR head. [determinism-20261115T163039-jay-flowers]
+- State the DE-006 boundary in both the tool description and the consuming prose: “the tool deliberately does not decide materiality.” [determinism-20261115T163039-jay-flowers]
+- Pass the verdict the current run will post as a validated parameter, and tell the consuming prose not to restate, recompute, or override the tool's routing. [determinism-20261115T163039-jay-flowers]
+- Verify the `gh` fetch seam in per-tool tests that execute the registered tool against mocked `gh` and assert the documented envelope. [determinism-20261115T163039-jay-flowers]
+- The fixed site registry in golden-output-shape.test.ts has never covered `resolve_review_mode`, `fetch_pr_checks`, or `fetch_pr_review_context`, so tool-inventory's filename-based report of missing `["output-shape"]` for those tools is a classification artifact, not a coverage gap; round-trip tests do not apply to read-only tools. [determinism-20261115T163039-jay-flowers]
+- Pin the migrated gate's option-array literals, tool-ownership directive, and untrusted-input marker with span-scoped assertions in scaffold_test.go so the prose cannot drift. [determinism-20261115T163039-jay-flowers]
 
 ## CI toolchains and local preflight
 
