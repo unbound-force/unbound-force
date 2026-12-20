@@ -250,13 +250,6 @@ org constitution — they MUST NOT contradict any org principle.
   specification phases. Specification phases may only
   write to files within the `specs/NNN-*/` feature
   directory.
-- **Cross-Repo Documentation**: When a change affects user-facing
-  behavior, hero capabilities, CLI commands, or workflows, a
-  GitHub issue MUST be created in the `unbound-force/website`
-  repository to track any required documentation or website
-  updates. The issue MUST be created before the implementing
-  PR is merged. Changes that are purely internal (refactoring,
-  test-only, CI-only) are exempt.
 
 ## Governance
 

@@ -688,6 +688,17 @@ func TestCheckScaffoldedFiles_Missing(t *testing.T) {
 			}
 			continue
 		}
+		// The website-rule advisory also reports Pass in an empty
+		// directory by design (DR-FR-001): with no constitution to
+		// scan it answers "constitution not found". Like the
+		// stale-pin advisory it carries no InstallHint, so it is
+		// exempt from both empty-dir expectations below.
+		if r.Name == staleWebsiteRuleName {
+			if r.Severity != Pass {
+				t.Errorf("%s severity = %v, want Pass in empty dir", r.Name, r.Severity)
+			}
+			continue
+		}
 		// The visibility advisory also reports Pass in an empty
 		// directory by design (SC-FR-019): this test injects no
 		// ExecCmd, so the advisory's nil guard answers "not checked"
@@ -1412,6 +1423,464 @@ func TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam(t *testing.T) {
 	}
 	if r.Message != "no stale pins" {
 		t.Errorf("stubbed-read advisory message = %q, want %q", r.Message, "no stale pins")
+	}
+}
+
+// --- stale website rule advisory tests (DR-FR-001) ---
+//
+// These tests pin the doctor surface of the advisory wired into
+// checkScaffoldedFiles: severity (Warn, never Fail), name, message
+// rendering, InstallHint, group membership, the bounded read, and
+// exit-code neutrality.
+
+// staleWebsiteRuleConstitution is the fixture constitution carrying
+// the removed Cross-Repo Documentation bullet: the exact anchor the
+// advisory scans for, wrapped in surrounding Development Workflow text
+// so the fixture reads like a real deployed constitution.
+const staleWebsiteRuleConstitution = "# Constitution\n" +
+	"\n" +
+	"## Development Workflow\n" +
+	"\n" +
+	"- **Cross-Repo Documentation**: When a change affects user-facing\n" +
+	"  behavior, a GitHub issue MUST be created in the\n" +
+	"  `unbound-force/website` repository.\n" +
+	"- **Branching**: All changes via feature branches.\n"
+
+// TestCheckStaleWebsiteRule_StaleRuleWarns pins the primary DR-FR-001
+// scenario: a constitution still containing the anchor surfaces a Warn
+// result in the "Scaffolded Files" group naming the file and
+// recommending deletion of the Cross-Repo Documentation bullet, with an
+// InstallHint that names the hand remedy and no command that could
+// mutate the user-owned file.
+func TestCheckStaleWebsiteRule_StaleRuleWarns(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	// Through the group builder rather than the check directly: group
+	// membership in "Scaffolded Files" is part of the DR-FR-001
+	// contract.
+	group := checkScaffoldedFiles(opts)
+	if group.Name != "Scaffolded Files" {
+		t.Fatalf("group name = %q, want %q", group.Name, "Scaffolded Files")
+	}
+
+	results := make(map[string]CheckResult)
+	for _, r := range group.Results {
+		results[r.Name] = r
+	}
+	r, ok := results[staleWebsiteRuleName]
+	if !ok {
+		t.Fatalf("website-rule advisory missing from %q group results", group.Name)
+	}
+
+	if r.Severity != Warn {
+		t.Errorf("website-rule advisory severity = %v, want Warn — the advisory must never Fail (DR-FR-001)", r.Severity)
+	}
+	if !strings.Contains(r.Message, ".specify/memory/constitution.md") {
+		t.Errorf("website-rule advisory message = %q, want it to name the constitution file", r.Message)
+	}
+	if !strings.Contains(r.Message, "Cross-Repo Documentation") {
+		t.Errorf("website-rule advisory message = %q, want it to name the Cross-Repo Documentation bullet", r.Message)
+	}
+	if !strings.Contains(r.Message, "delete the bullet if unintended") {
+		t.Errorf("website-rule advisory message = %q, want it to recommend deleting the bullet if unintended", r.Message)
+	}
+	// The InstallHint must be a manual remedy: no command that could
+	// reach the file (DR-FR-001 forbids an InstallHint that
+	// auto-mutates it).
+	if !strings.Contains(r.InstallHint, "by hand") {
+		t.Errorf("website-rule advisory InstallHint = %q, want it to carry the manual remedy wording (\"by hand\")", r.InstallHint)
+	}
+	if strings.Contains(r.InstallHint, "--force") || strings.Contains(r.InstallHint, "uf config") {
+		t.Errorf("website-rule advisory InstallHint = %q, want no command that mutates the user-owned constitution", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_CleanConstitutionPasses pins the clean-repo
+// half of the advisory: a constitution without the anchor reports Pass.
+// A clean advisory must carry no InstallHint — Pass plus a hint renders
+// as the optional-absent indicator (see formatIndicator), which would
+// misrepresent a passing check as an absent optional tool.
+func TestCheckStaleWebsiteRule_CleanConstitutionPasses(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md",
+		"# Constitution\n\n## Development Workflow\n\n- **Branching**: All changes via feature branches.\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Name != staleWebsiteRuleName {
+		t.Errorf("advisory name = %q, want %q", r.Name, staleWebsiteRuleName)
+	}
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass with the rule absent", r.Severity)
+	}
+	if r.Message != "rule absent" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "rule absent")
+	}
+	if r.InstallHint != "" {
+		t.Errorf("clean advisory must not carry an InstallHint, got %q", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_MissingConstitutionPasses pins the
+// DR-FR-001 missing-file scenario: a repo with no constitution (or no
+// .specify/ at all) reports Pass without error — the advisory is a
+// content scan, not an existence gate (the group Fails a missing
+// .specify/ separately).
+func TestCheckStaleWebsiteRule_MissingConstitutionPasses(t *testing.T) {
+	dir := t.TempDir()
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass with the constitution missing", r.Severity)
+	}
+	if r.Message != "constitution not found" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "constitution not found")
+	}
+	if r.InstallHint != "" {
+		t.Errorf("missing-file advisory must not carry an InstallHint, got %q", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_CaseInsensitiveMatch pins design D4: the
+// anchor matches case-insensitively, so a constitution whose reference
+// was edited to a different case still warns.
+func TestCheckStaleWebsiteRule_CaseInsensitiveMatch(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md",
+		"# Constitution\n\nFile docs in the UNBOUND-FORCE/WEBSITE repository.\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Errorf("advisory severity = %v, want Warn for a case-variant anchor", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_BoundedReadSkipsOversizedFile pins the
+// read bound (escalated spec-review advisory, covered by recorded
+// human decision): a constitution past constitutionScanByteCap is
+// skipped before any read — the anchor sits at byte 0 and still does
+// not warn, proving the stat gate fired. The failing stubbed ReadFile
+// proves the file was never handed to the seam: a check that skipped
+// the stat gate would read (or fail) and report a different message.
+func TestCheckStaleWebsiteRule_BoundedReadSkipsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	content := "unbound-force/website" + strings.Repeat("x", constitutionScanByteCap)
+	createFile(t, dir, ".specify/memory/constitution.md", content)
+
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  func(string) ([]byte, error) { return nil, os.ErrNotExist },
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass past the scan cap", r.Severity)
+	}
+	if r.Message != "not scanned (file too large)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (file too large)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_PostReadBoundSkipsGrownFile pins the
+// post-read size bound (escalated spec-review advisory, covered by
+// recorded human decision): a file that stats under the cap but
+// whose read returns over it — the file grew between stat and
+// read — is skipped without scanning. The stat gate passes on the
+// small real file, and the stubbed ReadFile hands back an
+// over-cap payload with the anchor at byte 0, so a check that
+// dropped this TOCTOU defense would scan the content and Warn
+// instead of Pass.
+func TestCheckStaleWebsiteRule_PostReadBoundSkipsGrownFile(t *testing.T) {
+	dir := t.TempDir()
+	// A small real file: stat sees a regular file under the cap,
+	// so the stat gate passes and the read goes through the seam.
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		// Models a file that grew between stat and read: stat saw
+		// the small file above, the read returns over the cap.
+		ReadFile: func(string) ([]byte, error) {
+			return []byte("unbound-force/website" + strings.Repeat("x", constitutionScanByteCap)), nil
+		},
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass past the post-read cap", r.Severity)
+	}
+	if r.Message != "not scanned (file too large)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (file too large)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_DirectoryInPlaceOfFilePasses pins the
+// is-a-directory branch of the bound (escalated spec-review advisory):
+// a directory sitting where the constitution should be is skipped
+// without a read attempt — os.ReadFile on a directory errors, and the
+// advisory must neither panic nor Fail.
+func TestCheckStaleWebsiteRule_DirectoryInPlaceOfFilePasses(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".specify", "memory", "constitution.md"), 0755); err != nil {
+		t.Fatalf("mkdir constitution.md directory: %v", err)
+	}
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass for a directory in place of the file", r.Severity)
+	}
+	if r.Message != "not scanned (not a regular file)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (not a regular file)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_FailOpenThroughReadFileSeam pins the
+// doctor ReadFile seam the advisory honors — the same injection every
+// other content-reading check uses: a stubbed opts.ReadFile that fails
+// every read — permission-denied among the real errors it models —
+// fails the scan open to Pass. The Warn-to-Pass flip between real and
+// stubbed reads over the same repo is the proof the stub is actually
+// consulted: a check that bypassed the seam would keep reading the
+// stale constitution from disk and stay Warn. Mirrors the stale-pin
+// seam test.
+func TestCheckStaleWebsiteRule_FailOpenThroughReadFileSeam(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	// Baseline under real reads: the advisory must see the anchor and
+	// Warn — otherwise the stubbed run below could pass vacuously.
+	realOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	if r := checkStaleWebsiteRule(realOpts); r.Severity != Warn {
+		t.Fatalf("real-read advisory severity = %v, want Warn over the stale fixture", r.Severity)
+	}
+
+	// Stubbed reads: every read fails; the scan fails open and the
+	// observable result flips to Pass.
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  func(string) ([]byte, error) { return nil, os.ErrPermission },
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("stubbed-read advisory severity = %v, want Pass (fail-open through the ReadFile seam)", r.Severity)
+	}
+	if r.Message != "not scanned (unreadable)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (unreadable)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_NilReadFileFallsBackToRealReads pins
+// the documented nil fallback in checkStaleWebsiteRule: direct
+// check calls with a zero-value Options still read the real
+// filesystem (defaults() fills opts.ReadFile for production
+// callers). Every other website-rule test sets ReadFile
+// explicitly, so without this pin removing the fallback would
+// pass the suite while panicking for zero-value callers.
+func TestCheckStaleWebsiteRule_NilReadFileFallsBackToRealReads(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	// Zero-value Options beyond TargetDir: ReadFile is nil, so the
+	// check must fall back to os.ReadFile and read the stale
+	// fixture from disk.
+	r := checkStaleWebsiteRule(&Options{TargetDir: dir})
+	if r.Severity != Warn {
+		t.Errorf("advisory severity = %v, want Warn through the nil-ReadFile fallback", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_BinaryContentIsByteSafe pins the
+// never-panic property of the scan (escalated spec-review advisory):
+// invalid UTF-8, NUL bytes, and terminal escapes flow through the
+// case-insensitive byte-substring match without interpretation — a
+// binary file without the anchor reports Pass, and the same bytes with
+// the anchor spliced in still Warn. Go strings are arbitrary bytes, so
+// the string-typed createFile helper preserves the content exactly.
+func TestCheckStaleWebsiteRule_BinaryContentIsByteSafe(t *testing.T) {
+	dir := t.TempDir()
+	binary := "\x00\xff\xfe\x00\x1b[2J\x80\x00"
+
+	createFile(t, dir, ".specify/memory/constitution.md", binary)
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	if r := checkStaleWebsiteRule(opts); r.Severity != Pass {
+		t.Errorf("clean-binary advisory severity = %v, want Pass", r.Severity)
+	}
+
+	createFile(t, dir, ".specify/memory/constitution.md", binary+"UNBOUND-force/website")
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Errorf("binary-with-anchor advisory severity = %v, want Warn", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_AdvisoryCopyCarriesNoClarificationMarker
+// pins task 2.3: the advisory copy MUST NOT contain a bracketed phrase
+// beginning with the two-word needs-clarification phrase in any of its
+// three grammar forms. The needle is assembled by concatenation so this
+// test file never carries a well-formed marker itself. Only the Warn
+// branch carries advisory prose; every Pass-branch message is pinned
+// verbatim (no brackets) by the branch tests above, so their
+// exact-value assertions double as marker absence.
+func TestCheckStaleWebsiteRule_AdvisoryCopyCarriesNoClarificationMarker(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Fatalf("advisory severity = %v, want Warn over the stale fixture", r.Severity)
+	}
+
+	markerNeedle := "[" + "needs clarification"
+	for _, field := range []string{r.Message, r.InstallHint} {
+		if strings.Contains(strings.ToLower(field), markerNeedle) {
+			t.Errorf("advisory copy carries a clarification marker: %q", field)
+		}
+	}
+}
+
+// TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail pins the
+// exit-code-neutrality scenario of DR-FR-001: a repo whose only warning
+// is the stale website rule completes Run with a nil error and zero
+// failures, so CI pipelines treating doctor Fail as a gate stay green.
+func TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail(t *testing.T) {
+	dir := t.TempDir()
+
+	// Same scaffolded-file and stub setup as
+	// TestDoctorRun_StalePinWarningDoesNotFail, with one change: the
+	// constitution carries the stale rule, so the website-rule advisory
+	// is the warning under test and nothing else in the repo content
+	// can fail the run. The agent file sets no model pin, so the
+	// stale-pin advisory stays Pass.
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+		"---\n"+
+			"description: \"Adaptive implementation engine.\"\n"+
+			"mode: subagent\n"+
+			"---\n\n# Role\n")
+	createFile(t, dir, ".opencode/commands/test.md", "# Command")
+	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+	createFile(t, dir, ".specify/config.yaml", "# config")
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
+	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
+	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	// The roster keeps the deployed .opencode/.gitignore (SC-FR-019):
+	// without it the visibility advisory fails the run, and this test
+	// pins a repo whose only warning is the stale website rule.
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
+		t.Fatalf("mkdir .uf/replicator: %v", err)
+	}
+
+	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", so the advisory passes and the website-rule
+	// warning stays the report's only Warn.
+	visibilityProbeErr := genuineExitOneError(t)
+
+	var buf bytes.Buffer
+	opts := Options{
+		TargetDir: dir,
+		Format:    "text",
+		Stdout:    &buf,
+		LookPath: stubLookPath(map[string]string{
+			"go":         "/usr/local/go/bin/go",
+			"opencode":   "/usr/local/bin/opencode",
+			"gaze":       "/usr/local/bin/gaze",
+			"replicator": "/usr/local/bin/replicator",
+			"podman":     "/usr/local/bin/podman",
+		}),
+		ExecCmd: stubExecCmd(
+			map[string]string{
+				"go version":                             "go version go1.24.3 darwin/arm64",
+				"replicator doctor":                      replicatorOut,
+				"podman --version":                       "podman version 5.3.1",
+				"podman info":                            "host info",
+				"podman machine list --format {{.Name}}": "podman-machine-default",
+			},
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
+		),
+		ExecCmdTimeout: stubExecCmdTimeout(
+			map[string]string{
+				"replicator doctor": replicatorOut,
+			},
+			nil,
+		),
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	report, err := Run(opts)
+	if report == nil {
+		t.Fatal("Run returned nil report")
+	}
+	if err != nil {
+		t.Fatalf("Run returned error from a stale-website-rule warning alone: %v", err)
+	}
+	if report.Summary.Failed != 0 {
+		t.Errorf("expected 0 failures, got %d", report.Summary.Failed)
+	}
+
+	// The assertions above must hold against a warning that is
+	// actually present in the report, not its absence.
+	var advisory CheckResult
+	found := false
+	for _, g := range report.Groups {
+		if g.Name != "Scaffolded Files" {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name == staleWebsiteRuleName {
+				advisory = r
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("website-rule advisory missing from Scaffolded Files group in report")
+	}
+	if advisory.Severity != Warn {
+		t.Errorf("website-rule advisory severity = %v, want Warn", advisory.Severity)
+	}
+	if !strings.Contains(advisory.Message, ".specify/memory/constitution.md") {
+		t.Errorf("website-rule advisory message = %q, want it to name the constitution file", advisory.Message)
 	}
 }
 

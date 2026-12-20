@@ -902,6 +902,12 @@ func checkScaffoldedFiles(opts *Options) CheckGroup {
 		})
 	}
 
+	// Advisory: a constitution still carrying the removed Cross-Repo
+	// Documentation rule (DR-FR-001). Deployed constitutions are
+	// user-owned and never overwritten (isNeverOverwrite), so the
+	// owner deletes the bullet by hand — Warn only, never Fail.
+	group.Results = append(group.Results, checkStaleWebsiteRule(opts))
+
 	// Advisory: .opencode/.gitignore must stay visible to git so the
 	// scaffold's deployment reaches the committed tree (SC-FR-019,
 	// design D5).
@@ -1076,6 +1082,108 @@ func checkStaleAgentModelPins(opts *Options) CheckResult {
 		Message:     fmt.Sprintf("agent files pin a model their template no longer sets: %s", strings.Join(entries, "; ")),
 		InstallHint: "Remove the pin by hand or keep it on purpose; agent files are user-owned and `uf init` never edits them",
 	}
+}
+
+// staleWebsiteRuleName is the CheckResult name of the stale website-rule
+// advisory, shared with the tests that verify the check.
+const staleWebsiteRuleName = "stale website rule"
+
+// constitutionScanByteCap bounds how many bytes of the constitution the
+// advisory reads (escalated spec-review advisory, covered by recorded
+// human decision): a real constitution is a few kilobytes, so anything
+// past 1 MiB is not a constitution worth scanning and is skipped before
+// a single byte is allocated rather than read whole. Binary or
+// non-UTF-8 content below the cap is harmless to the scan — the match
+// is a plain case-insensitive byte-substring search that never
+// interprets the content.
+const constitutionScanByteCap = 1 << 20
+
+// checkStaleWebsiteRule surfaces a constitution that still contains the
+// Cross-Repo Documentation rule the current template no longer deploys
+// (DR-FR-001, design D3-D4). Deployed constitutions are user-owned and
+// isNeverOverwrite protects them even from `uf init --force`, so the
+// advisory is the only migration path for already-scaffolded repos: it
+// names the file, states the bullet is legacy, and leaves the deletion
+// to the owner.
+//
+// The scan matches the anchor "unbound-force/website"
+// case-insensitively — one canonical anchor is sufficient because the
+// removed bullet is the only place the template referenced that
+// repository (design D4). Content reads run through the doctor ReadFile
+// seam (the injection every other content-reading check honors) with
+// the same nil fallback as checkDCPConfig.
+//
+// The read is bounded and fails open (escalated spec-review advisory):
+// a stat gate skips missing files, directories swapped in for the file,
+// non-regular files, and anything past constitutionScanByteCap before
+// reading; a post-read bound covers a file that grew between stat and
+// read; and any read error — permission-denied among them — reports
+// Pass. Fail-open mirrors checkStaleAgentModelPins: an advisory that
+// cannot inspect content must not fail a run over it. The check never
+// returns Fail, so it cannot change uf doctor's exit status, and its
+// InstallHint names a hand deletion — mutating a user-owned
+// constitution would contradict isNeverOverwrite semantics.
+func checkStaleWebsiteRule(opts *Options) CheckResult {
+	// The nil fallback mirrors checkDCPConfig: defaults() already
+	// fills opts.ReadFile with os.ReadFile, so production behavior
+	// is unchanged, while direct check calls with a zero-value
+	// Options still read the real filesystem.
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+
+	// filepath.Join over string concatenation (SC-003); the literal
+	// segments keep the path anchored under TargetDir (SC-004) — no
+	// component is user-controlled and ".." cannot appear. When
+	// TargetDir is the repository root this is the repo's own
+	// constitution; when it differs, the target directory's copy
+	// (DR-FR-001).
+	constitutionPath := filepath.Join(opts.TargetDir, ".specify", "memory", "constitution.md")
+
+	// Bound the read before it happens: stat first, so a missing
+	// file, a directory, a non-regular file, or an oversized file is
+	// skipped without allocating. Every skip reports Pass — an
+	// advisory that cannot inspect content must never panic or Fail
+	// (DR-FR-001 missing-file scenario).
+	info, err := os.Stat(constitutionPath)
+	if err != nil {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "constitution not found"}
+	}
+	if !info.Mode().IsRegular() {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (not a regular file)"}
+	}
+	if info.Size() > constitutionScanByteCap {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (file too large)"}
+	}
+
+	data, err := readFile(constitutionPath)
+	if err != nil {
+		// Permission-denied and raced-away files land here; the
+		// scan fails open rather than failing the run.
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (unreadable)"}
+	}
+	if len(data) > constitutionScanByteCap {
+		// The file grew between stat and read; the post-read bound
+		// keeps the scan capped even when the stat snapshot is
+		// stale.
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (file too large)"}
+	}
+
+	// The needle is already lowercase, so lowercasing the content
+	// once makes the match case-insensitive (the checkAgentContext
+	// precedent). strings.ToLower and strings.Contains treat invalid
+	// UTF-8 as opaque bytes, so binary content can neither panic nor
+	// mislead the scan.
+	if strings.Contains(strings.ToLower(string(data)), "unbound-force/website") {
+		return CheckResult{
+			Name:        staleWebsiteRuleName,
+			Severity:    Warn,
+			Message:     ".specify/memory/constitution.md still contains the legacy Cross-Repo Documentation rule (unbound-force/website); delete the bullet if unintended",
+			InstallHint: "Delete the bullet by hand or keep it on purpose; the constitution is user-owned and `uf init` never edits it",
+		}
+	}
+	return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "rule absent"}
 }
 
 // checkDirWithCount checks a directory exists and counts files

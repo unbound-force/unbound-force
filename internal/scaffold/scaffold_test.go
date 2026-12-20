@@ -6341,6 +6341,69 @@ func TestScaffoldOutput_NoOldPathReferences(t *testing.T) {
 	}
 }
 
+// TestScaffoldOutput_NoWebsiteRuleReferences is a regression guard
+// for SC-FR-001 (remove-website-rule-from-constitution, fixes
+// #1618): the removed Cross-Repo Documentation bullet — the one
+// directing repos to file issues in the website repository —
+// MUST NOT reappear in the constitution template. The anchor is
+// pinned absent from the embedded starter template, the repo's
+// own runtime copy, and a fresh scaffold deployment, because no
+// other automated guard covers them: drift detection skips
+// specify/ assets (the embedded starter constitution is its own
+// source of truth), and the doctor advisory only Warns over
+// already-deployed, user-owned copies.
+func TestScaffoldOutput_NoWebsiteRuleReferences(t *testing.T) {
+	// Assembled by concatenation so this test file never carries
+	// the literal anchor (the doctor-side clarification-marker test
+	// uses the same technique to avoid self-tripping).
+	needle := "unbound-force" + "/website"
+
+	// Embedded template copy: the starter constitution is its own
+	// source of truth, so this pin is its only automated guard.
+	embedded, err := assetContent("specify/memory/constitution.md")
+	if err != nil {
+		t.Fatalf("read embedded constitution asset: %v", err)
+	}
+	if strings.Contains(string(embedded), needle) {
+		t.Errorf("embedded asset internal/scaffold/assets/specify/memory/constitution.md contains the removed website-rule anchor (SC-FR-001 violation)")
+	}
+
+	// Deployed copy: a fresh scaffold must not deploy the bullet
+	// (SC-FR-001 "Fresh scaffold has no website reference").
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0-test",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	deployed, err := os.ReadFile(filepath.Join(dir, ".specify", "memory", "constitution.md"))
+	if err != nil {
+		t.Fatalf("read deployed constitution: %v", err)
+	}
+	if strings.Contains(string(deployed), needle) {
+		t.Errorf("deployed constitution contains the removed website-rule anchor (SC-FR-001 violation)")
+	}
+
+	// The repo's own runtime copy (SC-FR-001 "Both template copies
+	// omit the bullet"): checked last so a missing project root
+	// skips only this copy, never the two above.
+	root := findProjectRoot(t)
+	if root == "" {
+		t.Skip("project root not found; skipping repo-source scan")
+	}
+	source, err := os.ReadFile(filepath.Join(root, ".specify", "memory", "constitution.md"))
+	if err != nil {
+		t.Fatalf("read repo constitution: %v", err)
+	}
+	if strings.Contains(string(source), needle) {
+		t.Errorf("repo constitution .specify/memory/constitution.md contains the removed website-rule anchor (SC-FR-001 violation)")
+	}
+}
+
 // TestDivisorAgents_NoBareFRReferences is a regression guard for
 // Spec 019 FR-008: all FR references in Divisor agent files must
 // use the qualified "per Spec NNN FR-XXX" format.
