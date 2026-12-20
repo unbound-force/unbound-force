@@ -59,7 +59,7 @@
 - [x] T016 [US1] Add scaffold tests for preservation (inline comment `# keep me`, custom `always`/`runs`/`limits` survive; custom agents untouched) in `internal/scaffold/scaffold_test.go`
 - [x] T017 [US1] Verify idempotence (second plain init produces no change) and spurious-update absence in `internal/scaffold/scaffold_test.go`
 - [x] T050 [US1] Add scaffold tests for superseding pairs: matrix lacking both `divisor-testing` and `divisor-gaze-testing` gains `divisor-testing` in every mode and is reported; matrix listing `divisor-gaze-testing` in a mode does not gain `divisor-testing` there (added to other modes, report names only those); a fixture shaped like uf's own post-#1637 matrix is byte-identical after a plain init in `internal/scaffold/scaffold_test.go`
-- [ ] T042 [US1] Add merge failure-path tests via an injectable write-failure seam (error-injected writer, or a read-only target directory with the permission leg skipped when running as root; never real disk-full): matrix byte-identical on failure, error names the file, non-zero exit (FR-018) in `internal/scaffold/scaffold_test.go`
+- [x] T042 [US1] Add merge failure-path tests via an injectable write-failure seam (error-injected writer, or a read-only target directory with the permission leg skipped when running as root; never real disk-full): matrix byte-identical on failure, error names the file, non-zero exit (FR-018) in `internal/scaffold/scaffold_test.go`
 
 **Checkpoint**: US1 fully functional and testable independently — `uf init` adoption works with comment preservation
 
