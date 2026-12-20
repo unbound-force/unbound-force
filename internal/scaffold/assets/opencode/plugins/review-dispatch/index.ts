@@ -105,6 +105,7 @@ import {
   type ReviewerManifest,
   type YamlParser,
 } from "../../lib/reviewer-manifest.js"
+import { normalizeDisabledSpec } from "../../lib/review-matrix-disabled.js"
 import {
   appendSpecReviewIterationToState,
   readSpecReviewGateRecord,
@@ -251,6 +252,25 @@ const RunsSchema = z
   })
   .strict()
 
+// specs/038 FR-001: the matrix `disabled` key is either a flat agent
+// array suppressing every listed agent in all four dispatch modes, or a
+// per-mode map suppressing only the modes that list the agent. The shapes
+// are type-disjoint (array vs object), mirroring the v3 JSON schema's
+// disabledSpec oneOf. Normalization of the validated value lives in the
+// shared twin lib/review-matrix-disabled.ts (normalizeDisabledSpec); the
+// schema here only enforces the shape.
+const DisabledSpecSchema = z.union([
+  AgentArraySchema,
+  z
+    .object({
+      code: AgentArraySchema.optional(),
+      spec: AgentArraySchema.optional(),
+      triage: AgentArraySchema.optional(),
+      feedback: AgentArraySchema.optional(),
+    })
+    .strict(),
+])
+
 const RiskAugmentationSchema = z
   .object({
     enabled: z.boolean(),
@@ -301,6 +321,7 @@ const ReviewMatrixSchema = z
     always: AgentProfileMapSchema.optional(),
     advisor: ModeAgentMapSchema.optional(),
     runs: RunsSchema.optional(),
+    disabled: DisabledSpecSchema.optional(),
     risk_augmentation: RiskAugmentationSchema.optional(),
     limits: LimitsSchema.optional(),
   })
@@ -1273,6 +1294,12 @@ export interface DispatchPlan {
   readonly limits: Limits
   readonly entries: readonly PlanEntry[]
   readonly omissions: readonly PlanOmission[]
+  /**
+   * Skip-entry counts keyed by reason_code, keys sorted for
+   * byte-stability. The summary keeps disabled and other skips
+   * observable (specs/038 FR-015) in normal and full mode alike.
+   */
+  readonly skip_counts: Readonly<Record<string, number>>
   readonly limit_state: LimitState | null
   readonly advisories: readonly PlanAdvisory[]
   readonly errors: readonly string[]
@@ -1918,6 +1945,7 @@ function failedPlan(
     limits: { ...DEFAULT_LIMITS },
     entries: [],
     omissions: [],
+    skip_counts: {},
     limit_state: null,
     advisories: [],
     errors: [...errors].sort(),
@@ -2197,6 +2225,13 @@ function buildPlan(
 ): DispatchPlan {
   const mode = matrixMode(input.mode)
   const limits = limitsFor(matrix)
+  // specs/038: disabled-set normalization is owned by the shared twin
+  // (lib/review-matrix-disabled.ts, normalizeDisabledSpec); the planner
+  // only queries the normalized set. The schema already validated the
+  // shape, and the empty shapes (absent key, empty list, empty per-mode
+  // map) normalize to the empty set that suppresses nothing (FR-021
+  // intent, data-model "Disabled Entry").
+  const disabled = normalizeDisabledSpec(matrix.disabled)
   // Risk augmentation follows the matrix unless suppressed with augment: false (#1561).
   const augment = input.augment ?? matrix.risk_augmentation?.enabled === true
   const byAgent = new Map(manifest.reviewers.map((reviewer) => [reviewer.agent, reviewer]))
@@ -2212,6 +2247,30 @@ function buildPlan(
   // Pass 1: Evaluate relevance for all agents.
   const relevanceIncluded = new Map<string, string>() // agent → reason_code
   for (const agent of [...input.discovered_agents].sort()) {
+    // Disabled gate (specs/038 FR-003/FR-004): the matrix `disabled` key
+    // suppresses an (agent, mode) pair ahead of every other scheduling
+    // decision — membership, relevance, tier caps, advisor/always profile
+    // resolution, full-mode enumeration, and explicit `runs` overrides —
+    // so neither full mode nor an explicit run can re-enable a disabled
+    // reviewer, and the disabled reason wins over not-in-matrix when
+    // both apply. The skip stays visible in the plan output and is
+    // counted by the skip_counts summary (FR-015).
+    if (disabled.isDisabledForMode(agent, mode)) {
+      entries.push({
+        agent,
+        decision: "skip",
+        reason_code: "disabled",
+        reason: `${agent} is disabled for ${mode} in the review matrix`,
+        source: "host",
+        sequence: 1,
+        read_only: true,
+        tier: null,
+        model: null,
+        variant: null,
+        validation_errors: [],
+      })
+      continue
+    }
     // Membership gate (design D2, RD-FR-067/068): the review matrix is the
     // source of truth for scheduling — an agent the matrix does not list
     // for the dispatched mode never reaches the manifest lookup or
@@ -2402,6 +2461,20 @@ function buildPlan(
     })
   }
 
+  // FR-015: the dispatch summary counts every skip entry by reason_code,
+  // so disabled and other suppression reasons stay observable in normal
+  // and full mode alike; sorted keys keep the plan byte-stable.
+  const skipCounts: Record<string, number> = {}
+  for (const entry of entries) {
+    if (entry.decision === "skip") {
+      skipCounts[entry.reason_code] = (skipCounts[entry.reason_code] ?? 0) + 1
+    }
+  }
+  const sortedSkipCounts: Record<string, number> = {}
+  for (const reasonCode of Object.keys(skipCounts).sort()) {
+    sortedSkipCounts[reasonCode] = skipCounts[reasonCode]
+  }
+
   const orderedErrors = [...new Set(errors)].sort()
   const status = orderedErrors.length === 0 ? "ready" : "inconclusive"
   return {
@@ -2416,6 +2489,7 @@ function buildPlan(
     limits,
     entries,
     omissions,
+    skip_counts: sortedSkipCounts,
     limit_state: limitState,
     advisories,
     errors: orderedErrors,

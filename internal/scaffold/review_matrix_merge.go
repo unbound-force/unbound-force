@@ -418,10 +418,29 @@ func writeReviewMatrixAtomically(path string, data []byte) error {
 // the fresh-init branch (template creation, Created group — nothing to
 // merge into) have both returned, and only for the user-owned matrix.
 //
-// A no-op merge (Changed false) keeps today's user-owned behavior: the
-// matrix is recorded under Skipped, its bytes stay untouched, and the
-// entry formatter below is never reached, so an unchanged matrix never
-// contributes a Result.Updated entry. A merge that appended advisor
+// The disposition splits three ways. A no-op merge with no skip
+// reports (Changed false, both skip maps empty — every shipped
+// reviewer already listed in every mode) keeps today's user-owned
+// behavior: the matrix is recorded under Skipped, its bytes stay
+// untouched, and the entry formatter below is never reached, so an
+// unchanged matrix never contributes a Result.Updated entry. A
+// PURE-SKIP no-op (Changed false, but at least one candidate was
+// suppressed — by disabled, SkippedDisabled, or by a listed
+// superseder, SkippedSuperseded) still reports the matrix under
+// Updated with only the skip clauses and writes nothing: res.Merged
+// is the input slice, so the on-disk bytes were already correct and
+// the entry is the suppression's audit trail, not a file-change
+// claim. FR-016 ("the 'updated' report for the matrix file MUST name
+// that reviewer and the suppressed modes ... so suppression by
+// configuration is visible at the point of merge") and FR-020's
+// mirror for superseding skips leave no room for a silent
+// suppression, and the spec's edge case is blunt — "No suppression
+// is silent (FR-015..FR-017)" — while US1's dispatch surfaces never
+// see a reviewer the matrix does not list, so this report is the only
+// init-time observation point. That reconciles both skip classes with
+// the T050-pinned convention (task T022's ensure work): skip
+// suppression is a reported observation, a no-op with no skips is
+// not. A merge that appended advisor
 // entries writes atomically through writeReviewMatrixAtomically —
 // FR-018: the on-disk file is either fully merged or byte-identical to
 // its prior state — and reports the matrix under Updated with the entry
@@ -435,11 +454,22 @@ func applyReviewMatrixMerge(outPath, outRel string, existing []byte, result *Res
 		return fmt.Errorf("merge %s: %w", outRel, err)
 	}
 	if !res.Changed {
-		// Nothing to adopt: every shipped reviewer is already listed,
-		// disabled, or superseded in every mode, so the user's matrix
-		// keeps both its bytes and the skip disposition a user-owned
-		// file gets today.
-		result.Skipped = append(result.Skipped, outRel)
+		if len(res.SkippedDisabled) == 0 && len(res.SkippedSuperseded) == 0 {
+			// Nothing to adopt, nothing suppressed: every shipped
+			// reviewer is already listed in every mode, so the user's
+			// matrix keeps both its bytes and the skip disposition a
+			// user-owned file gets today.
+			result.Skipped = append(result.Skipped, outRel)
+			return nil
+		}
+		// Pure-skip no-op (FR-016/FR-020 reconciliation, task T022):
+		// no advisor entry was appended — res.Merged is the input
+		// slice, so there is nothing to write — but the merge
+		// suppressed at least one candidate, and every suppression is
+		// an observable: the formatter renders only the skip clauses
+		// for the updated report. See the doc comment above for the
+		// spec citations and the T050 convention this aligns with.
+		result.Updated = append(result.Updated, formatReviewMatrixMergeEntry(outRel, res))
 		return nil
 	}
 	if err := writeReviewMatrixAtomically(outPath, res.Merged); err != nil {
@@ -484,9 +514,10 @@ const (
 // reporting maps carry them — ReviewModes order, per
 // ReviewMatrixMergeResult — not re-sorted here. A result carrying no
 // clause at all renders as the empty string: applyReviewMatrixMerge
-// reaches the formatter only on a changed merge, and a changed merge
-// always carries at least one Added entry, so the empty return is a
-// totality guard, never a report a caller could append.
+// reaches the formatter only on a changed merge or a pure-skip merge,
+// and both always carry at least one clause — a changed merge an
+// Added entry, a pure-skip merge a skip entry — so the empty return
+// is a totality guard, never a report a caller could append.
 func formatReviewMatrixMergeEntry(outRel string, res *ReviewMatrixMergeResult) string {
 	clauses := slices.Concat(
 		mergeReportClauses("added ", mergeReportAddedArrow, res.Added),

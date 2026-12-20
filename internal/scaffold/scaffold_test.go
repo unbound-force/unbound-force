@@ -2595,7 +2595,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/uf-workflow-types.ts",
 	// UF finale plugin (1)
 	"opencode/plugins/uf-finale/index.ts",
-	// Shared lib modules (17)
+	// Shared lib modules (18)
 	"opencode/lib/agent-executor.ts",
 	"opencode/lib/branch-classification.ts",
 	"opencode/lib/delegation-budget.ts",
@@ -2610,6 +2610,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/review-dispatch-sibling-evidence.ts",
 	"opencode/lib/review-diff.ts",
 	"opencode/lib/review-diff-manifest.ts",
+	"opencode/lib/review-matrix-disabled.ts",
 	"opencode/lib/reviewer-manifest.ts",
 	"opencode/lib/review-threads.ts",
 	"opencode/lib/run-timeout.ts",
@@ -2668,6 +2669,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/lib/review-dispatch-sibling-evidence.ts", source: ".opencode/lib/review-dispatch-sibling-evidence.ts"},
 	{asset: "opencode/lib/review-diff.ts", source: ".opencode/lib/review-diff.ts"},
 	{asset: "opencode/lib/review-diff-manifest.ts", source: ".opencode/lib/review-diff-manifest.ts"},
+	{asset: "opencode/lib/review-matrix-disabled.ts", source: ".opencode/lib/review-matrix-disabled.ts"},
 	{asset: "opencode/lib/reviewer-manifest.ts", source: ".opencode/lib/reviewer-manifest.ts"},
 	{asset: "opencode/lib/review-threads.ts", source: ".opencode/lib/review-threads.ts"},
 	{asset: "opencode/lib/run-timeout.ts", source: ".opencode/lib/run-timeout.ts"},
@@ -4880,9 +4882,10 @@ limits:
 // Containment alone (containsPath) cannot detect a spurious or empty
 // trailing clause, so the T050 superseding tests demand the exact
 // shape. The pure-skip contract rides the same helper: a reviewer
-// added nowhere yet skipped-superseded somewhere still reports, with
-// only the skip clause — suppression is a reported observation
-// (FR-020), distinct from the no-change case FR-007 leaves unreported.
+// added nowhere yet skipped-superseded (FR-020) or skipped-disabled
+// (FR-016) somewhere still reports, with only the skip clause —
+// suppression is a reported observation, distinct from the no-change
+// case FR-007 leaves unreported.
 func assertMatrixReportedExactEntry(t *testing.T, result *Result, want string) {
 	t.Helper()
 	var matrixEntries []string
@@ -5019,6 +5022,243 @@ func TestFR020_InitMergeHonorsSupersedingPairs(t *testing.T) {
 				got, matrixPost1637Shape)
 		}
 		assertMatrixNotReportedUpdated(t, "plain init over the post-#1637 shape", result)
+	})
+}
+
+// matrixGazeTestingInEveryMode models a repository that repo-locally
+// enrolled divisor-gaze-testing — the superseder of the single FR-020
+// pair (#1637) — into every mode's advisor list while divisor-testing
+// is absent everywhere: the five other shipped reviewers appear in
+// every mode and gaze-testing closes each list. FR-020 suppression
+// therefore fires in all four modes at once — divisor-testing is
+// skipped-superseded everywhere and adopted nowhere — which makes this
+// the pure-skip-superseded counterpart of the flat-disabled seed: the
+// merge appends nothing (Changed stays false) yet still has a
+// suppression to report. Derived from matrixMissingTesting by closing
+// each advisor list with the superseder, so the non-advisor blocks
+// stay byte-shared with the other FR-005 fixtures and a future drift
+// in the base fixture cannot silently weaken this one.
+var matrixGazeTestingInEveryMode = strings.NewReplacer(
+	"    - divisor-sre\n  spec:", "    - divisor-sre\n    - divisor-gaze-testing\n  spec:",
+	"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-gaze-testing\n  triage:",
+	"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-gaze-testing\n  feedback:",
+	"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-gaze-testing\nruns: {}",
+).Replace(matrixMissingTesting)
+
+// matrixTestingDisabledInCodeMerged is what a plain uf init must leave
+// on disk for the per-mode-disabled seed of
+// TestFR005_InitMergeRespectsDisabled: matrixMissingTesting with
+// divisor-testing appended to the spec, triage, and feedback advisor
+// lists (never code — the opt-out covers it) plus the per-mode
+// disabled block the user wrote, which the merge preserves verbatim
+// (FR-006). Derived so the only difference from the seed is the three
+// appended advisor lines; the test's strip self-check proves that
+// byte-locally.
+var matrixTestingDisabledInCodeMerged = strings.NewReplacer(
+	"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-testing\n  triage:",
+	"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-testing\n  feedback:",
+	"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-testing\nruns: {}",
+).Replace(matrixMissingTesting) + "disabled:\n  code:\n    - divisor-testing\n"
+
+// matrixMissingCuratorAndTesting is matrixMissingTesting with the
+// divisor-curator advisor lines removed, so two shipped reviewers are
+// missing from every mode at once — the multi-disabled seed shape
+// TestFR016_InitReportsSkippedDisabledPerMode suppresses in two
+// different modes. Derived (and self-checked in the test) because the
+// curator lines appear exactly once per mode in the base fixture and
+// nowhere else.
+var matrixMissingCuratorAndTesting = strings.ReplaceAll(
+	matrixMissingTesting, "    - divisor-curator\n", "")
+
+// TestFR005_InitMergeRespectsDisabled pins the opt-out half of the
+// uf-init reviewer merge at the Run level (specs/038 FR-005 condition
+// 2, FR-001, US2 acceptance scenarios 2 and 3, task T025) — and its
+// flat and per-mode legs together are the task T022 verification that
+// init's merge respects disabled in both shapes: a missing-but-disabled
+// reviewer is never re-added in the suppressed mode or modes, every
+// mode the opt-out does not cover still adopts it, and the empty forms
+// of the key suppress nothing (specs/038 edge case). The flat seed —
+// divisor-testing missing everywhere and disabled flat — is the
+// pure-skip shape: the merge appends nothing, the file survives a
+// plain Run byte-identical, and the suppression still reaches
+// Result.Updated with only its skip clause. That report is the
+// FR-016/T050 reconciliation applyReviewMatrixMerge now implements
+// (T022): skip suppression is a reported observation — "the 'updated'
+// report for the matrix file MUST name that reviewer and the
+// suppressed modes ... so suppression by configuration is visible at
+// the point of merge" (FR-016; FR-020 mirrors it for superseding
+// skips) — while a no-op with no skips stays unreported under Skipped
+// (FR-007, pinned by TestFR005_InitLeavesCompleteMatrixUnchanged).
+// The engine's TestMergeReviewMatrix_RespectsDisabledEntries pins the
+// same conditions without the Run wiring; these tests pin the wiring.
+func TestFR005_InitMergeRespectsDisabled(t *testing.T) {
+	t.Run("flat disabled suppresses every mode and reports the pure skip", func(t *testing.T) {
+		seed := matrixMissingTesting + "disabled: [divisor-testing]\n"
+		dir := seedReviewMatrixIntoTempDir(t, seed)
+
+		// First run: nothing to adopt — divisor-testing is missing
+		// everywhere and disabled everywhere — so the bytes stay
+		// byte-identical and the skip report is the only observable.
+		result, got := runPlainInitAndReadMatrix(t, dir)
+		if !bytes.Equal(got, []byte(seed)) {
+			t.Errorf("a fully-disabled merge must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s", got, seed)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (skipped disabled: divisor-testing -> [code spec triage feedback])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
+
+		// Second run over the same tree: suppression is a standing
+		// state, not a transition, so every merge point reports it —
+		// FR-016's "visible at the point of merge" — with the same
+		// entry and still no byte change. This is deliberately NOT the
+		// T017 no-report-churn case: that contract covers the
+		// nothing-suppressed no-op.
+		resultSecond, gotSecond := runPlainInitAndReadMatrix(t, dir)
+		if !bytes.Equal(gotSecond, []byte(seed)) {
+			t.Errorf("second run must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s", gotSecond, seed)
+		}
+		assertMatrixReportedExactEntry(t, resultSecond,
+			".uf/review-matrix.yaml (skipped disabled: divisor-testing -> [code spec triage feedback])")
+	})
+
+	t.Run("per-mode disabled suppresses only that mode", func(t *testing.T) {
+		// Fixture self-check: stripping the appended advisor lines from
+		// the merged expectation must reproduce the seed
+		// byte-for-byte, proving the two differ by exactly the three
+		// appended divisor-testing lines (spec, triage, feedback) — the
+		// opt-out-covered code list stays byte-stable, and the user's
+		// disabled block survives the re-encode verbatim.
+		seed := matrixMissingTesting + "disabled:\n  code:\n    - divisor-testing\n"
+		if stripped := strings.ReplaceAll(matrixTestingDisabledInCodeMerged,
+			"    - divisor-sre\n    - divisor-testing\n", "    - divisor-sre\n"); stripped != seed {
+			t.Fatalf("test fixture drift: merged expectation is not the seed plus three appended divisor-testing advisor lines:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		if !bytes.Equal(got, []byte(matrixTestingDisabledInCodeMerged)) {
+			t.Errorf("merged matrix must add divisor-testing to spec, triage, and feedback only — the disabled code mode must stay byte-stable:\ngot:\n%s\nwant:\n%s",
+				got, matrixTestingDisabledInCodeMerged)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [spec triage feedback]; skipped disabled: divisor-testing -> [code])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+		}
+	})
+
+	t.Run("empty flat disabled list suppresses nothing", func(t *testing.T) {
+		// FR-001's empty form is no suppression (specs/038 edge case):
+		// the merge adopts divisor-testing everywhere and the report
+		// carries no skip clause. The merged expectation is the
+		// T015-pinned adoption output plus the user's disabled key,
+		// which the re-encode keeps in place (FR-006).
+		seed := matrixMissingTesting + "disabled: []\n"
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		want := matrixMissingTestingMerged + "disabled: []\n"
+		if !bytes.Equal(got, []byte(want)) {
+			t.Errorf("an empty flat disabled list must adopt divisor-testing everywhere:\ngot:\n%s\nwant:\n%s",
+				got, want)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+
+	t.Run("empty per-mode disabled list suppresses nothing", func(t *testing.T) {
+		seed := matrixMissingTesting + "disabled:\n  code: []\n"
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		want := matrixMissingTestingMerged + "disabled:\n  code: []\n"
+		if !bytes.Equal(got, []byte(want)) {
+			t.Errorf("an empty per-mode disabled list must adopt divisor-testing everywhere, code included:\ngot:\n%s\nwant:\n%s",
+				got, want)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+}
+
+// TestFR016_InitReportsSkippedDisabledPerMode pins the reporting half
+// of the opt-out merge at the Run level (specs/038 FR-016, US2
+// acceptance scenario 6, task T044): when uf init skips a shipped
+// reviewer for a mode because it is disabled, the matrix "updated"
+// report names that reviewer and the suppressed modes — every skipped
+// clause's agent sorted inside its group, modes in ReviewModes schema
+// order, the ASCII -> of FR-016's example form. The multi-disabled
+// seed exercises two agents suppressed in two different modes at
+// once, so one entry must carry both added clauses and both skip
+// clauses with nothing interleaved and nothing dropped; the superseded
+// mirror subtest pins the same wiring for the FR-020 skip class so
+// neither suppression kind can silently diverge from the other (the
+// reconciliation T022 landed in applyReviewMatrixMerge).
+func TestFR016_InitReportsSkippedDisabledPerMode(t *testing.T) {
+	t.Run("multi-disabled entry names both agents and every suppressed mode", func(t *testing.T) {
+		// Derivation self-check: matrixMissingTesting must carry
+		// exactly one curator advisor line per mode and no others, so
+		// the removal that builds matrixMissingCuratorAndTesting
+		// cannot silently drop a line elsewhere.
+		if curatorLines := strings.Count(matrixMissingTesting, "    - divisor-curator\n"); curatorLines != 4 {
+			t.Fatalf("test fixture drift: matrixMissingTesting carries %d advisor curator lines, want 4 (one per mode)",
+				curatorLines)
+		}
+		// divisor-curator is missing everywhere and disabled for code;
+		// divisor-testing is missing everywhere and disabled for
+		// triage: curator is adopted everywhere but code, testing
+		// everywhere but triage, and both suppressions must surface in
+		// one entry.
+		seed := matrixMissingCuratorAndTesting +
+			"disabled:\n  code:\n    - divisor-curator\n  triage:\n    - divisor-testing\n"
+
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+
+		parsed := parsePreservationMatrix(t, got)
+		if parsed.Disabled == nil {
+			t.Errorf("merged matrix dropped the user's disabled block (FR-006 preservation):\n%s", got)
+		}
+		wantAdvisor := map[string][]string{
+			"code":     {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-testing"},
+			"spec":     {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator", "divisor-testing"},
+			"triage":   {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator"},
+			"feedback": {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator", "divisor-testing"},
+		}
+		for mode, want := range wantAdvisor {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, want) {
+				t.Errorf("advisor[%s] = %v, want %v (adoption everywhere the opt-out does not cover, in sorted candidate order)",
+					mode, advisors, want)
+			}
+		}
+
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-curator → [spec triage feedback]; added divisor-testing → [code spec feedback]; skipped disabled: divisor-curator -> [code]; skipped disabled: divisor-testing -> [triage])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+		}
+	})
+
+	t.Run("pure-skip superseded reports only its skip clause", func(t *testing.T) {
+		// The FR-020 mirror of the flat-disabled pure skip: the
+		// superseder is listed in every mode, divisor-testing is
+		// missing everywhere, so the merge adopts nothing — and the
+		// suppression must still reach Result.Updated, or the
+		// superseded skip class would be silent where the disabled
+		// class reports (the inconsistency the T022 reconciliation
+		// closed).
+		if stripped := strings.ReplaceAll(matrixGazeTestingInEveryMode, "    - divisor-gaze-testing\n", ""); stripped != matrixMissingTesting {
+			t.Fatalf("test fixture drift: the derived seed is not matrixMissingTesting with divisor-gaze-testing closing every advisor list:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixGazeTestingInEveryMode)
+		if !bytes.Equal(got, []byte(matrixGazeTestingInEveryMode)) {
+			t.Errorf("a pure-skip superseded merge must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s",
+				got, matrixGazeTestingInEveryMode)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (skipped superseded: divisor-testing -> [code spec triage feedback])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
 	})
 }
 
