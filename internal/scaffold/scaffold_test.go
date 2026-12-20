@@ -4504,6 +4504,138 @@ func TestFR010_InitMergeLeavesCustomAgentsUntouched(t *testing.T) {
 	})
 }
 
+// seedReviewMatrixIntoTempDir seeds a review matrix into a fresh temp
+// directory and returns the directory path, so repeated-run tests can
+// overwrite the on-disk matrix between runs and run plain init again over
+// the same tree — the flow seedReviewMatrixAndRunInit's single-run shape
+// cannot express. The seed steps mirror that helper exactly (same .uf
+// layout, permissions, and failure messages); the existing helper stays
+// untouched so the T015/T016 tests keep the red/green state they pin.
+func seedReviewMatrixIntoTempDir(t *testing.T, matrix string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".uf", "review-matrix.yaml"), []byte(matrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix: %v", err)
+	}
+	return dir
+}
+
+// runPlainInitAndReadMatrix runs a plain (no --force) scaffold Run over
+// dir and returns the run result together with the matrix bytes read back
+// from disk — the same run-and-read shape seedReviewMatrixAndRunInit
+// performs around its single run, split so the caller controls how many
+// times init runs over one tree.
+func runPlainInitAndReadMatrix(t *testing.T, dir string) (*Result, []byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	return result, got
+}
+
+// assertMatrixNotReportedUpdated pins the reporting half of the no-op
+// contract (specs/038 FR-007, US1 acceptance scenario 2): a plain Run
+// that changed nothing about the matrix must not report it under
+// Result.Updated. Substring matching covers every report form the matrix
+// entry can carry, from the bare deployed path to the parenthesized
+// added-reviewer detail of the data-model state-transition contract.
+func assertMatrixNotReportedUpdated(t *testing.T, label string, result *Result) {
+	t.Helper()
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			t.Errorf("%s left the matrix unchanged yet reported it as updated: %q", label, entry)
+		}
+	}
+}
+
+// TestFR005_SecondInitRunIsIdempotent pins the repeated-run stability of
+// the uf-init reviewer merge (specs/038 FR-005/FR-007, US1 acceptance
+// scenario 2, task T017): a second plain Run over an already-merged
+// matrix must produce zero further change — the file stays byte-identical
+// (no duplicate appends, no reordering, no reformat) and Result.Updated
+// carries no matrix entry (no report churn) — and an already-complete
+// matrix must show the same stability on every run, so the merge's
+// changed-detection stays value-based, never run-count-based. Written
+// test-first (tasks.md Phase 3 execution order): the missing-seed case's
+// first-run assertion (divisor-testing present in every mode) is red
+// until the merge implementation lands (T010-T014); it reports with
+// t.Errorf — not t.Fatalf — so the simulated-merged idempotence leg in
+// the same subtest still runs and stays green-pinnable today.
+func TestFR005_SecondInitRunIsIdempotent(t *testing.T) {
+	t.Run("second run over a merged matrix changes nothing", func(t *testing.T) {
+		dir := seedReviewMatrixIntoTempDir(t, matrixMissingTesting)
+
+		_, gotFirst := runPlainInitAndReadMatrix(t, dir)
+
+		// First-run adoption check (FR-005): after the run the file
+		// must carry divisor-testing in every mode's advisor list — the
+		// precondition the second-run leg below builds on. The first
+		// run's Result.Updated report is T015's assertion
+		// (TestFR005_InitMergesMissingReviewerIntoEveryMode); this test
+		// ignores it and pins only the repeated-run behavior. Red until
+		// the merge lands; Errorf rather than Fatalf so the idempotence
+		// leg below still executes and can be verified today.
+		parsedFirst := parsePreservationMatrix(t, gotFirst)
+		for _, mode := range []string{"code", "spec", "triage", "feedback"} {
+			if !slices.Contains(parsedFirst.Advisor[mode], "divisor-testing") {
+				t.Errorf("after the first run, advisor[%s] = %v, want divisor-testing present (the merge must adopt the persona in every mode)",
+					mode, parsedFirst.Advisor[mode])
+			}
+		}
+
+		// Simulate the merged state: overwrite the on-disk matrix with
+		// the exact bytes a successful first-run merge must produce
+		// (matrixMissingTestingMerged — the T010-T014 output that
+		// TestFR006_InitMergeTouchesOnlyMissingAdvisorLines pins). The
+		// merge does not exist yet, so this overwrite stands in for it;
+		// once T010-T014 land it becomes a byte-identical no-op. Either
+		// way the idempotence contract under test — a plain Run over an
+		// already-merged matrix changes nothing — holds regardless of
+		// how the merged state came to be.
+		if err := os.WriteFile(filepath.Join(dir, ".uf", "review-matrix.yaml"), []byte(matrixMissingTestingMerged), 0o644); err != nil {
+			t.Fatalf("overwrite matrix with simulated merged state: %v", err)
+		}
+
+		resultSecond, gotSecond := runPlainInitAndReadMatrix(t, dir)
+
+		if !bytes.Equal(gotSecond, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("second run over a merged matrix changed it:\ngot:\n%s\nwant (byte-identical to the merged state):\n%s",
+				gotSecond, matrixMissingTestingMerged)
+		}
+		assertMatrixNotReportedUpdated(t, "second run", resultSecond)
+	})
+
+	t.Run("already-complete matrix stays stable across repeated runs", func(t *testing.T) {
+		dir := seedReviewMatrixIntoTempDir(t, matrixMissingTestingMerged)
+
+		// TestFR005_InitLeavesCompleteMatrixUnchanged (T015) pins the
+		// single-run no-op; this leg pins that the same holds on a
+		// repeated run, so the merge's "changed" detection cannot be
+		// run-count-based.
+		for _, label := range []string{"first run", "second run"} {
+			result, got := runPlainInitAndReadMatrix(t, dir)
+			if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+				t.Errorf("%s over an already-complete matrix changed it:\ngot:\n%s\nwant (byte-identical seed):\n%s",
+					label, got, matrixMissingTestingMerged)
+			}
+			assertMatrixNotReportedUpdated(t, label, result)
+		}
+	})
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
