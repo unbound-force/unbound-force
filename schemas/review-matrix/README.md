@@ -1,13 +1,19 @@
 # Review Matrix Schema
 
 The review matrix is the canonical policy input for explicit-first
-Divisor review dispatch. Version 3 defines model profiles (with
+Divisor review dispatch. Membership in the review matrix decides
+which reviewers run in each mode; reviewer capabilities determine
+relevance within that set. Version 3 defines model profiles (with
 optional `model` fields), mode defaults, advisor allowlists, ordered
-explicit runs, opt-in risk augmentation, and execution limits.
+explicit runs, risk augmentation, and execution limits.
 
 The schema validates structural contracts only. The dispatch planner
-resolves profile references, applies variant overrides, selects host
-fallback, and enforces cross-field planning rules.
+applies the matrix membership gate first: an agent not listed for
+the dispatched mode plans as a `not-in-matrix` skip rather than a
+host-model fallback run. Reviewer capabilities determine relevance
+within the matrix-listed set. The planner resolves profile
+references, applies variant overrides, and enforces cross-field
+planning rules.
 
 ## Files
 
@@ -20,7 +26,7 @@ fallback, and enforces cross-field planning rules.
   run-level variant override, and optional per-run timeout
   derivation limits.
 - `samples/valid-host-fallback-absence.json` proves that advisor and
-  run entries are optional, preserving planner-level host fallback.
+  run entries are optional at the schema level.
 - `samples/invalid-*.json` exercise rejection boundaries.
 
 ## Override File

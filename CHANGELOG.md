@@ -1338,6 +1338,30 @@ Each entry follows the format: `- <change-name>: <summary>`.
   agents. (Spec:
   openspec/changes/uf-init-update-divisor-personas/,
   Fixes: #1617)
+- review-matrix-source-of-truth: the review matrix
+  (`.uf/review-matrix.yaml`) is now the source of truth for
+  which Divisor reviewers run per mode: a reviewer is
+  scheduled only when the matrix lists it for that mode
+  (`advisor[mode]` or `runs[mode]`), checked before
+  `relevance()` so the gate applies in `--full` mode and to
+  the baseline reviewers. Removing a reviewer from the
+  matrix stops it in that mode while its persona file and
+  manifest entry stay installed; `uf init` keeps installing
+  every shipped persona regardless of the matrix. Extra
+  `divisor-*` agents the matrix does not list are skipped
+  as `not-in-matrix` without failing the plan. The tier-cap
+  floor now counts matrix-scheduled baseline reviewers
+  (`baseline_scheduled_count`) instead of `always-required`
+  reason codes (modified `tier-agent-cap` FR-001). The
+  stale-entry advisory no longer suggests removing manifest
+  entries and stays silent for matrix-disabled reviewers.
+  The scaffolded template documents that membership decides
+  which reviewers run and that an `always` entry is inert
+  for a mode the agent is not listed in, and the
+  dispatch-advisor skill's contract statements match the
+  gate. (Spec:
+  openspec/changes/review-matrix-source-of-truth/,
+  Fixes: #1616)
 - ci-pr-scope-via-ship: the `changes` jobs in `ci_local.yml` and
   `ci_checks.yml` now call jflowers/ship's reusable
   `pr-scope.yml` (pinned by SHA) instead of

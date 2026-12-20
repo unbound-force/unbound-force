@@ -14,12 +14,19 @@ defaults:
   triage: standard
   feedback: standard
 # These overrides apply only when the advisor generates a run.
+# If an agent is not listed in `advisor` for a mode, its `always`
+# entry is inert for that mode: no warning, no error.
 always:
   divisor-adversary: heavy
   divisor-sre: lightweight
-# Membership permits generated runs; reviewer capabilities still
-# determine
-# whether an agent is relevant to a particular review.
+# Membership decides which reviewers run:
+# an agent runs in a mode only when the
+# matrix lists it for that mode (in
+# `advisor[mode]` or with a `runs[mode]`
+# entry). Reviewer capabilities still
+# determine relevance within that set,
+# and `full` includes every matrix-listed
+# reviewer for the mode.
 advisor:
   code:
     - divisor-adversary
@@ -28,6 +35,9 @@ advisor:
     - divisor-guard
     - divisor-sre
     - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
   spec:
     - divisor-adversary
     - divisor-architect
@@ -35,6 +45,9 @@ advisor:
     - divisor-guard
     - divisor-sre
     - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
   triage:
     - divisor-adversary
     - divisor-architect
@@ -42,6 +55,9 @@ advisor:
     - divisor-guard
     - divisor-sre
     - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
   feedback:
     - divisor-adversary
     - divisor-architect
@@ -49,6 +65,9 @@ advisor:
     - divisor-guard
     - divisor-sre
     - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
 # Explicit mode/agent arrays are authoritative and preserve
 # declaration order.
 # The canonical policy starts without explicit replacements.

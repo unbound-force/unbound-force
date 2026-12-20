@@ -54,6 +54,13 @@ export type ReviewCategory = z.infer<typeof CategorySchema>
 /** Narrow YAML parsing boundary supplied by Bun in production and by tests in isolation. */
 export type YamlParser = (text: string) => unknown
 
+/**
+ * The registry of shipped reviewers: every key MUST appear in the
+ * parsed manifest with the canonical capability and scopes, or
+ * parseReviewerManifest throws. That guard protects manifest-file
+ * integrity only — matrix membership is the planner's concern and is
+ * never consulted here.
+ */
 const KNOWN_REVIEWERS: Readonly<Record<string, Omit<Reviewer, "agent">>> = {
   "divisor-adversary": {
     capability: "review",
@@ -123,6 +130,17 @@ function equalStrings(left: readonly string[], right: readonly string[]): boolea
 
 /**
  * Parses and closed-validates a version 1 reviewer manifest, including the canonical scope table.
+ *
+ * The manifest is the registry of shipped reviewers; the review matrix
+ * (.uf/review-matrix.yaml) is the scheduling policy (design D5 of
+ * review-matrix-source-of-truth, RD-FR-069). A reviewer removed from
+ * the matrix keeps its manifest entry, and this parser neither reads
+ * nor knows the matrix — matrix membership is resolved by the planner
+ * at dispatch time. The KNOWN_REVIEWERS checks below are manifest-file
+ * integrity guards: they fire only when the manifest file itself is
+ * edited to drop or alter a shipped reviewer, never for a
+ * matrix-disabled reviewer that still has its manifest entry.
+ *
  * @param text YAML or JSON policy text.
  * @param parser Injected YAML parser.
  * @returns The validated reviewer manifest.

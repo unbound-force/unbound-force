@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   createBunYamlParser,
+  isListedInMatrix,
   parseReviewMatrix,
   parseReviewerManifest,
   planReviewDispatch,
@@ -194,6 +195,14 @@ describe("diff profiling and reviewer selection", () => {
   })
 
   it("selects by exact scopes while excluding content and pruning Curator", async () => {
+    // RD-FR-067: the membership gate runs before relevance(), so this local
+    // matrix keeps divisor-curator and divisor-scribe listed for code — the
+    // relevance-stage exclusions (curator-pruned, content-capability) stay
+    // exercised behind the gate — while divisor-sre stays unlisted and pins
+    // the gate's clean not-in-matrix skip that replaces its old host-model
+    // fallback include.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = [...matrix.advisor.code, "divisor-curator", "divisor-scribe"]
     const plan = await planReviewDispatch(
       {
         mode: "code",
@@ -209,13 +218,18 @@ describe("diff profiling and reviewer selection", () => {
         augment: false,
         changed_files: [changedFile(".github/workflows/ci.yml", 4)],
       },
-      dependencies(),
+      dependencies(matrix),
     )
 
-    expect(included(plan, "divisor-adversary")).toHaveLength(2)
+    // Only architect's canonical scopes intersect the ci-cd category; the
+    // matrix-listed baselines honestly scope-miss with no always-required
+    // exemption (RD-FR-067).
     expect(included(plan, "divisor-architect")).toHaveLength(1)
-    expect(included(plan, "divisor-guard")).toHaveLength(1)
-    expect(included(plan, "divisor-sre")).toHaveLength(1)
+    expect(included(plan, "divisor-adversary")).toHaveLength(0)
+    expect(included(plan, "divisor-guard")).toHaveLength(0)
+    expect(plan.entries.find((entry) => entry.agent === "divisor-adversary")?.reason_code).toBe("scope-miss")
+    expect(plan.entries.find((entry) => entry.agent === "divisor-guard")?.reason_code).toBe("scope-miss")
+    expect(plan.entries.find((entry) => entry.agent === "divisor-sre")?.reason_code).toBe("not-in-matrix")
     expect(plan.entries.find((entry) => entry.agent === "divisor-curator")?.reason_code).toBe(
       "curator-pruned",
     )
@@ -263,7 +277,8 @@ describe("issue-content profiling", () => {
     )
     expect(plan.status).toBe("ready")
 
-    // adversary and guard are always-required — kept under cap of 2
+    // adversary and guard are baselines — kept under cap of 2 by the
+    // baseline priority bucket and the baseline_scheduled_count floor
     // (adversary has 2 explicit runs in code mode, so count unique agents)
     const uniqueIncluded = [...new Set(
       plan.entries
@@ -408,7 +423,7 @@ describe("issue-content profiling", () => {
     expect(tierCapSkips).toHaveLength(0)
   })
 
-  it("floor enforcement clamps cap below always-required count", async () => {
+  it("floor enforcement clamps cap below baseline_scheduled_count", async () => {
     const customMatrix = cloneFixture(matrixFixture) as Record<string, unknown>
     ;(customMatrix as Record<string, unknown>).limits = {
       tier_caps: { lightweight: 1 },
@@ -428,8 +443,8 @@ describe("issue-content profiling", () => {
     )
     expect(plan.status).toBe("ready")
 
-    // cap=1 but 2 always-required agents → effectiveCap = max(1, 2) = 2
-    // Both always-required agents kept, scope-match agent skipped
+    // cap=1 but 2 matrix-scheduled baselines → effectiveCap = max(1, 2) = 2
+    // Both baselines kept, scope-match agent skipped
     const uniqueIncluded = [...new Set(
       plan.entries
         .filter((e) => e.decision === "include")
@@ -596,11 +611,15 @@ describe("issue-content profiling", () => {
 
 describe("run resolution and fail-closed limits", () => {
   it("emits explicit, advisor, and host sources with variant precedence", async () => {
+    // Standard-category diff so the matrix-listed baselines scope-match.
+    // divisor-testing is not listed for code, so under RD-FR-067 its entry is
+    // the membership gate's not-in-matrix skip — the one plan entry that
+    // still carries the host source idiom.
     const plan = await planReviewDispatch(
       {
         mode: "code",
         discovered_agents: ["divisor-adversary", "divisor-guard", "divisor-testing"],
-        changed_files: [changedFile("feature_test.go", 60)],
+        changed_files: [changedFile("feature.ts", 60)],
       },
       dependencies(),
     )
@@ -614,7 +633,11 @@ describe("run resolution and fail-closed limits", () => {
       variant: "low",
     })
     expect(included(plan, "divisor-guard")[0]?.source).toBe("advisor")
-    expect(included(plan, "divisor-testing")[0]?.source).toBe("host")
+    expect(plan.entries.find((entry) => entry.agent === "divisor-testing")).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
   })
 
   it("applies opt-in augmentation and records first-occurrence dedupe", async () => {
@@ -741,15 +764,29 @@ describe("run resolution and fail-closed limits", () => {
       dependencies(matrix),
     )
 
+    // RD-FR-067: the membership gate prunes the full panel to the three
+    // advisors listed for code before relevance runs, so the limits check
+    // counts — and fails loudly against — exactly that scheduled floor.
     expect(plan.status).toBe("inconclusive")
     expect(plan.limit_state).toEqual({
-      required_personas: 6,
+      required_personas: 3,
       configured_personas: 1,
-      required_runs: 6,
+      required_runs: 3,
       configured_runs: 1,
     })
-    expect(plan.entries.filter((entry) => entry.decision === "include")).toHaveLength(6)
-    expect(plan.entries.filter((entry) => entry.reason_code === "content-capability")).toHaveLength(3)
+    expect(plan.entries.filter((entry) => entry.decision === "include")).toHaveLength(3)
+    expect(
+      plan.entries
+        .filter((entry) => entry.reason_code === "not-in-matrix")
+        .map((entry) => entry.agent),
+    ).toEqual([
+      "divisor-curator",
+      "divisor-envoy",
+      "divisor-herald",
+      "divisor-scribe",
+      "divisor-sre",
+      "divisor-testing",
+    ])
     expect(
       plan.entries
         .filter((entry) => entry.decision === "include")
@@ -817,8 +854,12 @@ describe("optional profile models", () => {
   })
 
   it("returns model: null from profilePair when profile has no model", async () => {
-    const v3 = cloneFixture(matrixFixture)
+    const v3 = cloneFixture(matrixFixture) as MutableMatrixFixture
     delete (v3.profiles as Record<string, unknown>).lightweight.model
+    // RD-FR-067: sre must be listed for code to reach the advisor branch;
+    // its always: lightweight assignment then resolves through the
+    // model-less profile, so profilePair surfaces model: null.
+    v3.advisor.code = [...v3.advisor.code, "divisor-sre"]
     // Use a CI file to match divisor-sre's ci-cd scope
     const plan = await planReviewDispatch(
       {
@@ -906,7 +947,8 @@ describe("planner tier resolvability (RD-FR-063/064)", () => {
 
     expect(plan.status).toBe("ready")
     const includedEntries = plan.entries.filter((entry) => entry.decision === "include")
-    expect(includedEntries).toHaveLength(6)
+    // RD-FR-067: the gate prunes the full panel to the code-listed advisors.
+    expect(includedEntries).toHaveLength(3)
     expect(
       includedEntries.every((entry) => entry.source === "advisor" && entry.model === null),
     ).toBe(true)
@@ -917,8 +959,7 @@ describe("planner tier resolvability (RD-FR-063/064)", () => {
     expect(advisories).toHaveLength(1)
     expect(advisories[0]!.description).toContain('profile "standard"')
     expect(advisories[0]!.description).toContain(
-      "advisor-destination runs (divisor-adversary, divisor-architect, divisor-curator, " +
-        "divisor-guard, divisor-sre, divisor-testing)",
+      "advisor-destination runs (divisor-adversary, divisor-architect, divisor-guard)",
     )
   })
 
@@ -975,24 +1016,31 @@ describe("planner tier resolvability (RD-FR-063/064)", () => {
     expect(inheritanceAdvisories(plan)).toHaveLength(0)
   })
 
-  it("emits no advisory for host-fallback entries on a model-less matrix", async () => {
+  it("emits no advisory for not-in-matrix skip entries on a model-less matrix", async () => {
+    // Standard-category diff so the listed divisor-guard scope-matches and
+    // draws the model-less inheritance advisory; divisor-sre is absent from
+    // advisor.code, so under RD-FR-067 its entry is the membership gate's
+    // not-in-matrix skip — host-sourced, model null, and no advisory of
+    // its own.
     const plan = await planReviewDispatch(
       {
         mode: "code",
         discovered_agents: ["divisor-guard", "divisor-sre"],
-        changed_files: [changedFile(".github/workflows/ci.yml", 5)],
+        changed_files: [changedFile("src/feature.ts", 5)],
       },
       dependencies(matrixWithoutModel("standard")),
     )
 
     expect(plan.status).toBe("ready")
-    // divisor-sre is absent from runs and advisor.code for code mode, so it
-    // takes the host fallback — model null with its existing self-describing
-    // reason, and no advisory of its own.
-    const sreEntry = included(plan, "divisor-sre")[0]
+    const sreEntry = plan.entries.find((entry) => entry.agent === "divisor-sre")
     expect(sreEntry).toBeDefined()
-    expect(sreEntry).toMatchObject({ source: "host", model: null })
-    expect(sreEntry!.reason).toContain("active host model")
+    expect(sreEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+      model: null,
+    })
+    expect(sreEntry!.reason).toContain("is not listed for code in the review matrix")
 
     const advisories = inheritanceAdvisories(plan)
     expect(advisories).toHaveLength(1)
@@ -1358,13 +1406,19 @@ describe("override file read failure", () => {
 
 describe("planner error remediation (unleash-pipeline-hardening)", () => {
   it("enriches the unregistered discovered-agent error with remediation and both lists", async () => {
+    // RD-FR-068: a discovered agent the matrix lists for the mode but the
+    // manifest does not carry still fails the plan through the enriched
+    // remediation error — the membership gate admits it, then the manifest
+    // lookup rejects it.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.spec = [...matrix.advisor.spec, "divisor-ghost"]
     const plan = await planReviewDispatch(
       {
         mode: "specs",
         discovered_agents: ["divisor-guard", "divisor-ghost"],
         changed_files: [changedFile("specs/042-feature/spec.md", 20)],
       },
-      dependencies(),
+      dependencies(matrix),
     )
 
     expect(plan.status).toBe("inconclusive")
@@ -1378,6 +1432,42 @@ describe("planner error remediation (unleash-pipeline-hardening)", () => {
       "Manifest-eligible agents: divisor-adversary, divisor-architect, divisor-curator, " +
         "divisor-envoy, divisor-guard, divisor-herald, divisor-scribe, divisor-sre, divisor-testing",
     )
+  })
+
+  it("skips a matrix-unlisted discovered agent without failing the plan (RD-FR-068)", async () => {
+    // The pre-gate planner failed the whole plan on this input; RD-FR-067/068
+    // turn an unlisted extra agent into a clean skip so the listed reviewers
+    // still dispatch.
+    const plan = await planReviewDispatch(
+      {
+        mode: "specs",
+        discovered_agents: ["divisor-guard", "divisor-ghost"],
+        changed_files: [changedFile("specs/042-feature/spec.md", 20)],
+      },
+      dependencies(),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const ghostEntry = plan.entries.find((entry) => entry.agent === "divisor-ghost")
+    expect(ghostEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    // The reason names the matrix mode (spec), not the command mode (specs).
+    expect(ghostEntry!.reason).toBe("divisor-ghost is not listed for spec in the review matrix")
+    // RD-FR-069: ghost is not a manifest reviewer, so no drift advisory
+    // fires for it — and guard was discovered, so none names guard either.
+    // The matrix-listed manifest reviewers absent from discovery (adversary,
+    // architect, testing) each draw their own LOW drift advisory, pinned by
+    // the planner drift check suite below.
+    expect(
+      plan.advisories.filter(
+        (a) => a.description.includes("divisor-ghost") || a.description.includes("divisor-guard"),
+      ),
+    ).toHaveLength(0)
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
   })
 })
 
@@ -1393,13 +1483,20 @@ describe("planner drift check (unleash-pipeline-hardening)", () => {
     )
 
     expect(plan.status).toBe("ready")
-    const staleAdvisories = plan.advisories.filter((a) => a.description.includes("stale"))
-    expect(staleAdvisories.length).toBeGreaterThan(0)
-    const adversaryAdvisory = staleAdvisories.find((a) => a.description.includes("divisor-adversary"))
+    // Design D4 (RD-FR-069): the reworded drift advisory carries no "stale"
+    // token anymore — match the new wording and pin it verbatim.
+    const driftAdvisories = plan.advisories.filter((a) =>
+      a.description.includes("was not among the discovered agents"),
+    )
+    expect(driftAdvisories.length).toBeGreaterThan(0)
+    const adversaryAdvisory = driftAdvisories.find((a) => a.description.includes("divisor-adversary"))
     expect(adversaryAdvisory).toBeDefined()
     expect(adversaryAdvisory!.severity).toBe("LOW")
-    expect(adversaryAdvisory!.description).toContain("stale .uf/reviewer-capabilities.yaml entry")
-    expect(adversaryAdvisory!.description).toContain("it will not be scheduled")
+    expect(adversaryAdvisory!.description).toBe(
+      "manifest reviewer divisor-adversary was not among the discovered agents " +
+        "and is listed in the review matrix for at least one mode; it will not be scheduled. " +
+        "Restore its agent file or remove its matrix entries.",
+    )
   })
 
   it("emits no stale advisory when every manifest reviewer was discovered", async () => {
@@ -1423,7 +1520,563 @@ describe("planner drift check (unleash-pipeline-hardening)", () => {
     )
 
     expect(plan.status).toBe("ready")
-    expect(plan.advisories.filter((a) => a.description.includes("stale"))).toHaveLength(0)
+    expect(
+      plan.advisories.filter((a) => a.description.includes("was not among the discovered agents")),
+    ).toHaveLength(0)
+  })
+})
+
+describe("review matrix is source of truth (RD-FR-067/068/069)", () => {
+  // The review matrix decides which reviewers run per mode (RD-FR-067):
+  // advisor lists and explicit runs are the only scheduling channels, and
+  // the planner gates discovered agents against them before relevance.
+  // Each test clones the fixture matrix and changes exactly one listing so
+  // the pinned behavior is isolated from unrelated policy.
+
+  function matrixWithoutCodeAdvisor(agent: string): MutableMatrixFixture {
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = matrix.advisor.code.filter((name) => name !== agent)
+    return matrix
+  }
+
+  function uniqueIncludedAgents(plan: DispatchPlan): string[] {
+    return [
+      ...new Set(
+        plan.entries
+          .filter((entry) => entry.decision === "include")
+          .map((entry) => entry.agent),
+      ),
+    ]
+  }
+
+  // ReviewMatrix and MatrixMode are not exported; the predicate's own
+  // parameter types carry the validation-bypassed shapes the (m) cases need.
+  type BypassedMatrix = Parameters<typeof isListedInMatrix>[0]
+  type MatrixModeParam = Parameters<typeof isListedInMatrix>[1]
+
+  function bypassedMatrix(shape: unknown): BypassedMatrix {
+    return shape as BypassedMatrix
+  }
+
+  it("skips a code-unlisted advisor as not-in-matrix (RD-FR-067)", async () => {
+    const matrix = matrixWithoutCodeAdvisor("divisor-architect")
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const architectEntry = plan.entries.find((entry) => entry.agent === "divisor-architect")
+    expect(architectEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    // The reason names the matrix mode (code), not the command mode.
+    expect(architectEntry!.reason).toBe(
+      "divisor-architect is not listed for code in the review matrix",
+    )
+    expect(included(plan, "divisor-architect")).toHaveLength(0)
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
+    expect(included(plan, "divisor-adversary").length).toBeGreaterThan(0)
+  })
+
+  it("gates full-panel enumeration to the matrix-defined set per mode (RD-FR-067)", async () => {
+    const matrix = matrixWithoutCodeAdvisor("divisor-architect")
+
+    const codePlan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+        full: true,
+        changed_files: [changedFile("feature.ts", 5)],
+      },
+      dependencies(matrix),
+    )
+
+    // full mode enumerates within the matrix-defined set: the unlisted
+    // advisor still skips instead of joining the panel.
+    const architectSkip = codePlan.entries.find((entry) => entry.agent === "divisor-architect")
+    expect(architectSkip).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+    })
+    expect(uniqueIncludedAgents(codePlan)).toEqual(["divisor-adversary", "divisor-guard"])
+
+    const specPlan = await planReviewDispatch(
+      {
+        mode: "specs",
+        discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+        full: true,
+        changed_files: [changedFile("specs/042-feature/spec.md", 20)],
+      },
+      dependencies(matrix),
+    )
+
+    // Other modes include the agent when listed: advisor.spec still carries
+    // divisor-architect, so the full panel runs it there.
+    expect(specPlan.matrix_mode).toBe("spec")
+    expect(included(specPlan, "divisor-architect")).toHaveLength(1)
+    expect(included(specPlan, "divisor-architect")[0]!).toMatchObject({
+      source: "advisor",
+      reason_code: "full-panel",
+    })
+    expect(uniqueIncludedAgents(specPlan)).toEqual([
+      "divisor-adversary",
+      "divisor-architect",
+      "divisor-guard",
+    ])
+  })
+
+  it("gates baseline reviewers with no always-required exemption (RD-FR-067)", async () => {
+    const matrix = matrixWithoutCodeAdvisor("divisor-guard")
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const guardEntry = plan.entries.find((entry) => entry.agent === "divisor-guard")
+    expect(guardEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    expect(guardEntry!.reason).toBe(
+      "divisor-guard is not listed for code in the review matrix",
+    )
+    expect(included(plan, "divisor-guard")).toHaveLength(0)
+    expect(included(plan, "divisor-architect")).toHaveLength(1)
+    expect(included(plan, "divisor-adversary").length).toBeGreaterThan(0)
+  })
+
+  it("admits an agent with no advisor entry through explicit runs (RD-FR-067)", async () => {
+    // runs.code[agent] is the second membership channel: removing the advisor
+    // listing still leaves the agent schedulable through its explicit runs.
+    const matrix = matrixWithoutCodeAdvisor("divisor-adversary")
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const adversaryRuns = included(plan, "divisor-adversary")
+    expect(adversaryRuns).toHaveLength(2)
+    for (const entry of adversaryRuns) {
+      expect(entry).toMatchObject({
+        decision: "include",
+        source: "explicit",
+        reason_code: "explicit-run",
+      })
+    }
+    // The advisor-listed agent keeps its advisor-source run.
+    expect(included(plan, "divisor-guard")[0]!).toMatchObject({
+      source: "advisor",
+      reason_code: "advisor-run",
+    })
+  })
+
+  it("skips an extra agent in neither matrix nor manifest (RD-FR-068)", async () => {
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-ghost", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const ghostEntry = plan.entries.find((entry) => entry.agent === "divisor-ghost")
+    expect(ghostEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    expect(ghostEntry!.reason).toBe("divisor-ghost is not listed for code in the review matrix")
+    // ghost is no manifest reviewer, so no drift advisory names it.
+    expect(
+      plan.advisories.filter((a) => a.description.includes("divisor-ghost")),
+    ).toHaveLength(0)
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
+  })
+
+  it("skips a manifest-listed agent the matrix does not list (RD-FR-068)", async () => {
+    // divisor-testing carries a manifest entry but no advisor.code listing;
+    // the gate skips it before relevance could scope-match test-quality, so
+    // the manifest registry alone cannot schedule a reviewer.
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-guard", "divisor-testing"],
+        changed_files: [changedFile("feature.ts", 30), changedFile("feature_test.go", 30)],
+      },
+      dependencies(),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const testingEntry = plan.entries.find((entry) => entry.agent === "divisor-testing")
+    expect(testingEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    expect(testingEntry!.reason).toBe(
+      "divisor-testing is not listed for code in the review matrix",
+    )
+    expect(included(plan, "divisor-testing")).toHaveLength(0)
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
+    expect(included(plan, "divisor-adversary").length).toBeGreaterThan(0)
+  })
+
+  it("still fails a matrix-listed agent missing from the manifest (RD-FR-068)", async () => {
+    // The gate's negative: matrix membership is necessary, not sufficient —
+    // a listed agent without a manifest entry still fails the plan closed.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = [...matrix.advisor.code, "divisor-ghost"]
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-ghost", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("inconclusive")
+    expect(plan.workflow_result).toBe("INCONCLUSIVE")
+    const ghostError = plan.errors.find((e) => e.includes("divisor-ghost"))
+    expect(ghostError).toBeDefined()
+    expect(ghostError).toContain("discovered agent divisor-ghost has no reviewer-manifest entry")
+    // The manifest-carrying reviewer still plans.
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
+  })
+
+  it("warns for a matrix-listed missing reviewer, not a disabled one (RD-FR-069)", async () => {
+    const listedPlan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-guard"],
+        changed_files: [changedFile("feature.ts", 5)],
+      },
+      dependencies(),
+    )
+
+    // A manifest reviewer listed in the matrix but missing from discovery
+    // warns with the reworded LOW advisory, pinned verbatim.
+    expect(listedPlan.status).toBe("ready")
+    const driftAdvisories = listedPlan.advisories.filter((a) =>
+      a.description.includes("was not among the discovered agents"),
+    )
+    const testingAdvisory = driftAdvisories.find((a) => a.description.includes("divisor-testing"))
+    expect(testingAdvisory).toBeDefined()
+    expect(testingAdvisory!.severity).toBe("LOW")
+    expect(testingAdvisory!.description).toBe(
+      "manifest reviewer divisor-testing was not among the discovered agents " +
+        "and is listed in the review matrix for at least one mode; it will not be scheduled. " +
+        "Restore its agent file or remove its matrix entries.",
+    )
+    // The reworded advisory never suggests removing the manifest entry.
+    expect(
+      listedPlan.advisories.some((a) => a.description.includes("Remove the entry")),
+    ).toBe(false)
+
+    // A reviewer the matrix lists nowhere is intentionally disabled, not
+    // stale: removing divisor-testing's only listing draws no advisory.
+    const disabledMatrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    disabledMatrix.advisor.triage = disabledMatrix.advisor.triage.filter(
+      (name) => name !== "divisor-testing",
+    )
+    const disabledPlan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-guard"],
+        changed_files: [changedFile("feature.ts", 5)],
+      },
+      dependencies(disabledMatrix),
+    )
+
+    expect(disabledPlan.status).toBe("ready")
+    expect(
+      disabledPlan.advisories.filter((a) => a.description.includes("divisor-testing")),
+    ).toHaveLength(0)
+    // Liveness: still-listed missing reviewers keep their advisories.
+    expect(
+      disabledPlan.advisories.some((a) => a.description.includes("divisor-adversary")),
+    ).toBe(true)
+  })
+
+  it("keeps the manifest registry independent of matrix disablement (RD-FR-069)", async () => {
+    // The manifest is the registry, the matrix is the scheduling policy: a
+    // manifest entry for a matrix-disabled reviewer parses cleanly (the
+    // KNOWN_REVIEWERS integrity guard keys off the manifest file) and the
+    // reviewer plans as not-in-matrix instead of erroring.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.triage = matrix.advisor.triage.filter((name) => name !== "divisor-testing")
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-guard", "divisor-testing"],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(plan.errors).toEqual([])
+    const testingEntry = plan.entries.find((entry) => entry.agent === "divisor-testing")
+    expect(testingEntry).toMatchObject({
+      decision: "skip",
+      reason_code: "not-in-matrix",
+      source: "host",
+    })
+    expect(included(plan, "divisor-guard")).toHaveLength(1)
+  })
+
+  it("produces identical entry and advisory arrays across identical plans", async () => {
+    const matrix = matrixWithoutCodeAdvisor("divisor-architect")
+    const input = {
+      mode: "code" as const,
+      discovered_agents: [
+        "divisor-adversary",
+        "divisor-architect",
+        "divisor-ghost",
+        "divisor-guard",
+      ],
+      changed_files: [changedFile("feature.ts", 60)],
+    }
+
+    const first = await planReviewDispatch(input, dependencies(matrix))
+    const second = await planReviewDispatch(input, dependencies(matrix))
+
+    expect(second.entries).toEqual(first.entries)
+    expect(second.advisories).toEqual(first.advisories)
+    expect(second.errors).toEqual(first.errors)
+    // Liveness: the plan mixes gate skips with includes and emits advisories.
+    expect(first.entries.some((entry) => entry.decision === "include")).toBe(true)
+    expect(
+      first.entries
+        .filter((entry) => entry.reason_code === "not-in-matrix")
+        .map((entry) => entry.agent),
+    ).toEqual(["divisor-architect", "divisor-ghost"])
+    expect(first.advisories.length).toBeGreaterThan(0)
+  })
+
+  it("tier-cap floor retains matrix-listed baselines over earlier scope-matches", async () => {
+    // Floor path 1 (modified tier-agent-cap FR-001): cap=1 but both baseline
+    // reviewers are matrix-listed and scope-matched, so the floor clamps the
+    // effective cap to 2 and the alphabetically earlier scope-match is
+    // tier-capped instead.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    Object.assign(matrix.limits, { tier_caps: { lightweight: 1 } })
+    // Precondition: the dropped scope-match sorts before the kept baseline.
+    expect("divisor-architect" < "divisor-guard").toBe(true)
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+        changed_files: [changedFile("feature.ts", 5)],
+        augment: false,
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("ready")
+    expect(uniqueIncludedAgents(plan)).toEqual(["divisor-adversary", "divisor-guard"])
+    const tierCapSkips = plan.entries.filter((entry) => entry.reason_code === "tier-cap")
+    expect(tierCapSkips).toHaveLength(1)
+    expect(tierCapSkips[0]!.agent).toBe("divisor-architect")
+    // The reason reports the floored effective cap (2), not the configured 1.
+    expect(tierCapSkips[0]!.reason).toContain("tier cap of 2")
+  })
+
+  it("tier-cap floor drops to zero when baselines are unlisted for the mode", async () => {
+    // Floor path 2 (modified tier-agent-cap FR-001): with both baselines
+    // absent from advisor.code and no explicit runs, baseline_scheduled_count
+    // is 0, so the configured cap of 1 stands and the baselines themselves
+    // plan as not-in-matrix skips.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = ["divisor-architect", "divisor-sre"]
+    delete matrix.runs.code["divisor-adversary"]
+    Object.assign(matrix.limits, { tier_caps: { heavy: 1 } })
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: [
+          "divisor-adversary",
+          "divisor-architect",
+          "divisor-guard",
+          "divisor-sre",
+        ],
+        // A workflows-only diff: categories ["ci-cd"], security-sensitive,
+        // heavy tier.
+        changed_files: [changedFile(".github/workflows/ci.yml", 5)],
+        augment: false,
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.change_profile.tier).toBe("heavy")
+    expect(plan.change_profile.categories).toEqual(["ci-cd"])
+    expect(plan.change_profile.security_sensitive).toBe(true)
+    for (const agent of ["divisor-adversary", "divisor-guard"]) {
+      const entry = plan.entries.find((e) => e.agent === agent)
+      expect(entry).toMatchObject({ decision: "skip", reason_code: "not-in-matrix" })
+    }
+    expect(uniqueIncludedAgents(plan)).toEqual(["divisor-architect"])
+    const tierCapSkips = plan.entries.filter((entry) => entry.reason_code === "tier-cap")
+    expect(tierCapSkips).toHaveLength(1)
+    expect(tierCapSkips[0]!.agent).toBe("divisor-sre")
+    expect(tierCapSkips[0]!.reason).toContain("tier cap of 1")
+  })
+
+  it("tier-cap floor drops to zero when baselines scope-miss the change categories", async () => {
+    // Floor path 3 (modified tier-agent-cap FR-001): the baselines stay
+    // matrix-listed (adversary via runs.code, guard via advisor.code) but
+    // their canonical scopes do not intersect a workflows-only change, so
+    // they plan as scope-miss skips and baseline_scheduled_count is again 0.
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = [...matrix.advisor.code, "divisor-sre"]
+    Object.assign(matrix.limits, { tier_caps: { heavy: 1 } })
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: [
+          "divisor-adversary",
+          "divisor-architect",
+          "divisor-guard",
+          "divisor-sre",
+        ],
+        changed_files: [changedFile(".github/workflows/ci.yml", 5)],
+        augment: false,
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.change_profile.tier).toBe("heavy")
+    expect(plan.change_profile.categories).toEqual(["ci-cd"])
+    for (const agent of ["divisor-adversary", "divisor-guard"]) {
+      const entry = plan.entries.find((e) => e.agent === agent)
+      expect(entry).toMatchObject({ decision: "skip", reason_code: "scope-miss" })
+    }
+    expect(uniqueIncludedAgents(plan)).toEqual(["divisor-architect"])
+    const tierCapSkips = plan.entries.filter((entry) => entry.reason_code === "tier-cap")
+    expect(tierCapSkips).toHaveLength(1)
+    expect(tierCapSkips[0]!.agent).toBe("divisor-sre")
+    expect(tierCapSkips[0]!.reason).toContain("tier cap of 1")
+  })
+
+  it("fails closed when the matrix lists no agent for the mode (RD-FR-067)", async () => {
+    const matrix = cloneFixture(matrixFixture) as MutableMatrixFixture
+    matrix.advisor.code = []
+    delete matrix.runs.code["divisor-adversary"]
+
+    const plan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: [
+          "divisor-adversary",
+          "divisor-architect",
+          "divisor-guard",
+          "divisor-scribe",
+        ],
+        changed_files: [changedFile("feature.ts", 60)],
+      },
+      dependencies(matrix),
+    )
+
+    expect(plan.status).toBe("inconclusive")
+    expect(plan.workflow_result).toBe("INCONCLUSIVE")
+    expect(plan.entries).toHaveLength(4)
+    for (const entry of plan.entries) {
+      expect(entry).toMatchObject({
+        decision: "skip",
+        reason_code: "not-in-matrix",
+        source: "host",
+      })
+    }
+    expect(plan.errors).toContain("dispatch plan contains no runnable review assessment")
+  })
+
+  it("treats malformed matrix shapes as not listed without throwing (RD-FR-067)", () => {
+    // Schema validation rejects these shapes before planning on the normal
+    // path; the predicate's defensive widening serves the validation-bypassed
+    // fail-closed clause, so it is exercised directly.
+    const shapes: unknown[] = [
+      { advisor: { code: "divisor-guard" } },
+      { advisor: { code: { "divisor-guard": true } } },
+      { advisor: { code: 7 } },
+      { advisor: { code: null } },
+      { runs: { code: ["divisor-adversary"] } },
+      { runs: { code: "divisor-adversary" } },
+      { runs: { code: 7 } },
+      { runs: { code: null } },
+      { advisor: null, runs: null },
+      { advisor: "divisor-guard", runs: "code" },
+      { advisor: 7, runs: 7 },
+      { advisor: ["divisor-guard"], runs: [] },
+      {},
+    ]
+    const modes: MatrixModeParam[] = ["code", "spec", "triage", "feedback"]
+    const agents = ["divisor-adversary", "divisor-guard", "divisor-ghost"]
+
+    for (const shape of shapes) {
+      const matrix = bypassedMatrix(shape)
+      for (const mode of modes) {
+        for (const agent of agents) {
+          expect(() => isListedInMatrix(matrix, mode, agent)).not.toThrow()
+          expect(isListedInMatrix(matrix, mode, agent)).toBe(false)
+        }
+      }
+    }
+  })
+
+  it("resolves membership from advisor lists and explicit runs per mode", () => {
+    // Positive controls for the malformed-shape case: the predicate admits
+    // advisor-listed and explicit-run agents per mode and stays mode-specific,
+    // so the false results above come from the guards, not a blanket false.
+    const matrix = parseReviewMatrix(JSON.stringify(matrixFixture), jsonParser)
+
+    expect(isListedInMatrix(matrix, "code", "divisor-architect")).toBe(true)
+    expect(isListedInMatrix(matrix, "code", "divisor-sre")).toBe(false)
+    expect(isListedInMatrix(matrix, "spec", "divisor-guard")).toBe(true)
+    expect(isListedInMatrix(matrix, "triage", "divisor-testing")).toBe(true)
+
+    const runsOnly = bypassedMatrix({
+      runs: { code: { "divisor-adversary": [{ profile: "standard" }] } },
+    })
+    expect(isListedInMatrix(runsOnly, "code", "divisor-adversary")).toBe(true)
+    expect(isListedInMatrix(runsOnly, "code", "divisor-guard")).toBe(false)
+    expect(isListedInMatrix(runsOnly, "spec", "divisor-adversary")).toBe(false)
+
+    const advisorOnly = bypassedMatrix({ advisor: { code: ["divisor-guard"] } })
+    expect(isListedInMatrix(advisorOnly, "code", "divisor-guard")).toBe(true)
+    expect(isListedInMatrix(advisorOnly, "spec", "divisor-guard")).toBe(false)
   })
 })
 
