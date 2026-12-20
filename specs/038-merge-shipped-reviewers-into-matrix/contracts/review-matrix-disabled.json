@@ -37,6 +37,6 @@
     { "reason": "empty string entry", "value": [""] },
     { "reason": "null entry", "value": [null] },
     { "reason": "wrong-case name", "value": ["Divisor-Curator"] },
-    { "reason": "overlong name", "value": ["divisor-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }
+    { "reason": "overlong name", "value": ["divisor-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }
   ]
 }
