@@ -4636,6 +4636,373 @@ func TestFR005_SecondInitRunIsIdempotent(t *testing.T) {
 	})
 }
 
+// matrixGazeTestingInCodeSpec is a valid v3 review matrix modeling a
+// repository that repo-locally enrolled divisor-gaze-testing — the
+// superseder of the single FR-020 pair (#1637) — into its code and
+// spec modes only, and predates the divisor-testing release everywhere:
+// the five other shipped reviewers appear in every mode,
+// divisor-gaze-testing closes the code and spec advisor lists, and
+// divisor-testing is absent from all four modes. Under FR-005/FR-020
+// the two superseder-listed modes must not gain divisor-testing (the
+// superseder covers the same test-quality ground; running both
+// duplicates findings), while triage and feedback still adopt it. The
+// non-advisor blocks mirror matrixMissingTesting so the superseding
+// behavior is the only difference under test. The superseder itself is
+// a project-local enrollment, never a shipped merge candidate (FR-010):
+// init must not add divisor-gaze-testing to the modes that lack it
+// (triage, feedback).
+const matrixGazeTestingInCodeSpec = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixGazeTestingInCodeSpecMerged is what a plain uf init must leave
+// on disk for the matrixGazeTestingInCodeSpec seed (FR-005/FR-020, task
+// T050): the seed plus one appended "    - divisor-testing" advisor
+// line in each of triage and feedback — and nothing else. The
+// superseder-listed code and spec lists stay byte-stable:
+// divisor-testing must not join them, and the merge never touches the
+// superseder's own entries.
+const matrixGazeTestingInCodeSpecMerged = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixPost1637Shape is a valid v3 review matrix shaped like this
+// repository's own deployed .uf/review-matrix.yaml as change #1637
+// leaves it: every mode's advisor list carries all six shipped
+// review-capable personas (divisor-adversary, divisor-architect,
+// divisor-curator, divisor-guard, divisor-sre, divisor-testing) plus
+// the three project-local enrollments divisor-gaze-testing,
+// divisor-determinism, and divisor-linguist, in the deployed order.
+// None of the three project-local names is a shipped merge candidate
+// (FR-010), and every shipped reviewer is already listed in every
+// mode, so a plain init is a byte-identical no-op — the stability US1
+// acceptance scenario 4 demands for this repository's own matrix
+// across subsequent plain init runs. The non-advisor blocks stay
+// minimal but schema-valid.
+const matrixPost1637Shape = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// assertMatrixReportedExactEntry pins the exact report entry the
+// reviewer merge must contribute to Result.Updated (specs/038
+// FR-007/FR-016/FR-020 report contract): exactly one entry naming
+// .uf/review-matrix.yaml may appear, and it must equal want verbatim —
+// clause order, the Unicode → of every added clause, the ASCII -> of
+// every skipped clause, and the "; " clause separator included.
+// Containment alone (containsPath) cannot detect a spurious or empty
+// trailing clause, so the T050 superseding tests demand the exact
+// shape. The pure-skip contract rides the same helper: a reviewer
+// added nowhere yet skipped-superseded somewhere still reports, with
+// only the skip clause — suppression is a reported observation
+// (FR-020), distinct from the no-change case FR-007 leaves unreported.
+func assertMatrixReportedExactEntry(t *testing.T, result *Result, want string) {
+	t.Helper()
+	var matrixEntries []string
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			matrixEntries = append(matrixEntries, entry)
+		}
+	}
+	if len(matrixEntries) != 1 {
+		t.Errorf("Result.Updated carries %d entries naming .uf/review-matrix.yaml, want exactly 1 (%q): %+v",
+			len(matrixEntries), want, result.Updated)
+		return
+	}
+	if matrixEntries[0] != want {
+		t.Errorf("matrix report entry = %q, want exactly %q", matrixEntries[0], want)
+	}
+}
+
+// TestFR020_InitMergeHonorsSupersedingPairs pins the superseding-pair
+// behavior of the uf-init reviewer merge (specs/038 FR-020, US1
+// acceptance scenario 4, task T050). The single named superseding pair
+// — divisor-testing superseded by divisor-gaze-testing (#1637) — both
+// bounds and reports the FR-005 merge: a mode whose advisor list
+// already contains the superseder must not gain the superseded
+// reviewer, every other mode still adopts it, and no superseding skip
+// is ever silent — the matrix report entry carries an added clause and
+// a skipped-superseded clause joined by "; ", the added clause keeping
+// the T015-pinned "added divisor-X → [modes]" form (Unicode →) and the
+// skipped clause mirroring FR-016's skipped-disabled form
+// ("skipped superseded: divisor-X -> [modes]", ASCII ->). The superseder
+// itself is repo-locally enrolled and never a shipped merge candidate,
+// so init never adds divisor-gaze-testing. Written test-first (tasks.md
+// Phase 3 execution order): the merged-expectation subtests MUST fail
+// until the merge and its superseding-pair application land (T010-T014,
+// T048, T049); the post-#1637 byte-identity subtest is green today by
+// design and stays green — its comment explains why that green is the
+// pinned behavior, not an accident of missing code.
+func TestFR020_InitMergeHonorsSupersedingPairs(t *testing.T) {
+	t.Run("lacking both testing and superseder gains testing in every mode", func(t *testing.T) {
+		// matrixMissingTesting omits BOTH divisor-testing and
+		// divisor-gaze-testing from every mode, so FR-020 suppression
+		// never triggers and FR-005 adoption applies to all four modes.
+		result, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+		if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("merged matrix must adopt divisor-testing in every mode and change nothing else:\ngot:\n%s\nwant:\n%s",
+				got, matrixMissingTestingMerged)
+		}
+
+		// The superseder itself is repo-locally enrolled, never a
+		// shipped merge candidate (FR-010/FR-020): init must not add
+		// divisor-gaze-testing anywhere, even though the pair names it.
+		if added := strings.Count(string(got), "divisor-gaze-testing"); added != 0 {
+			t.Errorf("merged matrix carries %d divisor-gaze-testing entries, want 0 (the superseder is never a merge candidate; init never adds it):\n%s",
+				added, got)
+		}
+
+		// No suppression happened, so the report entry carries only the
+		// added clause — exactly, with no spurious or empty skipped
+		// clause appended.
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+
+	t.Run("superseder present in a mode suppresses testing there only", func(t *testing.T) {
+		// Fixture self-check: stripping the appended advisor lines from
+		// the merged expectation must reproduce the seed
+		// byte-for-byte, proving the two constants differ by exactly
+		// the two appended divisor-testing lines (triage, feedback) —
+		// the superseder-listed code and spec lists stay untouched.
+		if stripped := strings.ReplaceAll(matrixGazeTestingInCodeSpecMerged, "    - divisor-testing\n", ""); stripped != matrixGazeTestingInCodeSpec {
+			t.Fatalf("test fixture drift: merged expectation is not the seed plus two appended divisor-testing advisor lines:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixGazeTestingInCodeSpec)
+
+		if !bytes.Equal(got, []byte(matrixGazeTestingInCodeSpecMerged)) {
+			t.Errorf("merged matrix must add divisor-testing to triage and feedback only — the superseder-listed code and spec modes must stay byte-stable:\ngot:\n%s\nwant:\n%s",
+				got, matrixGazeTestingInCodeSpecMerged)
+		}
+
+		// FR-020: superseding suppression MUST remain observable. The
+		// report names the modes where testing was added and the modes
+		// where it was skipped-superseded, in one entry, clauses joined
+		// by "; " — added clause in the T015 form (Unicode →), skipped
+		// clause in the FR-016 form (ASCII ->), modes in ReviewModes
+		// schema order.
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [triage feedback]; skipped superseded: divisor-testing -> [code spec])")
+	})
+
+	t.Run("uf post-#1637 shape stays byte-identical", func(t *testing.T) {
+		// This subtest is green both before and after the merge lands,
+		// and the green is the point — pinned, not accidental. Today
+		// nothing happens because no merge code exists; once
+		// T010-T014/T048/T049 land, nothing happens because every
+		// shipped reviewer is already listed in every mode (and the
+		// listed superseder would suppress divisor-testing besides).
+		// The no-op is the spec's own requirement (FR-007: no change ⇒
+		// not reported; US1 acceptance scenario 4 demands this
+		// repository's post-#1637 matrix stay stable across plain
+		// init runs), so this leg must keep passing unchanged through
+		// the merge implementation.
+		//
+		// Fixture shape check first: every mode must list all six
+		// shipped reviewers plus the three project-local enrollments,
+		// in the deployed order, so a future fixture edit that
+		// silently drops a shipped reviewer cannot weaken the no-op
+		// pin into vacuously passing.
+		parsedSeed := parsePreservationMatrix(t, []byte(matrixPost1637Shape))
+		wantDeployedAdvisors := []string{
+			"divisor-adversary",
+			"divisor-architect",
+			"divisor-curator",
+			"divisor-guard",
+			"divisor-sre",
+			"divisor-gaze-testing",
+			"divisor-determinism",
+			"divisor-linguist",
+			"divisor-testing",
+		}
+		for _, mode := range []string{"code", "spec", "triage", "feedback"} {
+			if advisors := parsedSeed.Advisor[mode]; !slices.Equal(advisors, wantDeployedAdvisors) {
+				t.Fatalf("test fixture drift: advisor[%s] = %v, want the deployed nine-entry list %v",
+					mode, advisors, wantDeployedAdvisors)
+			}
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixPost1637Shape)
+
+		if !bytes.Equal(got, []byte(matrixPost1637Shape)) {
+			t.Errorf("post-#1637 matrix must survive a plain init byte-identical:\ngot:\n%s\nwant:\n%s",
+				got, matrixPost1637Shape)
+		}
+		assertMatrixNotReportedUpdated(t, "plain init over the post-#1637 shape", result)
+	})
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
