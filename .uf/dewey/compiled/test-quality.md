@@ -1,7 +1,7 @@
 ---
 topic: test-quality
 tier: draft
-compiled_at: 2026-12-14T10:11:04Z
+compiled_at: 2026-12-20T20:52:24Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -48,6 +48,16 @@ sources:
   - test-quality-20261107T180013-jay-flowers
   - test-quality-20261110T152000-jay-flowers
   - test-quality-20261110T152125-jay-flowers
+  - test-quality-20261107T195541-jay-flowers
+  - test-quality-20261108T231658-jay-flowers
+  - test-quality-20261110T212613-jay-flowers
+  - test-quality-20261115T003736-jay-flowers
+  - test-quality-20261125T182611-jay-flowers
+  - test-quality-20261126T163531-jay-flowers
+  - test-quality-20261130T184223-jay-flowers
+  - test-quality-20261130T193742-jay-flowers
+  - test-quality-20261130T193744-jay-flowers
+  - test-quality-20261214T003153-jay-flowers
 ---
 
 # test-quality
@@ -78,6 +88,8 @@ For the 512-proposal payload cap in `consolidate_dispatch` (RD-FR-054), PR 949 v
 
 Give entries unique per-index markers and check that the first entry that should be dropped is absent; the findings-overflow tests use this alongside a last-kept marker to pin keep-first behavior [review-dispatch-20261104T144148-jay-flowers].
 
+If either count overflow or per-entry shortening sets a truncation flag, test each trigger in isolation: keep the count within the cap with one over-length entry, then exceed the count cap using only short entries [test-quality-20261110T212613-jay-flowers]. A fixture that triggers both conditions cannot detect the removal of either one [test-quality-20261110T212613-jay-flowers].
+
 ## Test each validation surface and the wire format
 
 Test graceful truncation separately from schema rejection: a producer that slices an array before validation cannot detect a missing or drifting maximum in either schema [schema-validation-20261105T161748-jay-flowers, test-quality-20261105T161745-jay-flowers]. For the RD-FR-054 proposal cap of 512, submit 513 individually valid entries directly to the runtime Zod validator and to the registered JSON Schema validator, and assert rejection on each surface [test-quality-20261105T161745-jay-flowers]. Apply the same pattern to the parallel bounds on findings, plan, advisories, and runs [test-quality-20261105T161745-jay-flowers].
@@ -98,11 +110,27 @@ Use the same compact JSON UTF-8 byte measure across builders, after assembly and
 
 The RD-FR-058 builders enforce the post-assembly 40,960-byte budget by dropping whole proposals, but that alone cannot bound validation-rejected results with an uncapped `errors` array [review-dispatch-20261110T195035-jay-flowers, review-dispatch-20261110T212602-jay-flowers]. Compact finalization therefore also caps errors at 5 entries of 256 characters and marks the loss with `errors_truncated` [review-dispatch-20261110T203033-jay-flowers]. Verify the whole-or-absent contract end to end through the real submit tool and artifact readback [review-dispatch-20261110T203022-jay-flowers].
 
+## Test sanitization stage order at the cut boundary
+
+If the contract says to redact before truncating, place a synthetic credential so the length limit cuts inside its value and assert that the result contains the redaction marker but neither the raw value nor its tail fragment [test-quality-20261125T182611-jay-flowers]. Redaction tests using short inputs and truncation tests using clean inputs can both pass after the stages are swapped, even though the retained credential fragment no longer matches the redaction regex [test-quality-20261125T182611-jay-flowers]. In PR #1206, `boundFinalText` documented this ordering in `.opencode/lib/report-recovery.ts` without a test that pinned it [test-quality-20261125T182611-jay-flowers].
+
 ## Test requirements, not coverage percentages
 
 Map every enumerated fail-closed condition in a MUST clause to a named test, even when the accompanying scenario omits it: RD-FR-057’s reader scenario omitted the 64 MiB ceiling, and the suite’s aggregate coverage floors did not flag that single missing branch [review-dispatch-20261104T143122-jay-flowers, review-dispatch-20261104T143127-jay-flowers]. When multiple failures produce the same message, use separate fixtures for the distinct causes, such as malformed JSON, an empty field, and an injected read error, or name the test only for the cause it actually exercises [test-quality-20261105T183500-jay-flowers].
 
 For a new input mode, invoke the real tool boundary with the valid mode and assert rejection of invalid values; helper tests and a passing coverage floor did not show that anyone had invoked `consolidate_dispatch` with `detail: "summary"` [test-quality-20261103T111115-jay-flowers]. For a requirement that enumerates a finite decision set, table-test every member and plausible exclusion, including relevant combinations such as a reply decision on an unresolved thread; statement coverage does not prove that the membership predicate was tested with each value [test-quality-20261110T152000-jay-flowers]. Assert specification literals for fixed budgets and caps, such as RD-FR-049’s 40,960-byte budget and 15/15/10/5 caps, rather than importing the production constants whose drift the test should detect [test-quality-20261103T111118-jay-flowers].
+
+When a bug fix introduces a pure enum selector, add parameterized fixtures for every mapped value and an empty-input case, not just the verdict that exposed the bug [test-quality-20261115T003736-jay-flowers]. The test for `VERDICT_STATE_MAP` exercised `REQUEST_CHANGES` but left `APPROVE` and `COMMENT` unverified despite line coverage [test-quality-20261115T003736-jay-flowers].
+
+Pin a numeric bound independently in each consuming suite so that implementation drift cannot move the expectation along with it [test-quality-20261130T193744-jay-flowers]. In PR #1295, the doctor suite defines `sanitizedModelMaxRunes` locally as 200 to check its expected string against SC-FR-017 rather than against the scaffold implementation constant [test-quality-20261130T193744-jay-flowers].
+
+## Pin command contracts and consumer membership
+
+A hardcoded list of command consumers verifies the wording in known files but cannot detect a new consumer [test-quality-20261107T195541-jay-flowers]. For a breaking tool-contract migration, pair positive phrase pins with a directory scan: every canonical and embedded command copy whose normalized text mentions the tool must belong to the census, and no copy outside the migrated set may retain the forbidden raw form [test-quality-20261107T195541-jay-flowers]. PR #948’s `TestCommandContracts_PushToolInvocationPins` illustrates why the push-tool migration needs both checks [test-quality-20261107T195541-jay-flowers].
+
+Derive prose pins from the full Given/When/Then scenarios in the spec delta, not just visible edits such as table rows: extract each bullet and AND-clause and check that each has a matching assertion [test-quality-20261108T231658-jay-flowers]. In PR #990, the obligation to retain advisories as inline comments whichever event is used landed without a pin, and the self-authored paragraph’s existing `TestCommandContracts_ReviewPrSelfAuthoredMapping` pin did not cover the new sentence clarifying that an advisory verdict can map to `APPROVE` [test-quality-20261108T231658-jay-flowers]. Assert that retired conflicting prose is absent when the normalized fragment cannot also match its replacement, as with the old `| APPROVE WITH ADVISORIES | `​`COMMENT`​` |` row after `normalizeCommandText` [test-quality-20261108T231658-jay-flowers].
+
+For a multi-line workflow input, assert every command in the block; use exact-value assertions for single-value inputs [test-quality-20261126T163531-jay-flowers]. In `internal/homebrew/workflow_test.go`, checking only `test -L` in `tap_install_check` left the `--version` invocation unprotected, while `go_install_check` already had an exact-value pin [test-quality-20261126T163531-jay-flowers].
 
 ## Verify wiring and downstream effects
 
@@ -116,6 +144,8 @@ For a “MUST NOT report” requirement, put the excluded entity in the state th
 
 Before asserting that every recorded command has a flag or argument, assert that the recorder is nonempty so a skipped command path cannot pass vacuously [test-quality-20261105T195340-jay-flowers]. Assert a success envelope explicitly before checking a false-valued field: a short-circuiting boolean can turn an error envelope into the expected false, and an unguarded conditional can skip its assertions entirely [test-quality-20261107T160210-jay-flowers]. Prefer comparison with the complete success envelope when the whole result is contractual [test-quality-20261107T160210-jay-flowers].
 
+When an injected dependency makes a finding disappear, prove the test actually exercises that dependency by showing that the same fixture produces the finding with real reads [test-quality-20261130T184223-jay-flowers, test-quality-20261130T193742-jay-flowers]. In `TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam`, the stale-pinned fixture yields Warn with real reads and Pass with “no stale pins” when the injected reader returns `os.ErrNotExist`; bypassing the seam would leave the result at Warn [test-quality-20261130T184223-jay-flowers]. Alternatively, add a control subtest that requires a finding from a fixture known to produce one, as in `TestFindStaleAgentModelPinsFS_TemplateStillPins` [test-quality-20261130T193742-jay-flowers].
+
 ## Exercise CLI scope and exit behavior at the boundary
 
 Every artifact-scanning check needs branch-aware resolution and its own multi-change regression test [test-quality-20261102T150915-yvonne-devlin]. For a report-only scope such as `--only PATH`, have a scoped file reference a valid artifact outside the scope and assert that it is resolved; a fixture with only missing references cannot distinguish filtering findings after whole-repository analysis from filtering discovery before it [test-quality-20261107T160733-jay-flowers].
@@ -127,6 +157,8 @@ Test the could-not-run exit code by spawning the real entry point and provoking 
 Treat retrospective notes committed in a PR as claims to verify against the shipped diff, not evidence that the proposed fixes landed [test-quality-20261029T115915-jay-flowers]. PR #860 recorded fixes for prompt-byte measurement, redispatch degradation wiring, and whole-KiB flooring tests that did not appear in the shipped source or tests [test-quality-20261029T115915-jay-flowers].
 
 When deleting a shipped artifact, search for hashes, testdata mirrors, and inline expectations that pin it; once the artifact is gone, a test comparing two leftover copies only detects disagreement between those copies [test-quality-20261104T224938-jay-flowers]. If a fixture claims to mirror a canonical artifact, derive it from or compare it against that source; otherwise describe only the shape being exercised, since a partially updated fixture can remain internally consistent while its values drift [test-quality-20261107T180013-jay-flowers]. When a drift test changes from expecting a byte copy to expecting a transformed asset, update its failure message to explain the transformation rather than recommending a copy that reproduces the failure [test-quality-20261106T180916-jay-flowers].
+
+Byte parity between a Go constant and a file generated from it cannot catch a missing mandated entry or a duplicate that appears on both sides; supplement parity with independent checks that name required entries and match complete lines [test-quality-20261214T003153-jay-flowers]. Match the test’s scope to the requirement: for SC-FR-013 in PR #1467, managed-region parity cannot see the unmanaged head or tail of `.gitignore`, so assert the unmanaged rule separately by checking exact-line overlap with the managed entries [test-quality-20261214T003153-jay-flowers]. Exact-line comparison needs no wildcard exemption because `*.log` is not the same line as `.uf/dewey/dewey.log` [test-quality-20261214T003153-jay-flowers].
 
 ## Open Conflicts
 
