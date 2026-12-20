@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:54:23Z
+compiled_at: 2026-12-20T20:38:41Z
 compiled_by: dewey-distill-auto
 sources:
   - opsxoptional-profile-models-20261004T191022-jay-flowers
@@ -131,6 +131,7 @@ sources:
   - review-dispatch-20261125T213700-jay-flowers
   - review-dispatch-20261207T001234-jay-flowers
   - review-dispatch-20261210T212809-jay-flowers
+  - review-dispatch-20261216T185432-jay-flowers
 topic: review-dispatch
 synthesis_model: gpt-6.2-sol
 ---
@@ -186,6 +187,10 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   -> `plan_review_dispatch` -> `dispatch_review_runs` -> `consolidate_dispatch` ->
   `finalize_review_dispatch`; the parent calls tools directly instead of a cobalt-crush-dev
   driver child re-reading the 1,145-line council command.
+- `plan_review_dispatch` treats `augment` as suppress-only: `augment: false` suppresses a matrix-enabled policy, while `augment: true` is equivalent to omission. [review-dispatch-20261216T185432-jay-flowers]
+  `addAugmentation` independently gates on `matrix.risk_augmentation?.enabled !== true`, so `augment: true` cannot force augmentation when the matrix disables it, as pinned by the test “does not augment on augment: true when the matrix disables it”. [review-dispatch-20261216T185432-jay-flowers]
+  `--full` panels never augment. [review-dispatch-20261216T185432-jay-flowers]
+  The `PlanInputSchema` comment “An explicit boolean overrides the matrix for this plan” and the dispatch-advisor table row “pass a boolean only to override it for one plan” overstate the override; the `SKILL.md` wording “unless the caller passes `augment: false`” accurately describes it. [review-dispatch-20261216T185432-jay-flowers]
 - Emitter/validator single-derivation: `consolidate_dispatch` derives
   `workflow_verdict`/`workflow_result.value` via the finalizer's exact derivation function
   (per-run layer from dispatch-finalize-determinism; top-level from
