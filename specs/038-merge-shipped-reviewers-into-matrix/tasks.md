@@ -75,16 +75,16 @@
 
 ### Implementation for User Story 2
 
-- [ ] T018 [US2] Implement dispatch planner skip for any `(agent,mode)` disabled pair emitting `reason: disabled` in the review-dispatch call path — the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts` (the planner is not a `.opencode/lib/review-dispatch-planner.ts` module) — with its tests at `.opencode/test/review-dispatch-disabled.test.ts` (T024)
-- [ ] T019 [US2] Enforce disabled suppression in full mode (where full would otherwise include every matrix-listed reviewer) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
-- [ ] T020 [US2] Enforce disabled precedence over explicit `runs[mode][agent]` (explicit run suppressed with `disabled`) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
-- [ ] T021 [US2] Handle empty disabled (`[]` or `{mode: []}` or absent key) as no suppression for affected modes in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
+- [x] T018 [US2] Implement dispatch planner skip for any `(agent,mode)` disabled pair emitting `reason: disabled` in the review-dispatch call path — the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts` (the planner is not a `.opencode/lib/review-dispatch-planner.ts` module) — with its tests at `.opencode/test/review-dispatch-disabled.test.ts` (T024)
+- [x] T019 [US2] Enforce disabled suppression in full mode (where full would otherwise include every matrix-listed reviewer) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
+- [x] T020 [US2] Enforce disabled precedence over explicit `runs[mode][agent]` (explicit run suppressed with `disabled`) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
+- [x] T021 [US2] Handle empty disabled (`[]` or `{mode: []}` or absent key) as no suppression for affected modes in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
 - [ ] T022 [US2] Ensure `uf init` merge respects disabled (flat global and per-mode) — missing-but-disabled reviewer is not re-added in `internal/scaffold/scaffold.go`
 - [ ] T023 [US2] Validate invalid disabled inputs rejected before merge/dispatch (unknown name, non-list type, mixed shape, duplicate, empty string, null entry, wrong case, overlong name/list) with errors naming the offending entry, in `internal/schemas/validate.go` and `.opencode/lib/review-matrix-disabled.ts`
-- [ ] T024 [P] [US2] Add dispatch planner tests for flat-disabled skip, per-mode scoping, full-mode suppression, and `runs`-override precedence in `.opencode/test/review-dispatch-disabled.test.ts`
+- [x] T024 [P] [US2] Add dispatch planner tests for flat-disabled skip, per-mode scoping, full-mode suppression, and `runs`-override precedence in `.opencode/test/review-dispatch-disabled.test.ts`
 - [ ] T025 [P] [US2] Add init disabled-respect tests (flat all-modes, per-mode triage still runs, empty list no suppression) in `internal/scaffold/scaffold_test.go`
-- [ ] T026 [P] [US2] Add contract tests asserting `contracts/dispatch-disabled-precedence.json` examples (flat suppress with explicit runs+full, per-mode leaves other modes unsuppressed) pass in `.opencode/test/dispatch-contract.test.ts`
-- [ ] T043 [US2] Assert dispatch observability: plan output carries disabled skip entries with reason `disabled` and the summary counts them, in normal and full mode (FR-015) in `.opencode/test/review-dispatch-disabled.test.ts`
+- [x] T026 [P] [US2] Add contract tests asserting `contracts/dispatch-disabled-precedence.json` examples (flat suppress with explicit runs+full, per-mode leaves other modes unsuppressed) pass in `.opencode/test/dispatch-contract.test.ts`
+- [x] T043 [US2] Assert dispatch observability: plan output carries disabled skip entries with reason `disabled` and the summary counts them, in normal and full mode (FR-015) in `.opencode/test/review-dispatch-disabled.test.ts`
 - [ ] T044 [US2] Add init skipped-disabled reporting assertions: the matrix `updated` line names reviewers skipped because disabled, per mode (FR-016) in `internal/scaffold/scaffold_test.go`
 
 **Checkpoint**: US1 and US2 both independently functional — disabled controls both init merge and dispatch scheduling
