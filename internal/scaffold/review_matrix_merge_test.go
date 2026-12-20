@@ -2,6 +2,7 @@ package scaffold
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1687,11 +1688,13 @@ func TestFormatReviewMatrixMergeEntry_RendersDeterministicClauseOrder(t *testing
 		},
 		{
 			name: "skip-only result still renders its clause",
-			// Formatter totality: the Run path always pairs a skip with
-			// someone's added clause (a changed merge always appends at
-			// least one reviewer), so this exact shape never reaches
-			// Result.Updated — but the renderer stays total over its
-			// input and never drops a suppression.
+			// Formatter totality over the pure-skip shape the Run path
+			// has reported since the FR-016/FR-020 reconciliation (T022,
+			// pinned at the caller by
+			// TestApplyReviewMatrixMerge_ReportsPureSkipSuppression): a
+			// merge that suppressed candidates without appending
+			// anything reaches Result.Updated with only its skip
+			// clauses, and the renderer never drops a suppression.
 			res: &ReviewMatrixMergeResult{
 				SkippedSuperseded: map[string][]string{
 					"divisor-testing": {"code", "spec"},
@@ -1719,11 +1722,15 @@ func TestFormatReviewMatrixMergeEntry_RendersDeterministicClauseOrder(t *testing
 // pins the caller half of the T012 report contract (specs/038
 // FR-007): a changed merge appends formatReviewMatrixMergeEntry's
 // rendered entry — deployed path plus parenthesized merge detail —
-// to Result.Updated and writes the merged bytes, while an unchanged
-// merge never reaches the formatter at all: the matrix lands under
-// Result.Skipped with its bytes untouched and no Result.Updated
-// entry names it, so the formatter's empty-result return can never
-// surface as a bare or malformed entry.
+// to Result.Updated and writes the merged bytes, while an unchanged,
+// nothing-suppressed merge never reaches the formatter at all: the
+// matrix lands under Result.Skipped with its bytes untouched and no
+// Result.Updated entry names it. The pure-skip no-op — unchanged
+// bytes with skip reports to carry — is the FR-016/FR-020
+// reconciliation case and is pinned separately below
+// (TestApplyReviewMatrixMerge_ReportsPureSkipSuppression); either
+// way the formatter's empty-result return can never surface as a
+// bare or malformed entry.
 func TestApplyReviewMatrixMerge_ReportsFormattedEntryAndSkipsUnchanged(t *testing.T) {
 	const rel = ".uf/review-matrix.yaml"
 
@@ -1779,6 +1786,175 @@ func TestApplyReviewMatrixMerge_ReportsFormattedEntryAndSkipsUnchanged(t *testin
 				got, matrixMissingTestingMerged)
 		}
 	})
+}
+
+// TestApplyReviewMatrixMerge_ReportsPureSkipSuppression pins the
+// pure-skip half of the merge report wiring (specs/038 FR-016/FR-020,
+// tasks T022/T025): a merge that suppressed at least one candidate but
+// appended nothing — the candidate disabled in every mode it was
+// missing from, or superseded in every such mode — reports the matrix
+// under Result.Updated with ONLY the skip clauses and writes nothing.
+// res.Merged is the input slice, so the on-disk bytes were already
+// correct: the entry is the suppression's audit trail, not a
+// file-change claim (FR-016: "the 'updated' report for the matrix
+// file MUST name that reviewer and the suppressed modes ... so
+// suppression by configuration is visible at the point of merge";
+// FR-020 mirrors it; the specs/038 edge case: "No suppression is
+// silent"). The matrix must not also appear under Result.Skipped —
+// one disposition per file, the same rule the changed-merge leg above
+// pins — and the nothing-suppressed no-op keeps its Skipped
+// disposition (pinned above), which is what keeps the FR-007
+// no-spurious-update contract intact: skip suppression is a reported
+// observation, a no-op with no skips is not.
+func TestApplyReviewMatrixMerge_ReportsPureSkipSuppression(t *testing.T) {
+	const rel = ".uf/review-matrix.yaml"
+
+	t.Run("pure-skip disabled reports the skip clause without writing", func(t *testing.T) {
+		seed := matrixMissingTesting + "disabled: [divisor-testing]\n"
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "review-matrix.yaml")
+		if err := os.WriteFile(outPath, []byte(seed), 0o644); err != nil {
+			t.Fatalf("seed review matrix: %v", err)
+		}
+		result := &Result{}
+		if err := applyReviewMatrixMerge(outPath, rel, []byte(seed), result); err != nil {
+			t.Fatalf("applyReviewMatrixMerge over a fully-disabled matrix must succeed: %v", err)
+		}
+		want := rel + " (skipped disabled: divisor-testing -> [code spec triage feedback])"
+		if !slices.Contains(result.Updated, want) {
+			t.Errorf("Result.Updated = %+v, want the pure-skip entry %q", result.Updated, want)
+		}
+		if slices.Contains(result.Skipped, rel) {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read review matrix after merge: %v", err)
+		}
+		if !bytes.Equal(got, []byte(seed)) {
+			t.Errorf("a pure-skip merge must leave the bytes untouched:\ngot:\n%s\nwant:\n%s", got, seed)
+		}
+	})
+
+	t.Run("pure-skip superseded mirrors the disabled report", func(t *testing.T) {
+		// The FR-020 mirror of the flat-disabled pure skip: the
+		// superseder is listed in every mode, divisor-testing is
+		// missing everywhere, so nothing is adopted and the one
+		// observable is the skipped-superseded clause — both skip
+		// classes report through the same wiring, so neither can
+		// silently diverge from the other.
+		seed := matrixGazeTestingInEveryMode
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "review-matrix.yaml")
+		if err := os.WriteFile(outPath, []byte(seed), 0o644); err != nil {
+			t.Fatalf("seed review matrix: %v", err)
+		}
+		result := &Result{}
+		if err := applyReviewMatrixMerge(outPath, rel, []byte(seed), result); err != nil {
+			t.Fatalf("applyReviewMatrixMerge over a superseder-only matrix must succeed: %v", err)
+		}
+		want := rel + " (skipped superseded: divisor-testing -> [code spec triage feedback])"
+		if !slices.Contains(result.Updated, want) {
+			t.Errorf("Result.Updated = %+v, want the pure-skip entry %q", result.Updated, want)
+		}
+		if slices.Contains(result.Skipped, rel) {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read review matrix after merge: %v", err)
+		}
+		if !bytes.Equal(got, []byte(seed)) {
+			t.Errorf("a pure-skip merge must leave the bytes untouched:\ngot:\n%s\nwant:\n%s", got, seed)
+		}
+	})
+}
+
+// TestMergeReviewMatrix_RejectsInvalidDisabledShapesFailClosed extends
+// the engine's fail-closed validation gate (specs/038 FR-002, SC-004,
+// US2 acceptance scenario 4, task T023) across every remaining
+// malformed disabled shape: each matrix MUST be rejected before any
+// merge work — nil result, non-nil error carrying the
+// "validate review matrix" wrap and naming the offending entry or its
+// JSON-Schema locus — so no malformed opt-out can influence which
+// reviewers init adopts. MergeReviewMatrix is pure, so "leaves the
+// matrix unmodified" reduces to the nil result: no merged bytes are
+// ever produced. The unknown-name and wrong-type shapes are pinned by
+// TestMergeReviewMatrix_RejectsInvalidMatrixFailClosed above; the
+// validator's own message-level coverage lives in internal/schemas
+// (T009) and the samples under schemas/review-matrix/samples/ (T007);
+// this table pins the engine-path leg for the rest.
+func TestMergeReviewMatrix_RejectsInvalidDisabledShapesFailClosed(t *testing.T) {
+	// overlongName is one character past the agentName pattern's
+	// 63-char ceiling; overlongList carries one entry past
+	// agentArray's maxItems of 32, with distinct pattern-valid names
+	// so only the size fails (mirroring the internal/schemas suite).
+	overlongName := "divisor-" + strings.Repeat("a", 64)
+	var overlongList strings.Builder
+	overlongList.WriteString("disabled:\n")
+	for i := 0; i < 33; i++ {
+		fmt.Fprintf(&overlongList, "  - divisor-loadtest-%02d\n", i)
+	}
+
+	cases := []struct {
+		name     string
+		disabled string
+		want     []string
+	}{
+		{
+			name:     "mixed shape: per-mode map inside flat list",
+			disabled: "disabled:\n  - divisor-curator\n  - code:\n      - divisor-curator\n",
+			want:     []string{"at '/disabled/1'"},
+		},
+		{
+			name:     "duplicate flat entries",
+			disabled: "disabled:\n  - divisor-curator\n  - divisor-curator\n",
+			want:     []string{"at '/disabled'", "items at 0 and 1 are equal"},
+		},
+		{
+			name:     "empty string entry",
+			disabled: "disabled:\n  - ''\n",
+			want:     []string{"at '/disabled/0'"},
+		},
+		{
+			name:     "null entry",
+			disabled: "disabled:\n  - null\n",
+			want:     []string{"at '/disabled/0'"},
+		},
+		{
+			name:     "wrong-case entry",
+			disabled: "disabled:\n  - divisor-Curator\n",
+			want:     []string{"divisor-Curator", "does not match pattern"},
+		},
+		{
+			name:     "overlong name",
+			disabled: "disabled:\n  - " + overlongName + "\n",
+			want:     []string{overlongName},
+		},
+		{
+			name:     "list longer than 32 entries",
+			disabled: overlongList.String(),
+			want:     []string{"at '/disabled'", "maxItems"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			seed := matrixMissingTesting + tc.disabled
+			result, err := MergeReviewMatrix([]byte(seed))
+			if err == nil {
+				t.Fatalf("want a validation error, got result %+v", result)
+			}
+			if result != nil {
+				t.Errorf("result = %+v, want nil (validation failure produces no merged bytes)", result)
+			}
+			for _, want := range append([]string{"validate review matrix"}, tc.want...) {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q must name %q", err, want)
+				}
+			}
+		})
+	}
 }
 
 // TestWriteReviewMatrixAtomically_ReplacesTargetAtomically pins the

@@ -324,3 +324,28 @@ func TestValidateReviewMatrix_DisabledEnrollment(t *testing.T) {
 		})
 	}
 }
+
+// TestValidateReviewMatrix_DisabledFlatEntryInsidePerModeMap pins the
+// inverse of the mixed-shape case (specs/038 FR-002, the edge case
+// "MUST reject a mix where the same key mixes types at the wrong
+// level", task T023): a flat-form agent name used where a per-mode key
+// belongs — the per-mode branch's closed mode-key set is the oneOf
+// boundary that rejects it, the same mechanism as the unknown-mode
+// case, but with an agent identity as the misplaced key. The error
+// must name the offending key so the reader sees which entry sits at
+// the wrong level.
+func TestValidateReviewMatrix_DisabledFlatEntryInsidePerModeMap(t *testing.T) {
+	schemaData, capabilitiesData := disabledValidationFixtures(t)
+
+	// divisor-curator is a valid agent identity placed at a mode key's
+	// position: the per-mode branch rejects the unknown key, and the
+	// flat branch rejects the object shape, so the oneOf fails closed.
+	matrix := []byte(disabledBaseMatrix + "disabled:\n  divisor-curator:\n    - divisor-testing\n")
+	err := ValidateReviewMatrix(schemaData, matrix, capabilitiesData)
+	if err == nil {
+		t.Fatal("expected validation error for a flat-form agent name used as a per-mode key, got nil")
+	}
+	if !strings.Contains(err.Error(), "additional properties 'divisor-curator' not allowed") {
+		t.Errorf("error = %q, want it to name the misplaced key 'divisor-curator'", err)
+	}
+}
