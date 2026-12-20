@@ -1,7 +1,7 @@
 ---
 topic: persona-design
 tier: draft
-compiled_at: 2026-12-14T09:50:04Z
+compiled_at: 2026-12-20T20:35:14Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -9,6 +9,8 @@ sources:
   - persona-design-20261106T201705-jay-flowers
   - persona-design-20261108T194947-jay-flowers
   - persona-design-20261108T213316-jay-flowers
+  - per-task-delegation-budgets-20261116T095500-jay-flowers
+  - persona-design-20261108T194949-jay-flowers
 ---
 
 # persona-design
@@ -19,7 +21,11 @@ Update a persona’s bash allowlist and its command instructions together: if th
 
 When a persona reuses a tool step, check the underlying design decision and copy the sanctioned invocation verbatim from the persona that owns the doctrine, including the command string, bash allow rule, and any deny rules that enforce it [persona-design-20261108T194947-jay-flowers]. A design decision about how “the persona” runs a tool applies to personas added later, even if the guard test checks only the original persona’s file [persona-design-20261108T194947-jay-flowers].
 
+A wrapper established by Makefile routing, a guard test, and a preflight declaration is the repository-wide mechanism for invoking that tool, even when the guard reads only one exemplar file [persona-design-20261108T194949-jay-flowers]. Before adding an invocation, search the Makefile target, guard tests, and sibling personas for the established routing [persona-design-20261108T194949-jay-flowers]. When no wrapper exists, as with `tool-inventory.ts`, invoke the tool directly with Node and explain the difference in the frontmatter comments [persona-design-20261108T194949-jay-flowers].
+
 In PR #959, `divisor-determinism` prescribed and allowed `node .opencode/lib/instruction-lint.ts`, while the same change directed `divisor-linguist` to use the sanctioned `.uf/scripts/instruction-lint` wrapper and prohibited running the library directly [persona-design-20261108T194947-jay-flowers]. Static ESM imports can fail before `main()` can catch them, and Node without type stripping can exit with status 1, making a runtime failure look like lint findings; the wrapper’s pre-checks turn these failures into a distinct exit status of 2 [persona-design-20261108T194947-jay-flowers].
+
+The wrapper reports the reason on stderr [persona-design-20261108T194949-jay-flowers]. The routing guard missed three surfaces in PR #959: the command in Step 1 of `divisor-determinism`, its frontmatter bash allowance, and the direct Node build-command alternative in `AGENTS.md` [persona-design-20261108T194949-jay-flowers].
 
 ## Check exclusive rule ownership across personas
 
@@ -30,3 +36,11 @@ In unbound-force PR #959, ownership of `DE-001`–`DE-008` moved from `divisor-l
 ## Distinguish session permissions from the branch under review
 
 A review session enforces the bash permissions loaded from its persona file at startup; later commits on the branch do not change that session’s permissions [persona-design-20261108T213316-jay-flowers]. In one session started before `divisor-determinism` was hardened, the enforced profile denied the newly prescribed `.uf/scripts/instruction-lint` wrapper but still allowed `node .opencode/lib/instruction-lint.ts`, which the updated persona no longer prescribed [persona-design-20261108T213316-jay-flowers]. If this drift occurs, collect evidence through the invocation the session still permits, note the mismatch as an environmental limitation in the review summary, and do not count the denial as a defect in the change under review [persona-design-20261108T213316-jay-flowers].
+
+## Put deterministic behavior in tools, not prose
+
+When a determinism review returns REQUEST CHANGES, move formatting and decision logic into the tool layer rather than asking the agent to reconstruct output or rederive decisions from prose [per-task-delegation-budgets-20261116T095500-jay-flowers]. The first `opsx/per-task-delegation-budgets` review on 2026-11-16 (correlation `bd99036f`) returned seven findings, including a CRITICAL `DE-003` finding for reconstructing a checkpoint line from a three-slot template and a MEDIUM `DE-006` finding for deriving retry routing from `timeout.kind` enumerations [per-task-delegation-budgets-20261116T095500-jay-flowers].
+
+One fix delegation addressed both findings: the `uf-workflow` plugin exported the pure `renderPhaseCheckpointLine` function so the checkpoint tool renders `Phase [N] checkpoint: [verdict] (remaining budget: ~[X]ms)` and the command emits the returned `phase_checkpoint_line` verbatim [per-task-delegation-budgets-20261116T095500-jay-flowers]. The retry branch now consumes the envelope’s already-computed `error.retryable` field [per-task-delegation-budgets-20261116T095500-jay-flowers]. Strengthen the scaffold content gate when fixing a determinism finding: pin the corrected contracts and make the gate fail if the old template or kind-enumeration prose returns [per-task-delegation-budgets-20261116T095500-jay-flowers].
+
+The second review (correlation `ea364acd`) returned APPROVE WITH ADVISORIES with seven findings: six MEDIUM and one LOW [per-task-delegation-budgets-20261116T095500-jay-flowers]. The human gate chose to carry those advisories forward rather than fix them before the PR, honoring the rule against code changes between approval and the PR [per-task-delegation-budgets-20261116T095500-jay-flowers]. Fixing advisories after approval requires a fresh review so the merged artifact is the one that was reviewed [per-task-delegation-budgets-20261116T095500-jay-flowers].
