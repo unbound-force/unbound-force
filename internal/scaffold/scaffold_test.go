@@ -3831,6 +3831,274 @@ func TestRDFR070_TemplateDocumentsMembershipDecides(t *testing.T) {
 	}
 }
 
+// matrixMissingTesting is a valid v3 review matrix (version, profiles,
+// and defaults are schema-required) whose advisor lists omit
+// divisor-testing from every mode while listing the other five shipped
+// review-capable personas of
+// internal/scaffold/assets/uf/reviewer-capabilities.yaml. It models a
+// repository whose matrix predates the divisor-testing release
+// (specs/038 US1 acceptance scenario 1): the maintainer never removed
+// anything, the persona simply did not exist when the matrix was
+// written. It deliberately lists no superseding reviewer —
+// divisor-gaze-testing and the FR-020 superseding-pair behavior belong
+// to T050 — and carries no disabled key, so divisor-testing is a
+// genuine merge candidate in all four modes (ReviewModes). runs stays
+// empty so mode membership comes solely from the advisor lists.
+const matrixMissingTesting = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixMissingTestingMerged is what a plain uf init must leave on disk
+// for the matrixMissingTesting seed (FR-005/FR-006, SC-006): the seed
+// plus one appended "    - divisor-testing" advisor line per mode and
+// nothing else — no other reviewer added, no existing entry disturbed,
+// no reordering beyond the appends, no version marker, no reformat. It
+// doubles as the already-complete fixture of the no-op test below:
+// what init writes for a missing-testing matrix is exactly what a
+// maintainer current on the shipped reviewer set already holds.
+const matrixMissingTestingMerged = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// seedReviewMatrixAndRunInit seeds a review matrix into a fresh temp
+// directory, runs a plain (no --force) scaffold Run over it, and
+// returns the run result together with the matrix bytes read back from
+// disk. The FR-005/FR-006/FR-007 adoption tests share this
+// seed-and-run shape: the matrix is the only pre-seeded .uf file, so
+// every observable difference after the run comes from the merge
+// behavior under test.
+func seedReviewMatrixAndRunInit(t *testing.T, matrix string) (*Result, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	matrixPath := filepath.Join(dir, ".uf", "review-matrix.yaml")
+	if err := os.WriteFile(matrixPath, []byte(matrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix: %v", err)
+	}
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	return result, got
+}
+
+// TestFR005_InitMergesMissingReviewerIntoEveryMode pins the adoption
+// half of the uf-init reviewer merge (specs/038 FR-005/FR-007, US1
+// acceptance scenario 1, task T015): a plain Run — no --force — must
+// add a missing shipped review-capable persona to every mode's advisor
+// list and must report the matrix under Result.Updated naming the
+// added reviewer and the modes. The report entry follows the
+// data-model state-transition contract
+// "uf/review-matrix.yaml (added divisor-X → [modes])" (specs/038
+// data-model.md, state transition 2), with the matrix named by its
+// deployed relative path .uf/review-matrix.yaml — the path form every
+// other Result disposition entry carries, per the plugin-manifest
+// merger precedent at internal/scaffold/plugin_activation.go — and the
+// modes bracketed, space-separated, in ReviewModes schema order.
+// Written test-first (tasks.md Phase 3 execution order): it MUST fail
+// until the merge implementation lands (T010-T014).
+func TestFR005_InitMergesMissingReviewerIntoEveryMode(t *testing.T) {
+	result, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+	var merged struct {
+		Advisor map[string][]string `yaml:"advisor"`
+	}
+	if err := yaml.Unmarshal(got, &merged); err != nil {
+		t.Fatalf("review matrix after run is not valid YAML: %v\n%s", err, got)
+	}
+
+	modes := []string{"code", "spec", "triage", "feedback"}
+	if len(merged.Advisor) != len(modes) {
+		t.Errorf("advisor has %d modes, want %d (%v): %v",
+			len(merged.Advisor), len(modes), modes, merged.Advisor)
+	}
+	wantAdvisors := []string{
+		"divisor-adversary",
+		"divisor-architect",
+		"divisor-curator",
+		"divisor-guard",
+		"divisor-sre",
+		"divisor-testing",
+	}
+	for _, mode := range modes {
+		if advisors := merged.Advisor[mode]; !slices.Equal(advisors, wantAdvisors) {
+			t.Errorf("advisor[%s] = %v, want %v (divisor-testing appended after the five seeded reviewers)",
+				mode, advisors, wantAdvisors)
+		}
+	}
+
+	const wantReport = ".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])"
+	if !containsPath(result.Updated, wantReport) {
+		t.Errorf("merged matrix must be reported under Result.Updated as %q, got %+v",
+			wantReport, result.Updated)
+	}
+}
+
+// TestFR005_InitLeavesCompleteMatrixUnchanged pins the no-op side of
+// the merge conditions (specs/038 FR-005/FR-007, US1 acceptance
+// scenario 2, task T015): a matrix that already lists every shipped
+// reviewer in every mode must survive a plain Run byte-identical, and
+// no entry naming the matrix may appear under Result.Updated — no
+// spurious update. This case pins current behavior and so may pass
+// before the merge exists; it must keep passing once the merge lands,
+// guarding the "No change ⇒ not reported" half of the data-model
+// state-transition contract.
+func TestFR005_InitLeavesCompleteMatrixUnchanged(t *testing.T) {
+	result, got := seedReviewMatrixAndRunInit(t, matrixMissingTestingMerged)
+
+	if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+		t.Errorf("already-complete review matrix was modified by uf init:\ngot:\n%s\nwant (byte-identical seed):\n%s",
+			got, matrixMissingTestingMerged)
+	}
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			t.Errorf("already-complete matrix must not be reported as updated, got Result.Updated entry %q", entry)
+		}
+	}
+}
+
+// TestFR006_InitMergeTouchesOnlyMissingAdvisorLines pins the
+// minimal-diff property of the merge (specs/038 FR-006, SC-006, task
+// T015): the matrix stays user-owned, so a plain Run that adopts
+// divisor-testing must change the file only by appending the four
+// missing advisor lines — one per mode, at the end of each mode's
+// list — leaving every existing entry, its order, and the surrounding
+// blocks (version, profiles, defaults, always, runs,
+// risk_augmentation, limits) byte-identical. The fixture self-check
+// first proves the two constants differ by exactly the four appended
+// lines, so the byte-equality assertion compares against an
+// expectation whose delta from the seed is precisely the merge's
+// permitted effect. Written test-first: it MUST fail until the merge
+// implementation lands.
+func TestFR006_InitMergeTouchesOnlyMissingAdvisorLines(t *testing.T) {
+	// Fixture self-check: stripping the appended advisor lines from the
+	// merged expectation must reproduce the seed byte-for-byte, proving
+	// the two constants differ by exactly the four inserted lines.
+	if stripped := strings.ReplaceAll(matrixMissingTestingMerged, "    - divisor-testing\n", ""); stripped != matrixMissingTesting {
+		t.Fatalf("test fixture drift: merged expectation is not the seed plus four appended divisor-testing advisor lines:\n%s", stripped)
+	}
+
+	_, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+	if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+		t.Errorf("merged matrix must differ from the seed only by the four appended divisor-testing advisor lines:\ngot:\n%s\nwant:\n%s",
+			got, matrixMissingTestingMerged)
+	}
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
