@@ -410,11 +410,11 @@ func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
 		{
 			// RD-FR-067/D3: baselines carry no always-eligible
 			// exemption, so a test-quality diff scope-misses both of
-			// them; only divisor-testing's declared scope intersects.
+			// them; only divisor-gaze-testing's declared scope intersects.
 			name:       "test-quality category drops scope-missed baselines",
-			discovered: []string{"divisor-testing", "divisor-guard", "divisor-adversary"},
+			discovered: []string{"divisor-gaze-testing", "divisor-guard", "divisor-adversary"},
 			categories: []string{"test-quality"},
-			want:       []string{"divisor-testing"},
+			want:       []string{"divisor-gaze-testing"},
 		},
 		{
 			name: "category intersections use declared scopes",
