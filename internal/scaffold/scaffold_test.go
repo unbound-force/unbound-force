@@ -3688,9 +3688,14 @@ func commentBlockAboveKey(content, key string) (block string, ok bool) {
 // divisor-herald (never scheduled by the shipped template) and
 // divisor-guard (a baseline reviewer the template schedules in
 // every mode) — so the omission covers both a never-listed and a
-// template-listed persona. The matrix is a project-owned extension
-// point, so it must also survive the run byte-identical: that
-// proves the run really happened with the omitting matrix on disk.
+// template-listed persona. The matrix stays a project-owned
+// extension point — 038 keeps it user-owned — but specs/038 FR-005
+// supersedes the byte-identity this test originally pinned: the
+// plain run now adopts the omitted review-capable reviewer,
+// divisor-guard, into every mode (and only that one —
+// divisor-herald is capability content, never a merge candidate,
+// FR-010), which still proves the run really happened with the
+// omitting matrix on disk.
 func TestRDFR071_InitInstallsPersonaOmittedFromMatrix(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
@@ -3773,8 +3778,22 @@ runs: {}
 	if err != nil {
 		t.Fatalf("read review matrix after run: %v", err)
 	}
-	if !bytes.Equal(got, []byte(omittedMatrix)) {
-		t.Error("seeded review matrix was modified by uf init")
+	// Specs/038 FR-005 supersedes the byte-identity this test
+	// originally pinned: the matrix stays user-owned, but a plain
+	// init now merges the omitted shipped review-capable reviewer
+	// back in. divisor-guard (capability review) is appended to the
+	// END of every mode's list — after divisor-testing, each mode's
+	// last seeded entry; divisor-herald (capability content) is
+	// never a merge candidate (FR-010) and must stay absent.
+	omittedMatrixMerged := strings.ReplaceAll(omittedMatrix,
+		"    - divisor-testing\n", "    - divisor-testing\n    - divisor-guard\n")
+	if !bytes.Equal(got, []byte(omittedMatrixMerged)) {
+		t.Errorf("merged matrix must differ from the seed only by the four appended divisor-guard advisor lines:\ngot:\n%s\nwant:\n%s",
+			got, omittedMatrixMerged)
+	}
+	if added := strings.Count(string(got), "divisor-herald"); added != 0 {
+		t.Errorf("merged matrix carries %d divisor-herald entries, want 0 (content-capability personas are never merge candidates, FR-010):\n%s",
+			added, got)
 	}
 }
 

@@ -340,6 +340,18 @@ func Run(opts Options) (*Result, error) {
 			return nil
 		}
 
+		// The deployed review matrix is the user-owned analog of the
+		// plugin-manifest merge near the top of this loop: instead of
+		// skipping outright, a plain init merges missing shipped
+		// reviewers into the user's bytes (specs/038 FR-005, task
+		// T011). Reaching this point means the file exists, --force did
+		// not ask for an explicit replace, and the file is user-owned —
+		// exactly the merge's precondition set. isToolOwned stays false
+		// for the matrix, so the branch above never claims it.
+		if relPath == reviewMatrixAsset {
+			return applyReviewMatrixMerge(outPath, outRel, existing, result)
+		}
+
 		// User-owned -- skip
 		result.Skipped = append(result.Skipped, outRel)
 		return nil

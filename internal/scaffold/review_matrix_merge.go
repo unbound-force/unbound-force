@@ -22,6 +22,16 @@ const reviewMatrixSchemaAsset = "uf/schemas/review-matrix/v3.schema.json"
 // against (specs/038 FR-010, AP-004).
 const reviewerCapabilitiesAsset = "uf/reviewer-capabilities.yaml"
 
+// reviewMatrixAsset is the embedded path of the canonical review
+// matrix template. Its deployed copy (.uf/review-matrix.yaml via
+// mapAssetPath) is the file scaffold.Run's user-owned branch merges
+// into (specs/038 FR-005, task T011): the file stays user-owned —
+// isToolOwned keeps returning false for it — so a plain init merges
+// missing shipped reviewers into the user's bytes instead of
+// replacing them, while --force keeps the explicit-replace path and
+// a fresh deploy keeps creating the template outright.
+const reviewMatrixAsset = "uf/review-matrix.yaml"
+
 // ReviewMatrixMergeResult reports the outcome of one review matrix
 // merge pass (specs/038 FR-005/FR-006/FR-016/FR-020). The three
 // reporting maps are never nil; each maps a merge-candidate agent name
@@ -339,6 +349,68 @@ func writeReviewMatrixAtomically(path string, data []byte) error {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("write review matrix %s: replace existing file: %w", path, err)
 	}
+	return nil
+}
+
+// applyReviewMatrixMerge wires the pure merge engine into
+// scaffold.Run's per-asset walk (specs/038 FR-005/FR-007/FR-018, task
+// T011): it merges existing — the user's on-disk .uf/review-matrix.yaml
+// bytes, read by the loop before the ownership branches — against the
+// shipped reviewer set and records the disposition on result. It lives
+// here, beside the engine and the atomic writer it composes, so the
+// loop keeps a single call site; the plugin-manifest merge in the same
+// loop is the structural precedent, and the matrix is its user-owned
+// analog — the user's bytes stay authoritative and the shipped template
+// only contributes missing advisor entries, where the plugin manifest
+// keeps shipped pins authoritative and preserves only user-added
+// packages.
+//
+// Fail-closed per FR-002 ("before any merge proceeds"): MergeReviewMatrix
+// validates existing against the embedded v3 schema plus the
+// shipped-enrollment pass before any merge work, so a schema- or
+// enrollment-invalid matrix fails the whole init run — the error is
+// wrapped with the deployed path — rather than proceeding with a
+// half-understood policy. Init therefore fails on any invalid matrix
+// instead of silently skipping it; the uf doctor diagnostic advisory
+// that names the offending entry (FR-011) lands in a later phase, and
+// until then this error is the only signal.
+//
+// The force/no-force split is the loop's, not this function's: the
+// caller reaches here only after the --force branch (explicit
+// canonical-template replace, Overwritten group — never a merge) and
+// the fresh-init branch (template creation, Created group — nothing to
+// merge into) have both returned, and only for the user-owned matrix.
+//
+// A no-op merge (Changed false) keeps today's user-owned behavior: the
+// matrix is recorded under Skipped and its bytes stay untouched. A
+// merge that appended advisor entries writes atomically through
+// writeReviewMatrixAtomically — FR-018: the on-disk file is either
+// fully merged or byte-identical to its prior state — and reports the
+// matrix under Updated. T011 appends the plain deployed path, the form
+// every other Result disposition entry carries, so this step's
+// reporting stays honest on its own; task T012 replaces it with the
+// formatted added/skipped report (FR-007/FR-016/FR-020).
+func applyReviewMatrixMerge(outPath, outRel string, existing []byte, result *Result) error {
+	res, err := MergeReviewMatrix(existing)
+	if err != nil {
+		return fmt.Errorf("merge %s: %w", outRel, err)
+	}
+	if !res.Changed {
+		// Nothing to adopt: every shipped reviewer is already listed,
+		// disabled, or superseded in every mode, so the user's matrix
+		// keeps both its bytes and the skip disposition a user-owned
+		// file gets today.
+		result.Skipped = append(result.Skipped, outRel)
+		return nil
+	}
+	if err := writeReviewMatrixAtomically(outPath, res.Merged); err != nil {
+		// Propagated unwrapped: every failure branch of the atomic
+		// writer already names the target path — which contains the
+		// deployed .uf/review-matrix.yaml relative path — so an extra
+		// wrap here would name the file twice (FR-018).
+		return err
+	}
+	result.Updated = append(result.Updated, outRel)
 	return nil
 }
 

@@ -49,7 +49,7 @@
 ### Implementation for User Story 1
 
 - [x] T010 [US1] Implement YAML-preserving merge that appends missing shipped reviewers per mode (honoring disabled pairs) using `gopkg.in/yaml.v3` Node or `goccy/go-yaml` comment-aware path, writing atomically (temp file + rename in the target directory) so a failed merge leaves the matrix byte-identical (FR-018) in `internal/scaffold/scaffold.go`
-- [ ] T011 [US1] Wire merge into plain `uf init` Run path (user-owned preservation, `--force` remains explicit replace, `isToolOwned` stays false for `uf/review-matrix.yaml`) in `internal/scaffold/scaffold.go`
+- [x] T011 [US1] Wire merge into plain `uf init` Run path (user-owned preservation, `--force` remains explicit replace, `isToolOwned` stays false for `uf/review-matrix.yaml`) in `internal/scaffold/scaffold.go`
 - [ ] T012 [US1] Report merged matrix under `Result.Updated` with `added: divisor-<name> -> [modes]` following `internal/scaffold/plugin_activation.go` precedent in `internal/scaffold/scaffold.go`
 - [ ] T013 [US1] Preserve all existing fields and inline comments (profiles, defaults, always, runs, risk_augmentation, limits, custom agents) byte-identical except inserted advisor lines (FR-006/SC-006) in `internal/scaffold/scaffold.go`
 - [ ] T014 [US1] Restrict merge candidates to currently shipped review-capable identities from `reviewer-capabilities.yaml` / `reviewer-manifest.ts` (exclude custom/retired) in `internal/scaffold/scaffold.go`
