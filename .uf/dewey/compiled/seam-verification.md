@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:58:53Z
+compiled_at: 2026-12-20T20:43:43Z
 compiled_by: dewey-distill-auto
 sources:
   - golden-tests-20261020T165718-jay-flowers
@@ -70,6 +70,34 @@ sources:
   - review-dispatch-20261105T150354-jay-flowers
   - review-dispatch-20261110T151936-jay-flowers
   - review-dispatch-20261115T105849-jay-flowers
+  - determinism-20261115T101859-jay-flowers
+  - determinism-20261116T081926-jay-flowers
+  - determinism-20261116T084236-jay-flowers
+  - determinism-20261116T142811-jay-flowers
+  - determinism-20261125T002206-jay-flowers
+  - determinism-20261125T010358-jay-flowers
+  - determinism-20261214T211841-jay-flowers
+  - determinism-20261215T205559-jay-flowers
+  - seam-verification-20261106T211243-jay-flowers
+  - seam-verification-20261108T180833-jay-flowers
+  - seam-verification-20261108T181502-jay-flowers
+  - seam-verification-20261108T192444-jay-flowers
+  - seam-verification-20261108T192446-jay-flowers
+  - seam-verification-20261108T192449-jay-flowers
+  - seam-verification-20261108T213325-jay-flowers
+  - seam-verification-20261115T003732-jay-flowers
+  - seam-verification-20261115T170033-jay-flowers
+  - seam-verification-20261115T171734-jay-flowers
+  - seam-verification-20261116T075017-jay-flowers
+  - seam-verification-20261206T231407-jay-flowers
+  - seam-verification-20261207T012907-jay-flowers
+  - seam-verification-20261207T043423-jay-flowers
+  - seam-verification-20261207T043424-jay-flowers
+  - seam-verification-20261207T132751-jay-flowers
+  - seam-verification-20261207T223809-jay-flowers
+  - seam-verification-20261215T142556-jay-flowers
+  - seam-verification-20261217T160555-jay-flowers
+  - test-infrastructure-20261109T202733-jay-flowers
 topic: seam-verification
 synthesis_model: gpt-6.2-sol
 ---
@@ -92,12 +120,20 @@ For migrations and widened tool contracts, explicitly account for registration a
 Map each layer to what actually pins the changed contract: generic `registration-surface.test.ts` enumeration and `scratch-smoke.test.ts` name lists need not change for an output key or enum extension they do not pin, while parameter-specific locks, `summary-retrieval.test.ts` compact-result key order and `SUMMARY_LIMITS` literals, and `golden-output-shape.test.ts` documented call-site pins may need targeted updates. [determinism-20261115T162641-jay-flowers]
 Make completion falsifiable under Principle IV and MP-019 by naming test files, the unit/integration/e2e split, and applicable targets or floors such as the 94% plugin-suite statements floor; an omitted round-trip task is a MEDIUM auto-fix at spec review, whereas shipping an applicable unverified round-trip is a CRITICAL seam failure. [determinism-20261207T002446-jay-flowers, determinism-20261115T053020-jay-flowers]
 
+Treat a checked task as a completion claim that resume detection, phase gates, and audits rely on; under MP-019, check it off only after mapping each layer the task names to a shipped test that can fail if the contract breaks. [seam-verification-20261207T043423-jay-flowers, seam-verification-20261207T043424-jay-flowers]
+
 For plugin-tool extraction, the governance-controlled 94% statements floor behind `make plugin-test` can be met by happy-path tests that leave the error status, retryable flag, and conditional output unverified, such as `generate_pr_body` emitting `Closes #N` only when `originating_issue` is provided. [issue-triage-20261102T031744-jay-flowers]
 Use the suites shipped in PR #745 as extension points: pin registration and canonical/embedded scaffold parity, cover both success and failure envelopes in the golden suite, and verify that the calling command consumes the returned value. [issue-triage-20261102T031744-jay-flowers]
+
+For a DE-001 prose→tool extraction, override the mock harness defaults in separate tests for authentication failure, an empty lookup, and each endpoint’s read failure; otherwise the default fixtures can send every test past those branches. [seam-verification-20261115T171734-jay-flowers]
+In PR #1077, `assess-prior-review-staleness.test.ts` never overrode `auth status` or returned a URL-less `pr view`, leaving the `gh_auth_failed` and empty-repository envelopes unpinned even though other errors were tested. [seam-verification-20261115T171734-jay-flowers]
+Pin documented mappings at the handler, not just in the library: a library test for a `null` count cannot verify the handler’s `{count: "unknown", warning}` output. [seam-verification-20261207T043423-jay-flowers]
 
 For every new reader of a persisted artifact, drive the production writer into a scratch root, read back through the production reader, and assert the sections consumers depend on. [seam-verification-20261104T151636-jay-flowers, seam-verification-20261104T151639-jay-flowers, seam-verification-20261104T151642-jay-flowers]
 Hand-built reader fixtures and raw `JSON.parse` assertions on the writer side can both pass while the production seam is broken: raw parsing bypasses strict validation, and a shared payload schema does not pin the envelope keys, artifact type, or filename convention. [seam-verification-20261104T151636-jay-flowers, seam-verification-20261104T151639-jay-flowers, seam-verification-20261104T151642-jay-flowers]
 In PR #949, the existing finalize → `parseReviewDispatchArtifact` round-trip exercised the resume consumer’s lenient field subset, not the new `read_dispatch_artifact` tool’s strict validation and section reads over real writer output. [seam-verification-20261104T151639-jay-flowers]
+
+When a round-trip substitutes a fake for an external service, make the fake stateful: have the mutation update a thread-ID-to-resolved map and derive the subsequent count from that same map, rather than returning a canned count that would pass even if the mutation did nothing. [seam-verification-20261207T043423-jay-flowers, seam-verification-20261207T043424-jay-flowers]
 
 For enumerated selectors, modes, or error codes, derive cases from the production branches and full requirement domain, not just the scenario list; for each section selector, require an in-bounds request with distinctive nonempty entries and assert the reader’s own contract, such as full findings with `run_ids` rather than compact summary projections. [review-dispatch-20261104T155625-jay-flowers, review-dispatch-20261104T155630-jay-flowers]
 In PR #949 all three RD-FR-057 scenarios passed, but none requested `advisories`, and `findings` was requested only beyond the end, where another equal-length section would also return an empty page; seed entries when the sample itself has none. [review-dispatch-20261104T155625-jay-flowers, review-dispatch-20261104T155630-jay-flowers]
@@ -112,6 +148,9 @@ site registry (fixture inventory, exclusion record, per-command counts, task-2.2
 in the same commit. Hard-coded `uf.*.md:<line>` labels live in all three; grep the repo for
 `<command-file>.md:` after any line-shifting edit. A census header and the anchors beneath it are
 one unit; anchors are labels, not assertions, so off-by-7 refresh errors pass the full suite.
+
+When a feature PR adds a site outside the existing census and editing another change’s metrics file would violate commit scope, use the checkout-pr-head precedent: put the golden block in a separate `describe` with a comment explaining the placement, then fold the site into `openspec/changes/seam-verification/metrics.md` when that change is finalized or next extended. [test-infrastructure-20261109T202733-jay-flowers]
+The checkout-pr-head learning records a “45 of the 49 documented sites” tracking baseline; a separately placed block is outside that count until it is incorporated. [test-infrastructure-20261109T202733-jay-flowers]
 
 Build the refresh list from a fresh `rg 'uf\.[a-z-]+\.md:[0-9]'` across `.opencode`, `openspec/`, `docs/`, and `.uf/`, then check each anchor against the command file itself rather than another label file. [golden-tests-20261031T133104-jay-flowers]
 Both address-feedback-diff-path-producer and forward-aggregate-correlation-id refreshed test labels without reconciling the metrics registry. [golden-tests-20261031T133104-jay-flowers]
@@ -146,11 +185,18 @@ A registry-driven suite cannot catch a factory that never enters the registry: w
 Also grep for importers of the helper the plan calls the single path; in PR #1402, `internal/reviewthreads/resolve.go` had tests but no outside importers, the TypeScript factories had no registry call sites or TypeScript test references, and live command prose prescribed tools that were absent at runtime despite green CI and checked tasks. [determinism-20261207T014716-jay-flowers, determinism-20261207T001240-jay-flowers, determinism-20261207T002446-jay-flowers]
 Tests of a mirror implementation are not evidence for the runtime path that commands actually invoke. [determinism-20261207T001240-jay-flowers]
 
+In the same increment as a new factory, explicitly assert that the live registry contains the tool’s name and documented argument set, following the `correlation_id` lock in `registration-surface.test.ts`. [seam-verification-20261206T231407-jay-flowers]
+The 94% statements floor does not detect a production module the test run never loads; grep for test references to new library modules and cross-check an empty inventory against the factories added in the diff and the actual suites named by the seam task. [seam-verification-20261207T012907-jay-flowers]
+
 ### Reading seam-inventory evidence
 
 An empty seam list is evidence only within the inventory’s scope: it scans registered plugin tools through registration-file lines and factory ranges, not repo-local CLI changes or library-only changes behind an unchanged registration. [determinism-20261106T211230-jay-flowers, determinism-20261207T001233-jay-flowers, determinism-20261207T005422-jay-flowers]
 Cross-check the caller’s changed-file manifest and read the relevant tests: for a repo-local CLI, look for imports in `.opencode/test/*.test.ts`; for a library-only plugin change, verify that registration and documented shape remain pinned and that tests for the changed behavior landed in the increment, then state the evidence scope in the review summary. [determinism-20261106T211230-jay-flowers, determinism-20261207T001233-jay-flowers, determinism-20261207T002802-jay-flowers, determinism-20261207T005422-jay-flowers]
 For issue #1401, `.opencode/lib/feedback-replies.ts` changed behavior behind `write_feedback_triage_artifact` with no registry diff; `golden-output-shape.test.ts` still pinned the shape and `feedback-replies.test.ts` verified overlay success with realpath assertions, outside-root refusals, and dangling-link fail-closed behavior. [determinism-20261207T001233-jay-flowers, determinism-20261207T002802-jay-flowers, determinism-20261207T005422-jay-flowers]
+
+In PR #1408, the library-only symlink-policy change correctly returned no seams: `registration-surface.test.ts` still covered registration, `golden-output-shape.test.ts` still pinned the envelope at `uf.address-feedback.md` §4.7, and the retained write→read→next-round test and new overlay test verified persistence, including readback after writing through the accepted link. [seam-verification-20261207T132751-jay-flowers]
+For handler-only changes, once the diff confirms registration and input schema are unchanged, audit the arguments for caller-precomputed routing under DE-006 and pin new envelope fields in the same increment, including where they must be absent. [determinism-20261125T010358-jay-flowers]
+In PR #1206, `uf_delegate_command` derived `MessageAbortedError` retryability inside the tool from durable state via `readDelegateResumeState` and the `REPORT_RECOVERY_CODES` set, while `unleash-delegate.test.ts` pinned `final_text`, `final_text_source`, `report_diagnostics`, and `resume` on recovery and their absence on non-recovery failures. [determinism-20261125T010358-jay-flowers]
 
 Check the checkout before trusting a delta: if the PR review checkout sits at the base, the inventory diffs the base against itself; if an uncommitted-local review has equal frozen head and base SHAs, working-tree changes are not in the committed delta. [determinism-20261115T230227-jay-flowers, determinism-20261207T002802-jay-flowers]
 In either case, an empty list is not a clean result; corroborate against the caller’s manifest, inspect the changed tools and their tests for applicable layers, and state the degraded scope in the review. [determinism-20261115T230227-jay-flowers, determinism-20261207T002802-jay-flowers]
@@ -160,9 +206,28 @@ Before filing a missing-layer finding, read the referenced test bodies, includin
 For example, `read-dispatch-artifact.test.ts` pinned the errors-section return field-by-field and checked the exact key set despite an output-shape flag, while `consolidate-dispatch.test.ts` supplied the writer→reader test; in PR #1442, `review-pr-headless.test.ts` supplied registered executions, documented-field pins, and render→parse and file write→read checks despite the missing-layer report. [determinism-20261115T221552-jay-flowers, determinism-20261210T212804-jay-flowers]
 Where coverage exists, name both writer and reader in the round-trip title, place the test in a recognized suite, or extend the classifier or golden site registry; distinguish a LOW title-visibility fix or MEDIUM placement or branch-depth debt from a CRITICAL missing seam. [determinism-20261110T195030-jay-flowers, determinism-20261110T203024-jay-flowers, determinism-20261115T110013-jay-flowers, determinism-20261208T141404-jay-flowers, determinism-20261210T212804-jay-flowers]
 
+Filename matching takes precedence over titles, so a round-trip title in `golden-output-shape.test.ts` cannot override the output-shape classification; grep that suite as well as files classified as `other`. [determinism-20261116T081926-jay-flowers, seam-verification-20261116T075017-jay-flowers, determinism-20261115T101859-jay-flowers]
+For title-based credit, put each tool’s literal name and “round-trip” in the same `describe`, `it`, or `test` title; aliases such as “the relay” and labels such as “DE-007 layer 3” do not qualify, and naming only the reader does not credit the writer. [seam-verification-20261115T170033-jay-flowers]
+The RD-CF-001 block in `dispatch-review-runs.test.ts` executes `dispatch_review_runs` and uses `consolidate_dispatch` to read the persisted session from a different tool session by forwarded `correlation_id`, despite the missing round-trip flag. [determinism-20261115T101859-jay-flowers]
+Likewise, `intent-satisfaction.test.ts` verified registration, input-schema parity, documented output shape, and persistence through `session-metadata.json`, reviewer prompts, the artifact, and the consolidation result, but its write-to-artifact wording left `acquire_intent_context`, `dispatch_review_runs`, and `finalize_review_dispatch` flagged. [determinism-20261125T002206-jay-flowers]
+The golden suite’s `record_human_decision` write through checkpoint reference validation and `get_progress`, and its orchestrator-relay envelope check, are examples of substantive evidence hidden by filename precedence. [determinism-20261116T081926-jay-flowers, seam-verification-20261116T075017-jay-flowers]
+
+A dedicated per-tool suite can verify output shape in substance through the plugin dispatch path even when its filename cannot earn that credit, as with the full-envelope and schema-rejection tests for `resolve_review_mode` and `select_prior_review`. [seam-verification-20261115T003732-jay-flowers]
+In PR #1534, `uf-workflow.test.ts` asserted exactly `{scaffoldAssets, applyUFOnlyRules}` for both branches of the read-only `uf_workflow_project_context` probe; the missing output-shape flag was a discoverability gap filed as #1551, not a CRITICAL seam failure. [determinism-20261215T205559-jay-flowers, seam-verification-20261215T142556-jay-flowers]
+Use `golden-output-shape.test.ts` entries citing the instruction sites as the discoverable Layer 2 inventory, or extend the classifier to recognize documented-envelope assertions in dedicated suites. [seam-verification-20261215T142556-jay-flowers]
+Adjudicate the report at Step-2 rather than escalating mechanically: a read-only applicability probe does not owe a persistence round-trip, even if a filesystem test was added for it. [determinism-20261215T205559-jay-flowers]
+
 Check whether the changed behavior actually writes or reads persisted state before interpreting round-trip flags: response-only fields such as the all-failed `dispatch_review_runs` message introduce no new persistence seam, and read-only guards, relays, and resume probes can be verified against state written elsewhere. [determinism-20261115T095123-jay-flowers, determinism-20261115T060853-jay-flowers]
 In PR #1094, `spec-review-gate.test.ts` exercised the real dispatch guard against recorded state and pinned `iteration_already_recorded` before correlation minting, the consolidated record was read back through `get_progress`, checkpoint, and the relay, and `unleash-resume.test.ts` drove the real resume reader after writing gate state. [determinism-20261115T060853-jay-flowers, determinism-20261115T155303-jay-flowers]
 The documented-output layer is triggered by output fields documented in instruction files; distinguish newly changed fields from unchanged fields already pinned in a dedicated suite. [determinism-20261115T221552-jay-flowers]
+
+### Evidence-tool discoverability
+
+When coverage credit depends on a hardcoded path or entry shape, test the production extractor against the real repository in the same increment and ship the convention-named artifact or derive the convention from what already exists. [seam-verification-20261106T211243-jay-flowers, seam-verification-20261108T180833-jay-flowers, seam-verification-20261108T192449-jay-flowers]
+Scratch fixtures verify the parser but cannot catch a real suite being renamed, retired, or reshaped; export and call the production extractor rather than duplicating its regex in the test, and use the extractor directly or a historical base when the current delta has no seams. [seam-verification-20261108T180833-jay-flowers, seam-verification-20261108T192449-jay-flowers]
+In PR #959, the real `.opencode/test/registration-surface.test.ts` used `{ id: "..." }` entries and credited all four plugins (`uf-workflow`, `uf-finale`, `review-dispatch`, and `invoke-agent`); the tuple-shaped list was in `tool-inventory.test.ts`, not the file the extractor reads. [seam-verification-20261106T211243-jay-flowers, seam-verification-20261108T192444-jay-flowers, seam-verification-20261108T192446-jay-flowers, seam-verification-20261108T192449-jay-flowers]
+The initial evidence relied on scratch fixtures, and the round-three real-repo pin checked only file existence and a nonempty result, so reshaping one entry could still silently remove that plugin’s credit. [seam-verification-20261108T180833-jay-flowers, seam-verification-20261108T213325-jay-flowers]
+Assert that each known-good ID is in the extracted set, using `expect.arrayContaining` or per-ID membership checks, so additions are allowed but partial credit loss fails the test. [seam-verification-20261108T192449-jay-flowers, seam-verification-20261108T213325-jay-flowers]
 
 ### Consumption-side wiring
 
@@ -175,6 +240,11 @@ list in the same edit.
 When a tool adds an output field, update the instruction at the consuming decision point in the same increment; registered-argument and golden-shape tests do not verify the prose or whether the caller uses the signal. [determinism-20261115T155305-jay-flowers]
 In PR #1094, `uf_unleash_detect_resume` gained the tested `spec_review_gate_holds` field under HARDEN-006, but `uf.unleash.md:303` still described the five-field return and left resumed runs to discover the hold via dispatch refusal. [determinism-20261115T155305-jay-flowers]
 If a review fix moves mechanical prose into a tool mid-PR, update the proposal and seam-verification task alongside the code and tests; PR #1157 moved DE-005 retry routing and DE-001 `remaining_ms` filling into `executePerTaskDelegation` and checkpoint while the change record still described caller-relayed retry. [determinism-20261116T140935-jay-flowers]
+
+For each new parameter in a prose→tool migration, apply DE-006: distinguish judgment products such as triage records, composed text, and human decisions from routing or environment values the tool can derive. [determinism-20261116T084236-jay-flowers]
+A prose guard against reusing a frozen `head_sha` after fixes is a sign that `write_feedback_triage_artifact` could derive `commit` from current HEAD at call time, just as `write_unleash_summary` derives `branch` internally. [determinism-20261116T084236-jay-flowers]
+Under DE-001, a repository-applicability check such as whether the root contains `internal/scaffold/assets/` belongs in a tool-returned boolean, not in repeated prose that alternates between a directory check and “in the uf repository itself” and leaves forks ambiguous. [determinism-20261214T211841-jay-flowers]
+Use the same tool result at every consuming site, as `uf.run-pipeline-plan` does for PR targeting with `uf_finale_pr_context` and `isFork`/`forkParent`; keep one DE-002 output example at the decision point and land the DE-007 task with named suites and a negative test showing that a root without the directory returns `applyUFOnlyRules` false. [determinism-20261214T211841-jay-flowers]
 
 A command template that writes a new structured field must verify that the field survives schema parsing, execution, and persistence; a text pin only proves the instruction exists. [workflow-state-management-20261025T164514-jay-flowers]
 In PR 815, the checkpoint tool silently dropped `phase.iteration` at three points: the Zod schema stripped it, `execute()` reconstructed the record without it, and `upsertCheckpointStep` did not persist it. [workflow-state-management-20261025T164514-jay-flowers]
@@ -192,12 +262,19 @@ The finale call failed while review-dispatch’s advisory `ci_checks` silently b
 Pin the real CLI schema in tests, prefer a shared parser for plugin and host consumers such as `fetch_pr_checks`, and carry the mapping through code, spec, command docs, and golden tests without requiring the public output field to match the CLI field name. [bug-patterns-20261101T213520-jay-flowers, gh-cli-20261101T213517-jay-flowers]
 The spec’s `GH_CLI_ERROR` taxonomy covered CLI absence and authentication failure, but not a valid CLI rejecting an invalid field. [bug-patterns-20261101T213520-jay-flowers]
 
+For `gh api graphql`, pin the exact known-valid query selection alongside the output-shape tests: a stubbed response can verify parsing but does not validate the outbound query against the server schema. [seam-verification-20261217T160555-jay-flowers]
+In issue #1575, the invalid `PullRequestReviewThread.author` selection passed the stubbed `review-threads.test.ts` suite but failed against GitHub, so thread-state fetching failed closed and no review threads were auto-resolved. [seam-verification-20261217T160555-jay-flowers]
+
+A mocked argv assertion proves the command sequence, not the external command’s behavior; for a new Git subcommand at a tool seam, run the real executor in a scratch repository initialized with `git init` and assert the success envelope and actual index state. [seam-verification-20261108T181502-jay-flowers]
+For PR #993’s `git reset -q -- <pathspec>`, the matrix includes an absent path, untracked-only files, and pre-staged entries; `preflight-declared-roundtrip.test.ts` supplies the real-executor precedent, while `scratch-smoke.test.ts` covers registration and `golden-output-shape.test.ts` mocks Git even on scratch directories. [seam-verification-20261108T181502-jay-flowers]
+
 Audit every `gh pr checks` call site for both the verified field list (`name,state,bucket,link`) and exit handling: pending checks exit 8 and failing checks exit 1, yet a JSON array on stdout remains authoritative on any exit code. [gh-cli-20261102T194540-jay-flowers]
 Use a tolerant runner that preserves and parses that stdout, and test the non-green states explicitly: the schema fix corrected both layers in the finale poller but initially changed only the field list in review-dispatch, a gap the green-only acceptance scenario could not expose. [gh-cli-20261102T194540-jay-flowers]
 When tolerant runners are duplicated, including in scaffolds, compare the full marker guards rather than just the regex, and document any intentional asymmetry. [tolerant-gh-runner-20261103T105809-jay-flowers]
 In PR #927, review-dispatch required empty stdout before honoring the no-checks stderr marker, while the finale poller honored it on any non-array stdout; the guards behaved identically on verified gh outputs, so the discrepancy stayed LOW. [tolerant-gh-runner-20261103T105809-jay-flowers]
 
 Consolidating existing code into a shared pure module is not a prose→tool migration: when two plugins disagreed about whether gh exit code 4 was retryable, the `gh-error.ts` consolidation called for same-input adapter-parity tests through `classifyGhError` and the `fetch_pr_checks` public surface, plus scaffold staging checks for `isToolOwned`, `isDivisorAsset`, and `stageReviewPluginSources`; an empty inventory scan supported unchanged registration but did not replace those tests. [determinism-20261116T125129-jay-flowers]
+For that code-to-code consolidation, `gh-error.test.ts` pins the decision-table rows of `classifyGhFailure` and sends identical signals through `classifyGhError` and `fetch_pr_checks` to assert identical error codes and retryability; adapter parity is the seam of record when no registered contract changes. [determinism-20261116T142811-jay-flowers]
 Before replacing a deliberately syntactic guard with live verification such as `git remote get-url`, check the recorded design direction; for the retroactive push-tool spec, the faithful closure was to document the accepted residual and the structured caller’s mitigation in both canonical and byte-identical scaffold copies, not change the shipped behavior. [feedback-triage-20261107T204112-jay-flowers]
 
 ### Value-invariant validation
@@ -222,6 +299,8 @@ Route any residual tracker-text staleness to the tracker instead of treating an 
 
 When a fix ships with its retrospective learning, compare the learning’s proposed remedy with the actual code, comments, and any explicit deferral. [dewey-learnings-20261107T195656-jay-flowers]
 In PR #957, `checkTrackedPluginLock` claimed its full-phrase match prevented a `TargetDir` path from masquerading as a skip, but the co-shipped learning said the risk was only narrowed; either describe the residual accurately or implement a stronger check such as a line-anchored prefix or exit-code plus first-stderr-line classification. [dewey-learnings-20261107T195656-jay-flowers]
+
+Before labeling a learning a “verified instance,” run the tool against the real artifact and cite the command and observed result, or cite the failing test that reproduces the claim; a green scratch-fixture suite and a plausible reading of a similar file are not observations of repository behavior. [seam-verification-20261108T192444-jay-flowers, seam-verification-20261108T192446-jay-flowers, seam-verification-20261108T192449-jay-flowers]
 
 In PR-mode review, an empty `instruction-lint --base <ref> --changed` delta from a child persona on the base checkout is not a clean result; use the caller’s whole-repo pre-flight lint result from the head worktree and compare it with an unfiltered base run, checking token changes separately for growth in existing IL-030/IL-031 budget warnings. [determinism-20261115T230227-jay-flowers, instruction-lint-20261210T200246-jay-flowers]
 PR #1442 had matching base and head totals of 0 errors, 17 warnings, and 23 info. [instruction-lint-20261210T200246-jay-flowers]
@@ -273,3 +352,8 @@ For #1010, the finalize-error-boundaries, consolidate-dispatch, and dispatch-age
 - 2026-10-25 audit: BASE_SYNC_COUNT now consumed in uf.finale.md section 4; census recorded at
   44 of 48 with dispatch_review_runs pinned per-input-variant; parseInt coercion still open,
   with residual count drift between the golden file's own labels and metrics.md.
+
+## Open Conflicts
+
+- One account of PR #1402 reports that `createResolveAcceptedReviewThreadsTool`, `createFetchUnresolvedThreadCountTool`, and `createResolveReviewThreadTool` were exported but not registered in `server()`, with no TypeScript tests referencing them or the 439-line `.opencode/lib/review-threads.ts` module; the seam inventory returned empty and plugin CI stayed green despite roughly 530 new untested in-scope lines. [seam-verification-20261206T231407-jay-flowers, seam-verification-20261207T012907-jay-flowers]
+- Another account of PR #1402 reports that all three layers were substantively verified for four new tools, with handler-envelope assertions and a stateful resolve→count test in `.opencode/test/review-threads.test.ts`; it attributes the missing output-shape and round-trip flags to that suite being classified as `other`. [seam-verification-20261207T223809-jay-flowers]
