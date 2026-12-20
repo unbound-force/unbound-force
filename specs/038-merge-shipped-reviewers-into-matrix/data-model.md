@@ -45,6 +45,16 @@ Single suppressed reviewer+mode pair derived from `disabledSpec`.
 - **Empty**: `[]` or `{mode: []}` or missing key ⇒ zero pairs.
 - **Precedence**: Disabled pair suppresses advisor membership and `runs` scheduling for that mode (FR-004).
 
+### Superseding Pair
+
+Named `(superseded, superseding)` reviewer pair consulted by the init merge and doctor.
+
+- **List**: exactly one pair currently — `divisor-testing` superseded by `divisor-gaze-testing` (#1637: same test-quality ground, duplicate findings).
+- **Source**: one shared named definition in `internal/scaffold`, consumed by the init merge and `internal/doctor` (which already imports scaffold); never a per-reviewer conditional, never duplicated (FR-020).
+- **Effect**: superseder present in `advisor[mode]` ⇒ no merge add of the superseded reviewer for that mode (FR-005) and no doctor missing-reviewer advisory for it there (FR-011).
+- **No dispatch effect**: scheduling stays membership-driven; a matrix that lists both reviewers of a pair runs both.
+- **Direction**: the superseder (`divisor-gaze-testing`) is repo-locally enrolled, not part of the canonical shipped merge-candidate set, so a pair only ever suppresses; init never adds the superseder.
+
 ### Dispatch Plan Entry
 
 Output of `plan_review_dispatch` for agent×mode.
@@ -58,10 +68,10 @@ Output of `plan_review_dispatch` for agent×mode.
 
 ### Doctor Advisory
 
-Diagnostic emitted by `internal/doctor` when `(shippedReviewer, mode)` state is `missing = advisor[mode] ∌ agent && disabled ∌ (agent,mode)`.
+Diagnostic emitted by `internal/doctor` when `(shippedReviewer, mode)` state is `missing = advisor[mode] ∌ agent && disabled ∌ (agent,mode) && superseding pair does not cover (agent,mode)`.
 
 - **Payload**: `reviewer`, `mode`, `message: "shipped reviewer '{agent}' missing from '{mode}' advisor and not disabled — re-run 'uf init' or add to disabled[{mode}]"`
-- **Suppressed** when disabled pair exists for that mode,
+- **Suppressed** when a disabled pair exists for that mode, or when a superseding reviewer for the agent is listed in that mode (FR-020),
   except that a disabled security-class reviewer (any
   persona whose `scopes` in `reviewer-capabilities.yaml`
   includes `security`) emits a distinct warning advisory
@@ -73,7 +83,7 @@ Diagnostic emitted by `internal/doctor` when `(shippedReviewer, mode)` state is 
 Review Matrix (1) ──contains──▶ Disabled Entry (0..N)
     │                          ▶ Advisor Entry (0..N per mode)
     └─derives──▶ Dispatch Plan Entry (0..N) ──filtered by──▶ Disabled Entry
-Shipped Reviewer (1) ──evaluated against──▶ (Advisor Entry ∪ Disabled Entry) ──produces──▶ Doctor Advisory
+Shipped Reviewer (1) ──evaluated against──▶ (Advisor Entry ∪ Disabled Entry ∪ Superseding Pair) ──produces──▶ Doctor Advisory
 ```
 
 ## Validation & State Transitions
@@ -81,7 +91,9 @@ Shipped Reviewer (1) ──evaluated against──▶ (Advisor Entry ∪ Disable
 1. **Load**: Parse YAML → JSON Schema validate (`v3.schema.json` with `disabled`) → Go shipped-enrollment validate.
 2. **Merge (uf init plain)**: For each shipped reviewer ×
    mode where `advisor[mode] ∌ agent && disabled pair ∌
-   (agent,mode)` → append agent to `advisor[mode]`
+   (agent,mode) && no superseding reviewer of agent ∈
+   advisor[mode]` (FR-005/FR-020) → append agent to
+   `advisor[mode]`
    preserving order + comments → report `Updated:
    uf/review-matrix.yaml (added divisor-X → [modes])`
    (FR-005/007). No change ⇒ not reported (US1 acceptance

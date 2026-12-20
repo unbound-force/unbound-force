@@ -42,11 +42,12 @@ any opt-out or doctor check exists.
 
 1. **Given** a repository whose
    `review-matrix.yaml` advisor lists omit
-   `divisor-testing`, **When** the maintainer runs
-   `uf init`, **Then** the system adds
-   `divisor-testing` to every mode's advisor list
-   and reports the file under "updated" with the
-   reviewer name.
+   `divisor-testing` and omit any superseding
+   reviewer for it in every mode, **When** the
+   maintainer runs `uf init`, **Then** the system
+   adds `divisor-testing` to every mode's advisor
+   list and reports the file under "updated" with
+   the reviewer name.
 2. **Given** a repository whose matrix already
    lists every shipped reviewer in every mode,
    **When** the maintainer runs `uf init`, **Then**
@@ -58,6 +59,18 @@ any opt-out or doctor check exists.
    matrix remains byte-identical to its pre-merge
    state, the failure is reported with a clear error
    naming the file, and the command exits non-zero.
+4. **Given** a repository whose matrix lists
+   `divisor-gaze-testing` in one or more modes and
+   lacks `divisor-testing` in those modes, **When**
+   the maintainer runs `uf init`, **Then** the
+   system does not add `divisor-testing` to the
+   superseder-listed modes, adds it to every other
+   mode, and the "updated" report names only the
+   modes where it was added (FR-020). This is what
+   keeps this repository's own matrix as change
+   #1637 leaves it — `divisor-gaze-testing` listed
+   with `divisor-testing` dropped — stable across
+   subsequent plain init runs.
 
 ---
 
@@ -174,6 +187,14 @@ or dispatch logic.
    advisory is emitted, but a distinct warning
    advisory reports that the security reviewer is
    disabled for that mode.
+4. **Given** `divisor-testing` is absent from a
+   mode's advisor list while `divisor-gaze-testing`
+   is listed there, **When** the maintainer runs
+   `uf doctor`, **Then** no missing-reviewer
+   advisory is emitted for `divisor-testing` for
+   that mode (FR-020), while modes without
+   `divisor-gaze-testing` still receive the
+   advisory when the reviewer is missing there.
 
 ---
 
@@ -259,6 +280,24 @@ earlier.
   names skipped-disabled reviewers, and `uf doctor`
   warns when a security-class reviewer is disabled.
   No suppression is silent (FR-015..FR-017).
+- What happens when a mode's advisor list contains
+  the superseding reviewer of a pair (FR-020) while
+  the superseded reviewer is missing? The merge
+  MUST NOT add the superseded reviewer to that
+  mode, and doctor MUST NOT flag it there; if the
+  superseding reviewer is later removed, the
+  superseded reviewer becomes a normal missing
+  candidate again on the next init or doctor run.
+  Dispatch is unaffected: a matrix that explicitly
+  lists both reviewers of a pair runs both, because
+  dispatch is membership-driven.
+- How do superseding pairs interact with
+  `disabled`? The two are independent conditions:
+  the pair suppresses the merge add and the doctor
+  advisory for the superseded reviewer in
+  superseder-listed modes only; `disabled` keeps
+  its own semantics in every mode (FR-005,
+  FR-011).
 
 ## Requirements *(mandatory)*
 
@@ -299,10 +338,12 @@ earlier.
 
 - **FR-005**: A plain `uf init` run MUST merge
   missing shipped review-capable personas into every
-  mode's advisor list when two conditions hold for a
-  candidate agent and mode: the agent is absent
-  from that mode's advisor list, and the agent is
-  not present under `disabled` for that mode.
+  mode's advisor list when three conditions hold for
+  a candidate agent and mode: the agent is absent
+  from that mode's advisor list, the agent is
+  not present under `disabled` for that mode, and
+  no superseding reviewer for the agent is listed
+  in that mode's advisor list (FR-020).
 
 - **FR-006**: The merge step in FR-005 MUST keep
   the matrix user-owned. The system MUST preserve
@@ -322,7 +363,9 @@ earlier.
 - **FR-008**: In the first init after this feature
   ships, a missing shipped reviewer MUST be treated
   as a candidate to add rather than as a deliberate
-  removal. The CHANGELOG MUST state that a
+  removal, subject to the same conditions as
+  FR-005 (including the superseding-pair exception,
+  FR-020). The CHANGELOG MUST state that a
   reviewer kept out intentionally MUST be listed
   under `disabled`.
 
@@ -354,9 +397,11 @@ earlier.
 
 - **FR-011**: The doctor check suite MUST emit an
   advisory when a shipped review-capable persona
-  is neither listed in a mode's advisor entries nor
-  listed under `disabled` for that mode. The
-  advisory MUST name the reviewer and the mode and
+  is neither listed in a mode's advisor entries
+  nor listed under `disabled` for that mode, and
+  no superseding reviewer for it is listed in
+  that mode (FR-020). The advisory MUST name the
+  reviewer and the mode and
   suggest either re-running `uf init` or explicitly
   disabling the reviewer. When the loaded matrix's
   `disabled` entry fails validation (FR-002),
@@ -440,6 +485,32 @@ earlier.
   shape (stable machine-parseable fields) so
   prose-only governance cannot regress silently.
 
+- **FR-020**: The merge (FR-005), the migration
+  treatment (FR-008), and the doctor
+  missing-reviewer advisory (FR-011) MUST honor a
+  single named list of superseding pairs. Each
+  pair names a superseded reviewer and its
+  superseding reviewer. When the superseding
+  reviewer appears in a mode's advisor list, the
+  superseded reviewer MUST NOT be added to that
+  mode by `uf init` and MUST NOT be flagged as
+  missing by `uf doctor` for that mode. The
+  current list is exactly one pair:
+  `divisor-testing` superseded by
+  `divisor-gaze-testing` — they cover the same
+  test-quality ground and running both duplicates
+  findings (#1637). The list MUST be one shared,
+  named definition consulted by both the scaffold
+  merge and the doctor check — never a hardcoded
+  per-reviewer conditional, and never duplicated
+  between the two consumers. A superseded reviewer
+  remains a normal merge candidate and a normal
+  doctor subject in modes where the superseding
+  reviewer is absent. Superseding pairs MUST NOT
+  affect dispatch scheduling: dispatch remains
+  membership-driven, so a matrix that explicitly
+  lists both reviewers of a pair runs both.
+
 ### Key Entities
 
 - **Review Matrix**: The `uf/review-matrix.yaml`
@@ -458,6 +529,15 @@ earlier.
   key, naming a reviewer to suppress for a specific
   mode or for all modes, depending on the list or
   per-mode shape.
+
+- **Superseding Pair**: A named `(superseded,
+  superseding)` reviewer pair — currently
+  `divisor-testing` superseded by
+  `divisor-gaze-testing` (#1637). When the
+  superseding reviewer is listed in a mode's
+  advisor list, the superseded reviewer is neither
+  added to that mode by init nor flagged as
+  missing there by doctor (FR-020).
 
 - **Dispatch Plan Entry**: A planner output for a
   reviewer/mode pair, carrying the execution
@@ -485,6 +565,10 @@ earlier.
   criteria.
 - The `disabled` key applies to reviewer personas
   only, not to underlying model profile selection.
+- The superseding-pair list is release policy that
+  changes only through spec review; it is not
+  user-configurable and is not a matrix schema
+  field.
 
 ### Documentation Impact (this repository)
 
@@ -516,7 +600,8 @@ here.
 - **SC-001**: A maintainer can run plain
   `uf init` in a repository whose matrix lacks a
   shipped reviewer and observe the reviewer present
-  in every applicable mode afterward, with no
+  in every mode where it is neither disabled nor
+  superseded afterward, with no
   follow-up manual edits.
 
 - **SC-002**: A maintainer can mark a shipped
@@ -528,9 +613,12 @@ here.
 - **SC-003**: After the migration init, 100% of
   repositories that re-run plain `uf init` include
   every currently shipped reviewer in at least one
-  of two places per mode — the mode's advisor list
-  or the `disabled` set — with no stale missing-
-  and-not-disabled state remaining.
+  of three states per mode — listed in the mode's
+  advisor list, listed under `disabled`, or
+  superseded there by a pair whose superseding
+  reviewer is listed (FR-020) — with no stale
+  missing-and-not-disabled-and-not-superseded
+  state remaining.
 
 - **SC-004**: The validation suite rejects every
   malformed `disabled` input (wrong type, unknown
@@ -540,8 +628,9 @@ here.
 
 - **SC-005**: A maintainer who has not yet re-run
   init can run `uf doctor` and discover each
-  shipped reviewer that is missing from advisor and
-  not disabled, without consulting release notes or
+  shipped reviewer that is missing from advisor,
+  not disabled, and not superseded in that mode,
+  without consulting release notes or
   comparing embedded templates.
 
 - **SC-006**: No existing matrix field, limit,

@@ -23,7 +23,10 @@ the misleading `isToolOwned` comment at `scaffold.go` ~line
 `disabled`, add a YAML-preserving atomic merge in scaffold,
 add disabled filtering in the dispatch planner and a doctor
 advisory, and seed an empty `disabled` block in the canonical
-template.
+template. Both the merge and the doctor check honor one small
+named list of superseding pairs (FR-020): `divisor-testing` is
+neither re-added to nor flagged missing in a mode that already
+lists `divisor-gaze-testing` (#1637).
 
 ## Technical Context
 
@@ -75,14 +78,17 @@ closed contract; no new external Go dependencies without
 Security-by-Default justification; file perms 0o644/0o755;
 `--force` remains explicit replace, `isToolOwned` stays
 `false` for `uf/review-matrix.yaml` (user-owned) — correct the
-comment only, do not change the predicate
+comment only, do not change the predicate; superseding pairs
+are one shared named list consulted by the scaffold merge and
+doctor, never per-reviewer conditionals (FR-020)
 
 **Scale/Scope**: 6 shipped divisor reviewers currently in
 template advisor lists, 4 matrix modes
 (`code`/`spec`/`triage`/`feedback`), up to 32 entries per
 `advisorModes` array, 2 `disabled` shapes (flat list global,
-per-mode map), 19 FRs across scaffold/dispatch/doctor/schema/
-docs
+per-mode map), 1 superseding pair (`divisor-testing` ←
+`divisor-gaze-testing`, #1637), 20 FRs across
+scaffold/dispatch/doctor/schema/docs
 
 **Instruction-text deltas**: The template advisor comment,
 the empty `disabled` block, the schema README addition, and

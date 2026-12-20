@@ -40,9 +40,9 @@
 
 ## Phase 3: User Story 1 - Automatic Reviewer Adoption on Init (Priority: P1) 🎯 MVP
 
-**Goal**: Plain `uf init` merges every missing shipped review-capable persona into every `advisor[mode]` where it is not disabled
+**Goal**: Plain `uf init` merges every missing shipped review-capable persona into every `advisor[mode]` where it is not disabled and not superseded (FR-020)
 
-**Independent Test**: Seed a repo whose matrix predates `divisor-testing` (missing in one or more modes), run plain `uf init`, assert `divisor-testing` appears in every mode's advisor list and the file is reported under updated with the reviewer name; when already complete, matrix is unchanged
+**Independent Test**: Seed a repo whose matrix predates `divisor-testing` (missing in one or more modes), run plain `uf init`, assert `divisor-testing` appears in every mode's advisor list and the file is reported under updated with the reviewer name; when already complete, matrix is unchanged; when a mode lists `divisor-gaze-testing`, `divisor-testing` is not added there (FR-020)
 
 ### Implementation for User Story 1
 
@@ -51,9 +51,12 @@
 - [ ] T012 [US1] Report merged matrix under `Result.Updated` with `added: divisor-<name> -> [modes]` following `internal/scaffold/plugin_activation.go` precedent in `internal/scaffold/scaffold.go`
 - [ ] T013 [US1] Preserve all existing fields and inline comments (profiles, defaults, always, runs, risk_augmentation, limits, custom agents) byte-identical except inserted advisor lines (FR-006/SC-006) in `internal/scaffold/scaffold.go`
 - [ ] T014 [US1] Restrict merge candidates to currently shipped review-capable identities from `reviewer-capabilities.yaml` / `reviewer-manifest.ts` (exclude custom/retired) in `internal/scaffold/scaffold.go`
+- [ ] T048 [US1] Define the named superseding-pairs list (currently exactly `divisor-testing` superseded by `divisor-gaze-testing`, #1637) as a single shared exported definition in `internal/scaffold` (e.g. `review_matrix_superseding.go`) consulted by both the init merge and `internal/doctor` — a named list, never a per-reviewer conditional, never duplicated (FR-020)
+- [ ] T049 [US1] Apply superseding pairs in the init merge: a superseded reviewer is not added to a mode whose advisor list already contains its superseder; the report names only modes where the reviewer was actually added (FR-005/FR-008/FR-020) in `internal/scaffold/scaffold.go`
 - [ ] T015 [US1] Add scaffold tests for adoption (missing added to every mode, already-complete no-op, only `divisor-testing` inserted) in `internal/scaffold/scaffold_test.go`
 - [ ] T016 [US1] Add scaffold tests for preservation (inline comment `# keep me`, custom `always`/`runs`/`limits` survive; custom agents untouched) in `internal/scaffold/scaffold_test.go`
 - [ ] T017 [US1] Verify idempotence (second plain init produces no change) and spurious-update absence in `internal/scaffold/scaffold_test.go`
+- [ ] T050 [US1] Add scaffold tests for superseding pairs: matrix lacking both `divisor-testing` and `divisor-gaze-testing` gains `divisor-testing` in every mode and is reported; matrix listing `divisor-gaze-testing` in a mode does not gain `divisor-testing` there (added to other modes, report names only those); a fixture shaped like uf's own post-#1637 matrix is byte-identical after a plain init in `internal/scaffold/scaffold_test.go`
 - [ ] T042 [US1] Add merge failure-path tests (permission-denied, disk-full simulation): matrix byte-identical on failure, error names the file, non-zero exit (FR-018) in `internal/scaffold/scaffold_test.go`
 
 **Checkpoint**: US1 fully functional and testable independently — `uf init` adoption works with comment preservation
@@ -86,14 +89,15 @@
 
 ## Phase 5: User Story 3 - Doctor Flags Missing But Not Disabled Reviewers (Priority: P2)
 
-**Goal**: `uf doctor` advises when a shipped reviewer is neither in `advisor[mode]` nor in `disabled` for that mode
+**Goal**: `uf doctor` advises when a shipped reviewer is neither in `advisor[mode]` nor in `disabled` for that mode, and not superseded there (FR-020)
 
-**Independent Test**: Seed a matrix missing `divisor-testing` without disabled entry, run `uf doctor` and confirm advisory naming reviewer+mode with suggestion to re-run `uf init` or disable; with `disabled: [divisor-testing]` no advisory
+**Independent Test**: Seed a matrix missing `divisor-testing` without disabled entry, run `uf doctor` and confirm advisory naming reviewer+mode with suggestion to re-run `uf init` or disable; with `disabled: [divisor-testing]` no advisory; with `divisor-gaze-testing` listed in a mode, no advisory there (FR-020)
 
 - [ ] T027 [US3] Implement doctor check that loads shipped enrollment and parsed matrix (schema-validated disabled) and for each `(shippedReviewer,mode)` where `advisor[mode]` lacks agent and `disabled` lacks pair, emits advisory in `internal/doctor/checks.go`
 - [ ] T028 [US3] Suppress advisory when reviewer present in `disabled` for that mode (flat and per-mode branches) in `internal/doctor/checks.go`
 - [ ] T029 [US3] Format advisory payload: reviewer, mode, message suggesting `re-run 'uf init' or add to disabled[mode]` in `internal/doctor/checks.go` (and JSON output in `internal/doctor/format.go` if rendering separate)
 - [ ] T030 [US3] Add doctor tests (advisory emitted for missing-not-disabled, suppressed when disabled, multi-mode coverage, no advisory when already listed) in `internal/doctor/doctor_test.go`
+- [ ] T051 [US3] Apply superseding pairs in doctor: no missing-reviewer advisory for a superseded reviewer in a mode whose advisor list contains its superseder, while modes without the superseder still receive the advisory, with tests (FR-011/FR-020) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
 - [ ] T045 [US3] Implement the doctor warning advisory for a disabled security-class reviewer (any persona whose `scopes` in `reviewer-capabilities.yaml` includes `security`), emitted even though the missing-reviewer advisory is suppressed, with tests (FR-017) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
 
 **Checkpoint**: US3 independently testable — stale missing-but-not-disabled state surfaced without manual release-note comparison
@@ -110,7 +114,7 @@
 - [ ] T032 [US4] Add empty `disabled` block (commented literal showing both shapes: `# disabled: []` and `# disabled: { code: [] }`) as discoverable control in `internal/scaffold/assets/uf/review-matrix.yaml`
 - [ ] T033 [US4] Correct misleading `isToolOwned` branch comment above `if relPath == "uf/review-matrix.yaml"` to state only user-owned preservation and merge-subject-to-disabled semantics (not force protection) in `internal/scaffold/scaffold.go`
 - [ ] T034 [US4] Update schema README to document `disabled` shapes, membership-gated dispatch, and `reason: disabled` in `schemas/review-matrix/README.md` and `.uf/schemas/review-matrix/README.md` (kept identical; no README ships in the embedded asset tree)
-- [ ] T035 [US4] Add CHANGELOG entry under Unreleased describing migration init behavior and stating intentionally excluded reviewers MUST be listed under `disabled` in `CHANGELOG.md`
+- [ ] T035 [US4] Add CHANGELOG entry under Unreleased describing migration init behavior and stating intentionally excluded reviewers MUST be listed under `disabled`, and noting the superseding-pair exception (`divisor-testing` is not re-added to modes listing `divisor-gaze-testing`, FR-020) in `CHANGELOG.md`
 
 **Checkpoint**: US4 independently verifiable by file inspection — docs and comments consistently describe `disabled`
 
@@ -126,7 +130,7 @@
 - [ ] T039 Verify SC-006 byte-level preservation (matrix with inline comments `# keep me` + custom `always`/`runs`/`limits`/`profiles` shows only added advisor lines) in `internal/scaffold/scaffold_test.go`
 - [ ] T040 Verify zero-waste and no orphaned specs — all new files mapped to FRs, no empty contract artifacts in `specs/038-merge-shipped-reviewers-into-matrix/contracts/` and `specs/038-merge-shipped-reviewers-into-matrix/tasks.md`
 - [ ] T041 Ensure file perms 0o644/0o755 and performance budgets (`uf init` <500ms, doctor <2s, no new network I/O) preserved in `internal/scaffold/scaffold.go` and `internal/doctor/checks.go`
-- [ ] T046 Verify the disabled seam across DE-007's three layers — registration surface (schema `disabled` def, Go `IsDisabled`, TS `isDisabledForMode`, planner skip reason, doctor advisory), documented output shape (plan entries + summary counts, init updated/skipped-disabled lines, doctor payload), and write→read round-trips (init writes a matrix with `disabled`; dispatch and doctor read it back and honor it) in `internal/scaffold/scaffold_test.go`, `.opencode/test/review-dispatch-disabled.test.ts`, and `internal/doctor/doctor_test.go`
+- [ ] T046 Verify the disabled seam across DE-007's three layers — registration surface (schema `disabled` def, Go `IsDisabled`, TS `isDisabledForMode`, planner skip reason, doctor advisory, superseding-pair list consulted by merge and doctor), documented output shape (plan entries + summary counts, init updated/skipped-disabled lines, doctor payload), and write→read round-trips (init writes a matrix with `disabled`; dispatch and doctor read it back and honor it; init and doctor honor superseding pairs against a mode listing `divisor-gaze-testing`) in `internal/scaffold/scaffold_test.go`, `.opencode/test/review-dispatch-disabled.test.ts`, and `internal/doctor/doctor_test.go`
 - [ ] T047 Record DE-004 deltas: before/after line and token counts for the instruction-adjacent text changes (template advisor comment, empty `disabled` block, schema README, `scaffold.go` comment) in the PR description, referencing `internal/scaffold/assets/uf/review-matrix.yaml`, `schemas/review-matrix/README.md`, and `internal/scaffold/scaffold.go`
 
 ---
