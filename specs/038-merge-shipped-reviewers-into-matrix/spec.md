@@ -66,7 +66,9 @@ any opt-out or doctor check exists.
    system does not add `divisor-testing` to the
    superseder-listed modes, adds it to every other
    mode, and the "updated" report names only the
-   modes where it was added (FR-020). This is what
+   modes where it was added while naming the
+   reviewer as skipped-superseded for the
+   superseder-listed modes (FR-020). This is what
    keeps this repository's own matrix as change
    #1637 leaves it — `divisor-gaze-testing` listed
    with `divisor-testing` dropped — stable across
@@ -503,13 +505,30 @@ earlier.
   named definition consulted by both the scaffold
   merge and the doctor check — never a hardcoded
   per-reviewer conditional, and never duplicated
-  between the two consumers. A superseded reviewer
-  remains a normal merge candidate and a normal
-  doctor subject in modes where the superseding
-  reviewer is absent. Superseding pairs MUST NOT
-  affect dispatch scheduling: dispatch remains
-  membership-driven, so a matrix that explicitly
-  lists both reviewers of a pair runs both.
+  between the two consumers. The list MUST be
+  well-formed: both members of every pair match
+  the agentName pattern of FR-002, every
+  superseded member is a shipped review-capable
+  persona (FR-010), no pair names the same agent
+  as both members, no superseded member appears
+  twice, and no pair names a security-class
+  reviewer (FR-017's scopes-include-`security`
+  definition) as its superseded member. An
+  automated test validates the shared definition
+  and fails closed, naming the offending entry,
+  before merge or doctor consult it. A superseded
+  reviewer remains a normal merge candidate and a
+  normal doctor subject in modes where the
+  superseding reviewer is absent. Superseding
+  suppression MUST remain observable, mirroring
+  FR-016: when `uf init` skips a shipped reviewer
+  for a mode because a superseding reviewer is
+  listed there, the matrix "updated" report names
+  that reviewer and the mode. Superseding pairs
+  MUST NOT affect dispatch scheduling: dispatch
+  remains membership-driven, so a matrix that
+  explicitly lists both reviewers of a pair runs
+  both.
 
 ### Key Entities
 
@@ -639,11 +658,16 @@ here.
   comparison that excludes only the newly inserted
   advisor lines.
 
-- **SC-007**: First-time readers who open the
-  deployed template matrix or the schema README can
-  identify the intended opt-out mechanism on first
-  read, without encountering contradictory guidance
-  to remove entries from advisor lists.
+- **SC-007**: The deployed template carries the
+  commented `disabled` block and an advisor comment
+  directing opt-out to `disabled` (FR-012,
+  FR-014), the schema README documents both
+  `disabled` shapes and the `disabled` skip reason
+  (FR-009), and no shipped documentation surface
+  instructs removing entries from `advisor` — each
+  assertion is pinned by the FR-019 automated
+  tests, making the first-read property
+  machine-falsifiable.
 
 - **SC-008**: Every `disabled` suppression is
   observable without reading the matrix file
