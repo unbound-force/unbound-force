@@ -4099,6 +4099,411 @@ func TestFR006_InitMergeTouchesOnlyMissingAdvisorLines(t *testing.T) {
 	}
 }
 
+// matrixCustomAnnotated is a valid v3 review matrix carrying user-owned
+// content on every surface the merge must preserve (specs/038 FR-006,
+// SC-006, task T016): inline "# keep me" comments on an advisor entry,
+// a profile, and a limits key; always pins for a custom persona and a
+// shipped persona the template never pins; explicit code-mode runs
+// entries in both run shapes ({profile} and {model, variant}); a custom
+// model pin inside the heavy profile; and risk_augmentation and limits
+// blocks with non-template values. Like matrixMissingTesting it omits
+// divisor-testing from every mode and carries no disabled key (US2 owns
+// the opt-out and lands later), so the persona is a genuine merge
+// candidate in all four ReviewModes. The merge this seed anticipates
+// appends four advisor lines and nothing else.
+const matrixCustomAnnotated = `version: 3
+profiles:
+  lightweight: {} # keep me
+  standard: {}
+  heavy:
+    model: custom-org/heavy-reasoner
+    variant: reasoning
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-guard: lightweight
+  divisor-sre: lightweight
+  divisor-myteam-custom: standard
+advisor:
+  code:
+    - divisor-adversary # keep me
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs:
+  code:
+    divisor-myteam-custom:
+      - profile: heavy
+    divisor-adversary:
+      - model: custom-org/heavy-reasoner
+        variant: reasoning
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+limits:
+  max_personas: 12 # keep me
+  max_runs_per_persona: 2
+  max_total_runs: 18
+  max_parallel_runs: 2
+  per_run_timeout_seconds: 900
+  max_reported_cost_usd: 10
+`
+
+// matrixCustomAgentAdvisors is a valid v3 review matrix whose advisor
+// lists carry a custom persona, divisor-myteam-custom, that matches the
+// agentName pattern but sits outside the shipped reviewer set
+// (specs/038 FR-010, task T016): a team registered it beyond the
+// unbound-force rollout. It appears at a different position in each
+// mode — first in code, second in spec, third in feedback, last in
+// triage — so per-position preservation is observable, and every mode
+// omits divisor-testing while listing the five shipped reviewers. The
+// merge must treat only shipped review-capable personas as candidates:
+// the custom persona is never a merge candidate, is never removed, and
+// never moves, while divisor-testing is appended to every mode.
+const matrixCustomAgentAdvisors = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-myteam-custom
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-myteam-custom
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-myteam-custom
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-myteam-custom
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// preservationMatrix is the decode target the FR-006/FR-010
+// preservation tests use to compare the merged matrix's user-owned
+// fields against their seeded values field by field. Runs decodes each
+// persona's run list as a map slice so both run shapes — {profile} and
+// {model, variant} — round-trip. Disabled stays any-typed because the
+// preservation fixtures carry no opt-out key: the field exists only to
+// assert the merge never introduces one on the user's behalf (FR-006
+// appends only advisor entries; US2 owns disabled semantics).
+type preservationMatrix struct {
+	Version          int                                       `yaml:"version"`
+	Profiles         map[string]map[string]string              `yaml:"profiles"`
+	Defaults         map[string]string                         `yaml:"defaults"`
+	Always           map[string]string                         `yaml:"always"`
+	Advisor          map[string][]string                       `yaml:"advisor"`
+	Runs             map[string]map[string][]map[string]string `yaml:"runs"`
+	RiskAugmentation struct {
+		Enabled bool     `yaml:"enabled"`
+		Agents  []string `yaml:"agents"`
+	} `yaml:"risk_augmentation"`
+	Limits   map[string]int `yaml:"limits"`
+	Disabled any            `yaml:"disabled"`
+}
+
+// parsePreservationMatrix decodes review matrix YAML bytes for the
+// FR-006/FR-010 preservation tests. It fails the test when the bytes
+// are not valid YAML: a merge that left the matrix unparseable breaks
+// the preservation property under test rather than skipping it.
+func parsePreservationMatrix(t *testing.T, data []byte) preservationMatrix {
+	t.Helper()
+	var parsed preservationMatrix
+	if err := yaml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("review matrix after run is not valid YAML: %v\n%s", err, data)
+	}
+	return parsed
+}
+
+// assertMergedLineCarriesComment pins the inline-comment half of FR-006
+// (specs/038 SC-006): the merged matrix must hold the comment with
+// identical text on the line carrying the anchored content. Line-level
+// presence — not whole-file byte identity — is the contract here: the
+// merge may not reword, re-anchor, or drop the user's comments, while
+// the byte-identity property of the comment-free fixtures stays pinned
+// separately by TestFR006_InitMergeTouchesOnlyMissingAdvisorLines.
+func assertMergedLineCarriesComment(t *testing.T, merged []byte, anchor, comment string) {
+	t.Helper()
+	for _, line := range strings.Split(string(merged), "\n") {
+		if strings.Contains(line, anchor) && strings.Contains(line, comment) {
+			return
+		}
+	}
+	t.Errorf("merged matrix lost inline comment %q on the line anchored at %q:\ngot:\n%s",
+		comment, anchor, merged)
+}
+
+// TestFR006_InitMergePreservesInlineCommentsAndCustomValues pins the
+// preservation half of the uf-init reviewer merge (specs/038 FR-006,
+// SC-006, US1 edge case "How does init preserve user intent when the
+// matrix contains inline comments, custom profiles, custom limits,
+// always, and runs entries?", task T016): a plain Run that adopts
+// divisor-testing into a matrix carrying inline comments and custom
+// always, runs, risk_augmentation, limits, profile, and defaults
+// content must keep every seeded value exactly and change the file only
+// by the appended advisor lines. Comment assertions are line-level
+// (identical comment text on the anchored line) because YAML
+// round-tripping reflows formatting; value assertions are exact.
+// Written test-first (tasks.md Phase 3 execution order): the comment
+// and value subtests pass against current code only because no merge
+// exists yet — the merged-expectation subtest is the red assertion
+// until T010-T014 land.
+func TestFR006_InitMergePreservesInlineCommentsAndCustomValues(t *testing.T) {
+	_, got := seedReviewMatrixAndRunInit(t, matrixCustomAnnotated)
+	parsed := parsePreservationMatrix(t, got)
+
+	t.Run("inline comments survive on their anchored lines", func(t *testing.T) {
+		assertMergedLineCarriesComment(t, got, "- divisor-adversary", "# keep me")
+		assertMergedLineCarriesComment(t, got, "lightweight: {}", "# keep me")
+		assertMergedLineCarriesComment(t, got, "max_personas: 12", "# keep me")
+	})
+
+	t.Run("every seeded value outside advisor survives", func(t *testing.T) {
+		if parsed.Version != 3 {
+			t.Errorf("version = %d, want 3 (the merge never rewrites the schema version)", parsed.Version)
+		}
+		wantProfiles := []string{"heavy", "lightweight", "standard"}
+		if len(parsed.Profiles) != len(wantProfiles) {
+			t.Errorf("profiles has %d entries, want %d (%v): %v",
+				len(parsed.Profiles), len(wantProfiles), wantProfiles, parsed.Profiles)
+		}
+		for _, name := range wantProfiles {
+			if _, ok := parsed.Profiles[name]; !ok {
+				t.Errorf("profiles lost %q in the merge: %v", name, parsed.Profiles)
+			}
+		}
+		wantHeavy := map[string]string{
+			"model":   "custom-org/heavy-reasoner",
+			"variant": "reasoning",
+		}
+		if !reflect.DeepEqual(parsed.Profiles["heavy"], wantHeavy) {
+			t.Errorf("profiles[heavy] = %v, want %v (the custom model pin must survive)",
+				parsed.Profiles["heavy"], wantHeavy)
+		}
+		wantDefaults := map[string]string{
+			"code":     "standard",
+			"spec":     "standard",
+			"triage":   "standard",
+			"feedback": "standard",
+		}
+		if !reflect.DeepEqual(parsed.Defaults, wantDefaults) {
+			t.Errorf("defaults = %v, want %v", parsed.Defaults, wantDefaults)
+		}
+		wantAlways := map[string]string{
+			"divisor-adversary":     "heavy",
+			"divisor-guard":         "lightweight",
+			"divisor-sre":           "lightweight",
+			"divisor-myteam-custom": "standard",
+		}
+		if !reflect.DeepEqual(parsed.Always, wantAlways) {
+			t.Errorf("always = %v, want %v (custom persona pins and non-template shipped pins must survive)",
+				parsed.Always, wantAlways)
+		}
+		wantRuns := map[string]map[string][]map[string]string{
+			"code": {
+				"divisor-myteam-custom": {{"profile": "heavy"}},
+				"divisor-adversary":     {{"model": "custom-org/heavy-reasoner", "variant": "reasoning"}},
+			},
+		}
+		if !reflect.DeepEqual(parsed.Runs, wantRuns) {
+			t.Errorf("runs = %v, want %v (explicit code-mode runs in both run shapes must survive)",
+				parsed.Runs, wantRuns)
+		}
+		if !parsed.RiskAugmentation.Enabled {
+			t.Errorf("risk_augmentation.enabled = false, want true (the user's setting must survive)")
+		}
+		wantRiskAgents := []string{"divisor-adversary"}
+		if !slices.Equal(parsed.RiskAugmentation.Agents, wantRiskAgents) {
+			t.Errorf("risk_augmentation.agents = %v, want %v",
+				parsed.RiskAugmentation.Agents, wantRiskAgents)
+		}
+		wantLimits := map[string]int{
+			"max_personas":            12,
+			"max_runs_per_persona":    2,
+			"max_total_runs":          18,
+			"max_parallel_runs":       2,
+			"per_run_timeout_seconds": 900,
+			"max_reported_cost_usd":   10,
+		}
+		if !reflect.DeepEqual(parsed.Limits, wantLimits) {
+			t.Errorf("limits = %v, want %v (custom limit values must survive, template defaults must not be restored)",
+				parsed.Limits, wantLimits)
+		}
+		if parsed.Disabled != nil {
+			t.Errorf("merge introduced a disabled key %v; the seed carries none and FR-006 appends only advisor entries",
+				parsed.Disabled)
+		}
+	})
+
+	t.Run("advisor lists gain exactly divisor-testing in every mode", func(t *testing.T) {
+		modes := []string{"code", "spec", "triage", "feedback"}
+		if len(parsed.Advisor) != len(modes) {
+			t.Errorf("advisor has %d modes, want %d (%v): %v",
+				len(parsed.Advisor), len(modes), modes, parsed.Advisor)
+		}
+		wantAdvisors := []string{
+			"divisor-adversary",
+			"divisor-architect",
+			"divisor-curator",
+			"divisor-guard",
+			"divisor-sre",
+			"divisor-testing",
+		}
+		for _, mode := range modes {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, wantAdvisors) {
+				t.Errorf("advisor[%s] = %v, want %v (seeded reviewers untouched, divisor-testing appended)",
+					mode, advisors, wantAdvisors)
+			}
+		}
+		if appends := strings.Count(string(got), "- divisor-testing\n"); appends != len(modes) {
+			t.Errorf("merged matrix carries %d divisor-testing advisor lines, want exactly %d (one append per mode, nothing else)",
+				appends, len(modes))
+		}
+	})
+}
+
+// TestFR010_InitMergeLeavesCustomAgentsUntouched pins the custom-agent
+// edge case of the merge (specs/038 FR-010 and the edge case "What
+// happens when a shipped reviewer name collides with a custom agent
+// that the team added outside the shipped set?", task T016): merge
+// candidates are only currently shipped review-capable personas, so a
+// custom persona matching the agentName pattern but absent from the
+// shipped set is never a merge candidate, is never removed, and never
+// moves, while divisor-testing is still appended to every mode.
+// matrixCustomAgentAdvisors seeds the custom persona at a different
+// position in each mode so per-position preservation is observable.
+// Written test-first: the survival subtest passes against current code
+// only because no merge exists yet; the appended-expectation subtest is
+// the red assertion until the merge lands.
+func TestFR010_InitMergeLeavesCustomAgentsUntouched(t *testing.T) {
+	_, got := seedReviewMatrixAndRunInit(t, matrixCustomAgentAdvisors)
+	parsed := parsePreservationMatrix(t, got)
+
+	t.Run("custom agent survives in every mode", func(t *testing.T) {
+		if survived := strings.Count(string(got), "- divisor-myteam-custom\n"); survived != 4 {
+			t.Errorf("custom persona divisor-myteam-custom appears in %d advisor lines, want 4 (exactly one per mode — never removed, never duplicated):\ngot:\n%s",
+				survived, got)
+		}
+	})
+
+	t.Run("only divisor-testing is appended in every mode", func(t *testing.T) {
+		wantAdvisors := map[string][]string{
+			"code": {
+				"divisor-myteam-custom",
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+			"spec": {
+				"divisor-adversary",
+				"divisor-myteam-custom",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+			"triage": {
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-myteam-custom",
+				"divisor-testing",
+			},
+			"feedback": {
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-myteam-custom",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+		}
+		if len(parsed.Advisor) != len(wantAdvisors) {
+			t.Errorf("advisor has %d modes, want %d: %v",
+				len(parsed.Advisor), len(wantAdvisors), parsed.Advisor)
+		}
+		for mode, want := range wantAdvisors {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, want) {
+				t.Errorf("advisor[%s] = %v, want %v (custom persona stays at its seeded position, divisor-testing appended, no other change)",
+					mode, advisors, want)
+			}
+		}
+		if appends := strings.Count(string(got), "- divisor-testing\n"); appends != len(wantAdvisors) {
+			t.Errorf("merged matrix carries %d divisor-testing advisor lines, want exactly %d (one append per mode, nothing else)",
+				appends, len(wantAdvisors))
+		}
+	})
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
