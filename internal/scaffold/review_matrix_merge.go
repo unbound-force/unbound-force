@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"gopkg.in/yaml.v3"
 
@@ -382,14 +383,16 @@ func writeReviewMatrixAtomically(path string, data []byte) error {
 // merge into) have both returned, and only for the user-owned matrix.
 //
 // A no-op merge (Changed false) keeps today's user-owned behavior: the
-// matrix is recorded under Skipped and its bytes stay untouched. A
-// merge that appended advisor entries writes atomically through
-// writeReviewMatrixAtomically — FR-018: the on-disk file is either
-// fully merged or byte-identical to its prior state — and reports the
-// matrix under Updated. T011 appends the plain deployed path, the form
-// every other Result disposition entry carries, so this step's
-// reporting stays honest on its own; task T012 replaces it with the
-// formatted added/skipped report (FR-007/FR-016/FR-020).
+// matrix is recorded under Skipped, its bytes stay untouched, and the
+// entry formatter below is never reached, so an unchanged matrix never
+// contributes a Result.Updated entry. A merge that appended advisor
+// entries writes atomically through writeReviewMatrixAtomically —
+// FR-018: the on-disk file is either fully merged or byte-identical to
+// its prior state — and reports the matrix under Updated with the entry
+// formatReviewMatrixMergeEntry renders (FR-007/FR-016/FR-020; task
+// T012): the merge detail in parentheses after the deployed path, the
+// reporting style the plugin-manifest merger established
+// (internal/scaffold/plugin_activation.go, mergePluginManifest).
 func applyReviewMatrixMerge(outPath, outRel string, existing []byte, result *Result) error {
 	res, err := MergeReviewMatrix(existing)
 	if err != nil {
@@ -410,8 +413,76 @@ func applyReviewMatrixMerge(outPath, outRel string, existing []byte, result *Res
 		// wrap here would name the file twice (FR-018).
 		return err
 	}
-	result.Updated = append(result.Updated, outRel)
+	result.Updated = append(result.Updated, formatReviewMatrixMergeEntry(outRel, res))
 	return nil
+}
+
+// mergeReportAddedArrow joins an added clause's agent to its mode
+// bracket: the Unicode → of the specs/038 data-model
+// state-transition contract ("added divisor-X → [modes]"). The skip
+// clauses deliberately carry a different glyph —
+// mergeReportSkippedArrow — mirroring FR-016's example form
+// ("skipped disabled: divisor-x -> [code]"). The integration tests
+// pin both glyphs exactly, so neither constant may drift.
+const (
+	mergeReportAddedArrow   = " → "
+	mergeReportSkippedArrow = " -> "
+)
+
+// formatReviewMatrixMergeEntry renders the Result.Updated entry for a
+// changed review matrix merge (specs/038 FR-007/FR-016/FR-020; task
+// T012): the deployed relative path followed by ONE parenthesized
+// clause group carrying the merge detail after the path — the
+// reporting style the plugin-manifest merger established
+// (internal/scaffold/plugin_activation.go, mergePluginManifest).
+//
+// The clause order is deterministic and is the contract: every added
+// clause first — "added <agent> → [<modes>]" with
+// mergeReportAddedArrow — then every superseding skip — "skipped
+// superseded: <agent> -> [<modes>]" — then every disabled skip —
+// "skipped disabled: <agent> -> [<modes>]" — both skip forms carrying
+// mergeReportSkippedArrow. Within a group the agents are sorted
+// alphabetically, a group with no entries is omitted entirely, and
+// the surviving clauses join with "; " inside the single
+// parenthesized block. Mode lists render in the order the engine's
+// reporting maps carry them — ReviewModes order, per
+// ReviewMatrixMergeResult — not re-sorted here. A result carrying no
+// clause at all renders as the empty string: applyReviewMatrixMerge
+// reaches the formatter only on a changed merge, and a changed merge
+// always carries at least one Added entry, so the empty return is a
+// totality guard, never a report a caller could append.
+func formatReviewMatrixMergeEntry(outRel string, res *ReviewMatrixMergeResult) string {
+	clauses := slices.Concat(
+		mergeReportClauses("added ", mergeReportAddedArrow, res.Added),
+		mergeReportClauses("skipped superseded: ", mergeReportSkippedArrow, res.SkippedSuperseded),
+		mergeReportClauses("skipped disabled: ", mergeReportSkippedArrow, res.SkippedDisabled),
+	)
+	if len(clauses) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%s (%s)", outRel, strings.Join(clauses, "; "))
+}
+
+// mergeReportClauses renders one reporting map's clauses in the
+// entry's deterministic order: agents sorted alphabetically, each
+// clause carrying the group's prefix and arrow and the agent's modes
+// space-joined inside square brackets. An empty group renders no
+// clauses at all.
+func mergeReportClauses(prefix, arrow string, group map[string][]string) []string {
+	if len(group) == 0 {
+		return nil
+	}
+	agents := make([]string, 0, len(group))
+	for agent := range group {
+		agents = append(agents, agent)
+	}
+	slices.Sort(agents)
+	clauses := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		clauses = append(clauses,
+			fmt.Sprintf("%s%s%s[%s]", prefix, agent, arrow, strings.Join(group[agent], " ")))
+	}
+	return clauses
 }
 
 // mappingValueForKey returns the value node paired with key in a
