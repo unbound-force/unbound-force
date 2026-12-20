@@ -1,7 +1,7 @@
 ---
 topic: scaffold-testing
 tier: draft
-compiled_at: 2026-12-14T09:58:39Z
+compiled_at: 2026-12-20T20:43:13Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -9,6 +9,16 @@ sources:
   - scaffold-testing-20261101T220859-jay-flowers
   - scaffold-testing-20261105T191455-jay-flowers
   - scaffold-testing-20261107T161032-jay-flowers
+  - acceptance-criteria-review-20260929T223346-jay-flowers
+  - determinism-20261214T211845-jay-flowers
+  - scaffold-20261106T180900-jay-flowers
+  - scaffold-20261107T161031-jay-flowers
+  - scaffold-20261115T060900-jay-flowers
+  - scaffold-assets-20261125T010401-jay-flowers
+  - scaffold-portability-20261106T211236-jay-flowers
+  - seam-testing-20261107T202328-jay-flowers
+  - test-quality-20261105T203844-jay-flowers
+  - test-quality-20261106T194049-jay-flowers
 ---
 
 # scaffold-testing
@@ -29,3 +39,44 @@ This checks preservation rather than merely checking that the command does not c
 
 When an embedded mirror intentionally omits a block from its canonical source, such as `devDependencies`, a generic copy command in the drift-test failure message would restore the omitted block and break the invariant [scaffold-testing-20261107T161032-jay-flowers].
 Derive the remediation text for each asset alongside its `expectedEmbedded` transformation so the failure message tells maintainers how to update the mirror without undoing the intended difference [scaffold-testing-20261107T161032-jay-flowers].
+
+For a derived manifest, keep the test-side derivation (`shippedPluginManifest`) and the production refresh step (`preservePluginDevDependencies`) in sync, and give the derivation command rather than a copy command in the drift failure message [scaffold-20261106T180900-jay-flowers].
+Add a byte-for-byte round-trip test against the live repository manifest: `preserve(shipped, repo) == repo` catches layout-sensitive byte anchors that can silently fail in either layer [scaffold-20261106T180900-jay-flowers].
+For a command-level MUST such as preserving existing `devDependencies` on refresh, also seed that state and drive the command's `Run()` entry point; helper tests cannot protect the deploy-loop guard, the `relPath` match, or the placement before content-diff classification [test-quality-20261106T194049-jay-flowers].
+Use `TestSCFR003_ForeignLockSurvivesRun` as the composition-test precedent; the sibling manifest-preservation case had thorough helper tests but no equivalent command-level coverage [test-quality-20261106T194049-jay-flowers].
+
+A lockless `npm install --omit=dev` still resolves `devDependencies`, so stripping them from the shipped manifest protects fresh scaffolds from the npm 10.9.9 Arborist crash on the vitest 5 peer graph, not refreshes that restore the existing block [scaffold-20261107T161031-jay-flowers].
+That refresh path reintroduced the crash for previously scaffolded targets and the meta repository even though the version gate and remediation text still presented npm 10 as supported [scaffold-20261107T161031-jay-flowers].
+Document which populations a mitigation covers and record failures on the migration path in the design's risk register [scaffold-20261107T161031-jay-flowers].
+
+## Asset drift and inventory coverage
+
+`TestEmbeddedAssets_MatchSource` checks both `.opencode/commands/*.md` and `.opencode/skills/*/SKILL.md`, so after a review-pipeline edit, check the full drift output and sync every listed mirror byte-for-byte, not just the command files [acceptance-criteria-review-20260929T223346-jay-flowers].
+The test walks only the embedded side, so a new canonical file with no mirror can pass silently; the missing mirror for `progress-state.ts` passed drift but was caught by the staging test [scaffold-20261115T060900-jay-flowers].
+For a new shared lib module, update the staging list in `plugin_activation.go`, the `isToolOwned` and `isDivisorAsset` registrations in `scaffold.go` and their test-table rows, the mirror under `internal/scaffold/assets/opencode/lib/`, the expected-assets “Shared lib modules” block, and `task42CanonicalAssets` in the same change [scaffold-20261115T060900-jay-flowers].
+Do not register a shared lib module in `isActivationGatedAsset`, which gates only the plugin index files [scaffold-20261115T060900-jay-flowers].
+`TestStageReviewPluginSources_CoversImportedLibModules` checks staging coverage, `TestAssetPaths_MatchExpected` checks the expected deployed inventory, and the create, skip-existing, and force-overwrite count tests derive their counts from `expectedInitiallyDeployedAssetPaths` [scaffold-20261115T060900-jay-flowers].
+
+When adding an activation-staged asset, update both the scaffold inventory and drift coverage (`expectedAssetPaths`, `task42CanonicalAssets`, `TestIsToolOwned`, and `TestIsDivisorAsset`) and the environment-dependent “N files processed” range in `cmd/unbound-force/main_test.go`'s `TestRunInit_FreshDir` [scaffold-assets-20261125T010401-jay-flowers].
+Update the comment above the CLI assertion too, so it explains the revised count and why activation makes it vary [scaffold-assets-20261125T010401-jay-flowers].
+On PR #1206, `opencode/lib/report-recovery.ts` raised the fully activated count from 90 to 91, but the unchanged 86–90 range failed only in fully activated local runs of `go test -race -count=1 ./...`; CI's activation probes produced a lower count [scaffold-assets-20261125T010401-jay-flowers].
+
+## Portability of scaffolded instructions
+
+Canonical instruction files under `.opencode/` and their byte-identical mirrors ship to hero repositories through `uf init`, so avoid deployment-relative references such as “this repository” and do not assume repo-local personas or packs are installed [scaffold-portability-20261106T211236-jay-flowers].
+Check `knownNonEmbeddedFiles` in `scaffold_test.go` before referencing repo-local assets; if an instruction must mention a local extension, name the meta repository explicitly and say what deployments without the extension should do [scaffold-portability-20261106T211236-jay-flowers].
+
+For repo-agnostic commands, replace prose directory-existence checks such as “project root contains `internal/scaffold/assets/`” with a tool-returned applicability boolean such as `applyUFOnlyRules`, and have the command defer to that result [determinism-20261214T211845-jay-flowers].
+Reuse a context tool such as `uf_finale_pr_context` or the `uf-workflow` envelope where possible, keep one decision-point example per DE-002, and keep the `.opencode/commands/` and `internal/scaffold/assets/` copies byte-identical [determinism-20261214T211845-jay-flowers].
+Add the DE-007 three-layer seam task and a negative test in the same increment [determinism-20261214T211845-jay-flowers].
+
+## Production-parser seam tests
+
+A DE-007 write-to-read round-trip test must feed the real file's text in its original format to the production parser, especially when the repository file diverges from the scaffold template [seam-testing-20261107T202328-jay-flowers].
+In PR #958, reading `.uf/preflight.yaml` with a separate full YAML parser and sending re-serialized JSON through the production tool left the production parser's handling of the actual repository YAML untested in CI, so unsupported syntax could first surface during review preflight [seam-testing-20261107T202328-jay-flowers].
+
+## Command-contract ordering tests
+
+Presence-only clauses in `internal/scaffold/command_contract_test.go` do not enforce ordering; when order is the contract, run `assertCommandCopies` and then use `strings.Index` on `normalizeCommandText` output for each copy from `loadCommandCopies(..., true)` to check both canonical and mirrored commands [test-quality-20261105T203844-jay-flowers].
+For `uf.address-feedback` (#954), assert that Section 1.2.1 precedes the first `**CHECKPOINT**` marker because progress state is keyed to the checked-out branch [test-quality-20261105T203844-jay-flowers].
+Use the bold marker itself, not the bare word or the first `get_progress` mention, because both can appear legitimately in earlier resume and progress-tracking prose [test-quality-20261105T203844-jay-flowers].
