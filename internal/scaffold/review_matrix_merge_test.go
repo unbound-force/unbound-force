@@ -333,6 +333,169 @@ limits:
   max_reported_cost_usd: 25
 `
 
+// matrixQuotedAgents is matrixMissingTesting with one advisor entry per
+// mode written in a non-plain scalar style (specs/038 FR-006 audit,
+// task T013): the code list opens with a double-quoted entry and closes
+// with a single-quoted one, and spec, triage, and feedback each carry
+// one quoted entry of the other style. YAML quoting is syntax, not
+// value: validation and the merge's membership check decode both forms
+// to the same agent name, so the matrix stays schema-valid,
+// divisor-testing remains a genuine candidate in all four modes, and
+// the audit asks whether a merge that appends plain entries disturbs
+// the quoting style of the entries already there.
+var matrixQuotedAgents = func() string {
+	seed := matrixMissingTesting
+	seed = strings.Replace(seed,
+		"  code:\n    - divisor-adversary\n",
+		"  code:\n    - \"divisor-adversary\"\n", 1)
+	seed = strings.Replace(seed,
+		"    - divisor-guard\n    - divisor-sre\n  spec:",
+		"    - divisor-guard\n    - 'divisor-sre'\n  spec:", 1)
+	seed = strings.Replace(seed,
+		"  spec:\n    - divisor-adversary\n    - divisor-architect\n",
+		"  spec:\n    - divisor-adversary\n    - \"divisor-architect\"\n", 1)
+	seed = strings.Replace(seed,
+		"  triage:\n    - divisor-adversary\n    - divisor-architect\n    - divisor-curator\n",
+		"  triage:\n    - divisor-adversary\n    - divisor-architect\n    - 'divisor-curator'\n", 1)
+	seed = strings.Replace(seed,
+		"  feedback:\n    - divisor-adversary\n    - divisor-architect\n    - divisor-curator\n    - divisor-guard\n",
+		"  feedback:\n    - divisor-adversary\n    - divisor-architect\n    - divisor-curator\n    - \"divisor-guard\"\n", 1)
+	return seed
+}()
+
+// matrixFlowStyle is a schema-valid v3 review matrix written in YAML
+// flow style (specs/038 FR-006 audit, task T013): every mapping and
+// every advisor list is flow. Validation decodes flow and block style
+// identically, so the matrix passes the gate; the audit asks whether a
+// merge that appends keeps the flow style or rewrites the file into
+// block style. The advisor lists exercise three flow sub-shapes at
+// once: a complete list missing only divisor-testing (code), a
+// one-entry list (spec), an EMPTY flow list (triage), and a list that
+// already carries divisor-testing ahead of four other missing shipped
+// reviewers (feedback), so append order and presence both stay
+// observable.
+const matrixFlowStyle = `version: 3
+profiles: {lightweight: {}, standard: {}, heavy: {}}
+defaults: {code: standard, spec: standard, triage: standard, feedback: standard}
+advisor: {code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre], spec: [divisor-adversary], triage: [], feedback: [divisor-adversary, divisor-testing]}
+`
+
+// matrixFlowStyleMerged is what a plain uf init must leave on disk for
+// the matrixFlowStyle seed (specs/038 FR-006/SC-006, task T013): the
+// file stays flow style and the appends land INLINE inside the flow
+// sequences — no new lines, no reformat to block style, no reordering
+// of existing entries. Even the empty triage list stays flow after
+// gaining all six candidates. SC-006's "inserted advisor lines"
+// contract becomes "inserted advisor entries" here, and the byte
+// comparison pins the exact expected flow rendering.
+const matrixFlowStyleMerged = `version: 3
+profiles: {lightweight: {}, standard: {}, heavy: {}}
+defaults: {code: standard, spec: standard, triage: standard, feedback: standard}
+advisor: {code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing], spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing], triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing], feedback: [divisor-adversary, divisor-testing, divisor-architect, divisor-curator, divisor-guard, divisor-sre]}
+`
+
+// matrixCommented is matrixMissingTesting plus the two comment shapes
+// beyond inline comments (specs/038 FR-006 audit, task T013): a head
+// comment above the mid-file advisor key and a foot comment after the
+// final block. yaml.v3 rides both on the surrounding nodes
+// (HeadComment/FootComment), so both must survive a merge that appends
+// advisor lines around them.
+var matrixCommented = func() string {
+	seed := strings.Replace(matrixMissingTesting, "advisor:\n", "# reviewer pool for all modes\nadvisor:\n", 1)
+	return seed + "# end of file comment\n"
+}()
+
+// matrixCRLFLineEndings is matrixMissingTesting with every line ending
+// doubled to CRLF (specs/038 FR-006 audit, task T013): a non-canonical
+// byte-level variant of the canonical seed. yaml.v3 parses CRLF as a
+// line break, so the merge sees the same document; the encoder,
+// however, emits LF — the CRLF audit test documents the normalization
+// caveat and pins both the appending and the no-op paths.
+var matrixCRLFLineEndings = strings.ReplaceAll(matrixMissingTesting, "\n", "\r\n")
+
+// matrixAnchorSharedReviewers is matrixMissingTesting with the four
+// advisor lists collapsed onto one anchored sequence (specs/038
+// FR-006 audit, task T013): code carries the &reviewers anchor and
+// spec/triage/feedback alias it. Validation resolves the aliases, so
+// every mode decodes to the same five-entry list and the matrix passes
+// the v3 schema; the merge's Node pass, however, sees one real
+// sequence plus three AliasNodes. The audit asks three things of this
+// shape: the round-trip must not corrupt or expand the shared
+// structure, the anchored mode's append must propagate to every alias
+// mode through the shared target, and the second-init fixed point must
+// hold.
+const matrixAnchorSharedReviewers = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code: &reviewers
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec: *reviewers
+  triage: *reviewers
+  feedback: *reviewers
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixAnchorOutsideAdvisor anchors the shared reviewer list under
+// risk_augmentation.agents and aliases every advisor mode to it
+// (specs/038 FR-006 audit, task T013): the one schema-valid shape
+// where NO advisor mode list is a real sequence node. Validation
+// resolves the aliases (every mode decodes to the five-entry agent
+// array), so the matrix passes the gate, but the merge's Node pass
+// sees only AliasNodes and takes its documented preservation-first
+// posture: the file is preserved verbatim and no mode is appended to
+// or reported — see the mode-sequence guard in review_matrix_merge.go.
+const matrixAnchorOutsideAdvisor = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+risk_augmentation:
+  enabled: true
+  agents: &agents
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+advisor:
+  code: *agents
+  spec: *agents
+  triage: *agents
+  feedback: *agents
+`
+
 // shippedMergeCandidates lists the six shipped review-capable personas
 // of the embedded reviewer-capabilities manifest in the engine's sorted
 // candidate order (FR-010). The materialization tests use it to build
@@ -414,6 +577,30 @@ func assertMergeIdempotent(t *testing.T, merged []byte) {
 		t.Errorf("second merge must leave the merged bytes untouched:\ngot:\n%s\nwant:\n%s", second.Merged, merged)
 	}
 	assertEmptyMergeMaps(t, second)
+}
+
+// assertSecondMergeIsNoOp fails the test when merging merged again is
+// not the byte-level fixed point merge(merge(x)) == merge(x) (task
+// T013's audit item 7): the second pass MUST report Changed false and
+// return the bytes untouched. Unlike assertMergeIdempotent it does NOT
+// require empty reporting maps: a merged superseding-pair matrix
+// legitimately re-reports its SkippedSuperseded skips on every pass
+// (FR-020 observability) while staying byte-stable, and the Run path
+// surfaces skip reports only on a changed merge anyway
+// (applyReviewMatrixMerge), so the universal fixed point is
+// byte-level, not report-level.
+func assertSecondMergeIsNoOp(t *testing.T, merged []byte) {
+	t.Helper()
+	second, err := MergeReviewMatrix(merged)
+	if err != nil {
+		t.Fatalf("MergeReviewMatrix over its own output must succeed: %v", err)
+	}
+	if second.Changed {
+		t.Errorf("second merge Changed = true, want false (merge(merge(x)) == merge(x))")
+	}
+	if !bytes.Equal(second.Merged, merged) {
+		t.Errorf("second merge must leave the merged bytes untouched:\ngot:\n%s\nwant:\n%s", second.Merged, merged)
+	}
 }
 
 // TestMergeReviewMatrix_CompleteMatricesRoundTripUnchanged pins the
@@ -1033,6 +1220,382 @@ func TestMergeReviewMatrix_AbsentModeAllDisabledStaysNoOp(t *testing.T) {
 	}
 	if len(result.SkippedSuperseded) != 0 {
 		t.Errorf("SkippedSuperseded = %v, want empty (an absent list cannot carry a superseder)", result.SkippedSuperseded)
+	}
+}
+
+// TestMergeReviewMatrix_QuotedEntriesKeepStyleAndCountAsPresent pins the
+// quoted-scalar shape of the FR-006 preservation audit (specs/038
+// FR-006/SC-006, task T013): YAML quoting on advisor entries is syntax,
+// not value, so the merge's membership check must read a quoted
+// "divisor-testing" as present (no duplicate append), and a merge that
+// appends plain entries must leave every existing entry's quoting style
+// byte-identical — double quotes stay double, single quotes stay
+// single, and the appended line is plain.
+func TestMergeReviewMatrix_QuotedEntriesKeepStyleAndCountAsPresent(t *testing.T) {
+	t.Run("quoted entries keep their style; appends land plain", func(t *testing.T) {
+		result, err := MergeReviewMatrix([]byte(matrixQuotedAgents))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over a quoted-entry matrix must succeed: %v", err)
+		}
+		if !result.Changed {
+			t.Fatalf("Changed = false, want true (divisor-testing is missing from every mode)")
+		}
+
+		// SC-006 byte-level preservation: stripping the four plain
+		// appended lines must reproduce the quoted seed byte-for-byte.
+		stripped := strings.ReplaceAll(string(result.Merged), "    - divisor-testing\n", "")
+		if stripped != matrixQuotedAgents {
+			t.Errorf("merged matrix minus the appended advisor lines must equal the quoted seed byte-for-byte:\ngot (stripped):\n%s\nwant:\n%s",
+				stripped, matrixQuotedAgents)
+		}
+
+		// The five quoted entries survive with their exact quoting
+		// styles (TC-009: name each one so a regression points at the
+		// disturbed entry).
+		for _, quoted := range []string{
+			"    - \"divisor-adversary\"\n", // code, double-quoted
+			"    - 'divisor-sre'\n",         // code, single-quoted
+			"    - \"divisor-architect\"\n", // spec, double-quoted
+			"    - 'divisor-curator'\n",     // triage, single-quoted
+			"    - \"divisor-guard\"\n",     // feedback, double-quoted
+		} {
+			if !strings.Contains(string(result.Merged), quoted) {
+				t.Errorf("merged matrix lost quoted entry %q:\n%s", quoted, result.Merged)
+			}
+		}
+		if appends := strings.Count(string(result.Merged), "    - divisor-testing\n"); appends != 4 {
+			t.Errorf("merged matrix carries %d plain divisor-testing appends, want exactly 4 (one per mode):\n%s",
+				appends, result.Merged)
+		}
+
+		wantAdded := map[string][]string{
+			"divisor-testing": {"code", "spec", "triage", "feedback"},
+		}
+		if !reflect.DeepEqual(result.Added, wantAdded) {
+			t.Errorf("Added = %v, want %v (one entry, modes in ReviewModes order)", result.Added, wantAdded)
+		}
+		assertMergedMatrixValid(t, result.Merged)
+		assertMergeIdempotent(t, result.Merged)
+	})
+
+	t.Run("quoted presence suppresses the duplicate append", func(t *testing.T) {
+		// Every divisor-testing entry double-quoted: the membership
+		// check reads node values, not source bytes, so the reviewer
+		// is present in all four modes and the merge is a no-op.
+		seed := strings.ReplaceAll(matrixMissingTestingMerged, "    - divisor-testing\n", "    - \"divisor-testing\"\n")
+		result, err := MergeReviewMatrix([]byte(seed))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over a quoted-complete matrix must succeed: %v", err)
+		}
+		if result.Changed {
+			t.Errorf("Changed = true, want false (a quoted listing still counts as present)")
+		}
+		if !bytes.Equal(result.Merged, []byte(seed)) {
+			t.Errorf("a no-op merge must return the quoted bytes unchanged:\ngot:\n%s\nwant:\n%s", result.Merged, seed)
+		}
+		assertEmptyMergeMaps(t, result)
+	})
+}
+
+// TestMergeReviewMatrix_FlowStylePreservedAppendsStayInline pins the
+// flow-style shape of the FR-006 preservation audit (specs/038
+// FR-006/SC-006, task T013): a matrix whose mappings and advisor lists
+// are written in YAML flow style — schema-valid YAML the validation
+// pass decodes identically to block style — must keep its flow style
+// through a merge that appends: the inserted entries land INLINE inside
+// the flow sequences (no line-count growth, no reformat to block
+// style), and even an empty flow list (triage: []) stays flow after
+// gaining all six candidates. SC-006's "inserted advisor lines"
+// contract becomes "inserted advisor entries" here; the byte comparison
+// against matrixFlowStyleMerged pins the exact expected rendering.
+func TestMergeReviewMatrix_FlowStylePreservedAppendsStayInline(t *testing.T) {
+	result, err := MergeReviewMatrix([]byte(matrixFlowStyle))
+	if err != nil {
+		t.Fatalf("MergeReviewMatrix over a flow-style matrix must succeed: %v", err)
+	}
+	if !result.Changed {
+		t.Fatalf("Changed = false, want true (candidates are missing from three modes and divisor-testing from three)")
+	}
+	if !bytes.Equal(result.Merged, []byte(matrixFlowStyleMerged)) {
+		t.Errorf("merged matrix must stay flow style and gain its appends inline:\ngot:\n%s\nwant:\n%s",
+			result.Merged, matrixFlowStyleMerged)
+	}
+	if got, want := strings.Count(string(result.Merged), "\n"), strings.Count(matrixFlowStyle, "\n"); got != want {
+		t.Errorf("merged matrix has %d lines, want %d (flow-style appends insert entries inline, never new lines):\n%s",
+			got, want, result.Merged)
+	}
+	if !strings.Contains(string(result.Merged), "triage: [") {
+		t.Errorf("the empty flow triage list must stay flow after its appends:\n%s", result.Merged)
+	}
+
+	wantAdded := map[string][]string{
+		"divisor-adversary": {"triage"},
+		"divisor-architect": {"spec", "triage", "feedback"},
+		"divisor-curator":   {"spec", "triage", "feedback"},
+		"divisor-guard":     {"spec", "triage", "feedback"},
+		"divisor-sre":       {"spec", "triage", "feedback"},
+		"divisor-testing":   {"code", "spec", "triage"},
+	}
+	if !reflect.DeepEqual(result.Added, wantAdded) {
+		t.Errorf("Added = %v, want %v (feedback already lists divisor-testing; every other list gains its missing candidates in sorted order)",
+			result.Added, wantAdded)
+	}
+	assertMergedMatrixValid(t, result.Merged)
+	assertMergeIdempotent(t, result.Merged)
+}
+
+// TestMergeReviewMatrix_HeadAndFootCommentsSurviveAppends pins the
+// comment shapes beyond inline comments (specs/038 FR-006, SC-006,
+// task T013): a head comment above the mid-file advisor key and a foot
+// comment after the final block both ride yaml.v3 nodes
+// (HeadComment/FootComment), so a merge that appends advisor lines
+// around them must keep both comments, on their original lines, with
+// their original text.
+func TestMergeReviewMatrix_HeadAndFootCommentsSurviveAppends(t *testing.T) {
+	result, err := MergeReviewMatrix([]byte(matrixCommented))
+	if err != nil {
+		t.Fatalf("MergeReviewMatrix over a commented matrix must succeed: %v", err)
+	}
+	if !result.Changed {
+		t.Fatalf("Changed = false, want true (divisor-testing is missing from every mode)")
+	}
+
+	// SC-006 byte-level preservation: stripping the four appended
+	// lines must reproduce the commented seed byte-for-byte.
+	stripped := strings.ReplaceAll(string(result.Merged), "    - divisor-testing\n", "")
+	if stripped != matrixCommented {
+		t.Errorf("merged matrix minus the appended advisor lines must equal the commented seed byte-for-byte:\ngot (stripped):\n%s\nwant:\n%s",
+			stripped, matrixCommented)
+	}
+
+	// Each comment survives exactly once, and the head comment stays
+	// attached to the advisor key — the line directly above it.
+	for _, comment := range []string{"# reviewer pool for all modes\n", "# end of file comment\n"} {
+		if count := strings.Count(string(result.Merged), comment); count != 1 {
+			t.Errorf("merged matrix carries %d occurrences of %q, want exactly 1:\n%s", count, comment, result.Merged)
+		}
+	}
+	if !strings.Contains(string(result.Merged), "# reviewer pool for all modes\nadvisor:\n") {
+		t.Errorf("the head comment must stay directly above the advisor key:\n%s", result.Merged)
+	}
+	assertMergedMatrixValid(t, result.Merged)
+	assertMergeIdempotent(t, result.Merged)
+}
+
+// TestMergeReviewMatrix_CRLFSeedNormalizesToLFOnAppend pins the CRLF
+// shape of the FR-006 preservation audit (specs/038 FR-006/SC-006,
+// task T013) and documents its caveat. yaml.v3 parses CRLF as a line
+// break — the merge sees the same document as the LF seed — but the
+// ENCODER emits LF, so a merge that appends re-encodes the whole file
+// with LF endings: byte-changing beyond the appended lines. That is
+// the documented non-canonical-file contract (MergeReviewMatrix's doc
+// comment): semantic preservation for non-canonical files, byte
+// stability beyond the appends only for canonical-style files. The
+// canonical expectation matrixMissingTestingMerged is therefore the
+// exact merged output. The zero-append path is unaffected: a complete
+// CRLF matrix returns its CRLF bytes untouched (no re-encode), so the
+// second-init fixed point holds for both line-ending styles.
+func TestMergeReviewMatrix_CRLFSeedNormalizesToLFOnAppend(t *testing.T) {
+	t.Run("appending merge re-encodes CRLF to LF", func(t *testing.T) {
+		result, err := MergeReviewMatrix([]byte(matrixCRLFLineEndings))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over a CRLF matrix must succeed: %v", err)
+		}
+		if !result.Changed {
+			t.Fatalf("Changed = false, want true (divisor-testing is missing from every mode)")
+		}
+		if bytes.Contains(result.Merged, []byte("\r")) {
+			t.Errorf("merged output still carries CR bytes; the encoder must emit LF:\n%q", result.Merged)
+		}
+		if !bytes.Equal(result.Merged, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("merged output must equal the canonical LF expectation (CRLF parses identically; the encoder normalizes):\ngot:\n%s\nwant:\n%s",
+				result.Merged, matrixMissingTestingMerged)
+		}
+		assertMergedMatrixValid(t, result.Merged)
+		assertMergeIdempotent(t, result.Merged)
+	})
+
+	t.Run("complete CRLF matrix returns its CRLF bytes untouched", func(t *testing.T) {
+		seed := strings.ReplaceAll(matrixMissingTestingMerged, "\n", "\r\n")
+		result, err := MergeReviewMatrix([]byte(seed))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over a complete CRLF matrix must succeed: %v", err)
+		}
+		if result.Changed {
+			t.Errorf("Changed = true, want false (every shipped reviewer is already listed)")
+		}
+		if !bytes.Equal(result.Merged, []byte(seed)) {
+			t.Errorf("the zero-append path must not re-encode: CRLF bytes must survive untouched:\ngot:\n%q\nwant:\n%q",
+				result.Merged, seed)
+		}
+		assertEmptyMergeMaps(t, result)
+	})
+}
+
+// TestMergeReviewMatrix_AnchorSharedListAdoptsThroughAnchoredMode pins
+// the anchor/alias shape of the FR-006 preservation audit (specs/038
+// FR-006/SC-006, task T013): yaml.v3 round-trips anchors and aliases
+// without corruption or expansion, so a matrix whose advisor modes
+// share one anchored list must keep that shared structure through a
+// merge. The merge appends to the ANCHORED sequence, so every alias
+// mode semantically gains the reviewer through its shared target,
+// while the report names only the anchored mode (alias modes are
+// skipped by the mode guard — the documented boundary). The other two
+// subtests pin the boundary's far sides: an all-alias matrix (anchor
+// outside advisor) is preserved verbatim with no adoption and no
+// report, and an alias-valued advisor block (aliased to the disabled
+// map) degrades to the advisor guard's no-op. The escape hatches for
+// both boundary shapes are unsharing the alias or listing the
+// reviewer under disabled — see the guard comments in
+// review_matrix_merge.go.
+func TestMergeReviewMatrix_AnchorSharedListAdoptsThroughAnchoredMode(t *testing.T) {
+	t.Run("advisor-internal anchor propagates the append to every alias mode", func(t *testing.T) {
+		result, err := MergeReviewMatrix([]byte(matrixAnchorSharedReviewers))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over an anchored matrix must succeed: %v", err)
+		}
+		if !result.Changed {
+			t.Fatalf("Changed = false, want true (the anchored list lacks divisor-testing)")
+		}
+
+		// No corruption, no alias expansion: strip the one appended
+		// line and the anchored seed comes back byte-for-byte.
+		stripped := strings.ReplaceAll(string(result.Merged), "    - divisor-testing\n", "")
+		if stripped != matrixAnchorSharedReviewers {
+			t.Errorf("merged matrix minus the appended advisor line must equal the anchored seed byte-for-byte (anchors and aliases preserved):\ngot (stripped):\n%s\nwant:\n%s",
+				stripped, matrixAnchorSharedReviewers)
+		}
+		if anchors := strings.Count(string(result.Merged), "&reviewers"); anchors != 1 {
+			t.Errorf("merged matrix carries %d anchor definitions, want exactly 1:\n%s", anchors, result.Merged)
+		}
+		if aliases := strings.Count(string(result.Merged), "*reviewers"); aliases != 3 {
+			t.Errorf("merged matrix carries %d alias references, want exactly 3 (no expansion to inline lists):\n%s",
+				aliases, result.Merged)
+		}
+
+		// The append landed in the anchored list, so every alias mode
+		// resolves to the appended target: the merged matrix
+		// semantically lists divisor-testing in all four modes.
+		parsed := parsePreservationMatrix(t, result.Merged)
+		for _, mode := range ReviewModes() {
+			if !slices.Contains(parsed.Advisor[mode], "divisor-testing") {
+				t.Errorf("advisor[%s] = %v, want divisor-testing (the alias resolves to the appended target)",
+					mode, parsed.Advisor[mode])
+			}
+		}
+
+		// Only the anchored mode is reported: alias modes are skipped
+		// by the mode guard, so their (implicit) adoption rides the
+		// anchored mode's report.
+		wantAdded := map[string][]string{
+			"divisor-testing": {"code"},
+		}
+		if !reflect.DeepEqual(result.Added, wantAdded) {
+			t.Errorf("Added = %v, want %v (only the anchored mode is reported)", result.Added, wantAdded)
+		}
+		if len(result.SkippedDisabled) != 0 {
+			t.Errorf("SkippedDisabled = %v, want empty (the seed carries no disabled key)", result.SkippedDisabled)
+		}
+		if len(result.SkippedSuperseded) != 0 {
+			t.Errorf("SkippedSuperseded = %v, want empty (the shared list carries no superseder)", result.SkippedSuperseded)
+		}
+		assertMergedMatrixValid(t, result.Merged)
+		assertMergeIdempotent(t, result.Merged)
+	})
+
+	t.Run("alias-only modes anchored outside advisor stay untouched", func(t *testing.T) {
+		// The documented boundary: every advisor mode list is an
+		// AliasNode, so the merge preserves the file verbatim and the
+		// candidates missing from the shared list are neither adopted
+		// nor reported. Preservation (FR-006) stays intact; adoption
+		// (FR-005) for alias-only modes is a documented limitation —
+		// see the mode-guard comment in review_matrix_merge.go.
+		result, err := MergeReviewMatrix([]byte(matrixAnchorOutsideAdvisor))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over an all-alias matrix must succeed: %v", err)
+		}
+		if result.Changed {
+			t.Errorf("Changed = true, want false (no advisor mode list is a real sequence; the merge must not touch the file)")
+		}
+		if !bytes.Equal(result.Merged, []byte(matrixAnchorOutsideAdvisor)) {
+			t.Errorf("an all-alias matrix must come back byte-identical (preserved verbatim, no rewrite):\ngot:\n%s\nwant:\n%s",
+				result.Merged, matrixAnchorOutsideAdvisor)
+		}
+		assertEmptyMergeMaps(t, result)
+	})
+
+	t.Run("alias-valued advisor block degrades to a no-op", func(t *testing.T) {
+		// advisor itself aliased to the disabled map: both shapes are
+		// mode-to-agentArray, so validation resolves and passes, while
+		// the Node pass sees an AliasNode at the advisor level and
+		// returns the bytes untouched (the advisor guard).
+		seed := matrixWithoutAdvisor + `disabled: &suppressed
+  code:
+    - divisor-curator
+  spec:
+    - divisor-curator
+  triage:
+    - divisor-curator
+  feedback:
+    - divisor-curator
+advisor: *suppressed
+`
+		result, err := MergeReviewMatrix([]byte(seed))
+		if err != nil {
+			t.Fatalf("MergeReviewMatrix over an alias-valued advisor block must succeed: %v", err)
+		}
+		if result.Changed {
+			t.Errorf("Changed = true, want false (an alias-valued advisor block is never merged into)")
+		}
+		if !bytes.Equal(result.Merged, []byte(seed)) {
+			t.Errorf("an alias-valued advisor block must come back byte-identical (preserved verbatim, no rewrite):\ngot:\n%s\nwant:\n%s",
+				result.Merged, seed)
+		}
+		assertEmptyMergeMaps(t, result)
+	})
+}
+
+// TestMergeReviewMatrix_IdempotentFixedPointAcrossAllSeeds pins audit
+// item 7 (specs/038 FR-006/SC-006, task T013): for EVERY seed the
+// merge suite exercises — the committed fixtures and the audit's edge
+// shapes — merging the merged output again must be the fixed point
+// merge(merge(x)) == merge(x): Changed false and the bytes returned
+// untouched, so a second uf init run is always a no-op (US1 acceptance
+// scenario 2). The byte-level helper carries the assertion because a
+// merged superseding-pair matrix legitimately re-reports its skip
+// entries on every pass while staying byte-stable. Each seed here
+// expects at least one append on the first pass; the complete matrices
+// are the same fixed point from the other side, pinned byte-identical
+// by TestMergeReviewMatrix_CompleteMatricesRoundTripUnchanged.
+func TestMergeReviewMatrix_IdempotentFixedPointAcrossAllSeeds(t *testing.T) {
+	seeds := []struct {
+		name string
+		seed string
+	}{
+		{"adoption seed", matrixMissingTesting},
+		{"annotated custom seed", matrixCustomAnnotated},
+		{"superseding-pair seed", matrixGazeTestingInCodeSpec},
+		{"absent feedback mode", matrixMissingFeedbackMode},
+		{"absent spec mode", matrixMissingSpecMode},
+		{"absent advisor block", matrixWithoutAdvisor},
+		{"quoted entries", matrixQuotedAgents},
+		{"flow style", matrixFlowStyle},
+		{"head and foot comments", matrixCommented},
+		{"CRLF line endings", matrixCRLFLineEndings},
+		{"anchored shared list", matrixAnchorSharedReviewers},
+	}
+	for _, tc := range seeds {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := MergeReviewMatrix([]byte(tc.seed))
+			if err != nil {
+				t.Fatalf("MergeReviewMatrix must succeed: %v", err)
+			}
+			if !result.Changed {
+				t.Fatalf("Changed = false, want true (fixture drift: %s no longer misses a candidate)", tc.name)
+			}
+			assertMergedMatrixValid(t, result.Merged)
+			assertSecondMergeIsNoOp(t, result.Merged)
+		})
 	}
 }
 

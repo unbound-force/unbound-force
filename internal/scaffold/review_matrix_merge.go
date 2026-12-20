@@ -117,6 +117,20 @@ type ReviewMatrixMergeResult struct {
 // appended advisor lines — and the materialized advisor blocks those
 // appends demanded — is the contract for canonical-style files.
 //
+// The audited surface beyond the canonical block style (task T013)
+// rides the same contract: quoted advisor entries keep their quoting
+// style and count as present (the membership check reads node values,
+// not source bytes), flow-style advisor lists stay flow with appends
+// landing inline, head and foot comments ride their nodes, and CRLF
+// input is normalized to LF by the encoder when appends re-encode the
+// file — the non-canonical semantic-preservation contract above.
+// Alias-referenced mode lists (advisor.<mode>: *name) are the
+// documented boundary: validation resolves aliases into plain values,
+// this Node pass deliberately does not follow them, so an alias-valued
+// list is preserved verbatim and its mode is skipped — the
+// mode-sequence guard in the loop below documents the full contract
+// and the FR-006-for-FR-005 trade it protects.
+//
 // Absent advisor structure is materialized, never silently skipped.
 // The spec's state machine (data-model transition 2) appends a
 // candidate whenever `advisor[mode] ∌ agent && disabled ∌
@@ -208,11 +222,15 @@ func MergeReviewMatrix(existing []byte) (*ReviewMatrixMergeResult, error) {
 
 	advisorNode := mappingValueForKey(root, "advisor")
 	if advisorNode != nil && advisorNode.Kind != yaml.MappingNode {
-		// Post-validation the advisor block is a mapping; any other
-		// shape is unreachable through the schema gate, and there is
-		// nothing to merge into — degrade to a no-op rather than
-		// inventing structure around a shape the merge does not
-		// understand.
+		// Post-validation the advisor block is a plain mapping or an
+		// alias that resolves to one. The alias form is reachable:
+		// `disabled: &d {...}; advisor: *d` validates — both shapes
+		// are mode-to-agentArray mappings — while this Node pass sees
+		// an AliasNode. Either way there is nothing to merge into:
+		// degrade to a no-op rather than inventing structure around a
+		// shape the merge does not understand; an alias-valued advisor
+		// block is preserved verbatim, like the alias-valued mode
+		// lists the loop guard below documents.
 		return result, nil
 	}
 
@@ -220,9 +238,27 @@ func MergeReviewMatrix(existing []byte) (*ReviewMatrixMergeResult, error) {
 	for _, mode := range ReviewModes() {
 		modeSeq := mappingValueForKey(advisorNode, mode)
 		if modeSeq != nil && modeSeq.Kind != yaml.SequenceNode {
-			// Present but not a sequence (also unreachable
-			// post-validation): never touch a shape the merge does not
-			// understand.
+			// Present but not a plain sequence: REACHABLE
+			// post-validation when a mode list is an alias
+			// (advisor.<mode>: *name). Validation decodes into plain
+			// values — aliases resolved — so such a matrix is
+			// schema-valid, but this Node pass sees an AliasNode. The
+			// supported merge surface is real sequence nodes, block
+			// style (canonical) or flow style, which appends edit in
+			// place and the encoder preserves verbatim otherwise. An
+			// alias-valued list is preserved verbatim too, but
+			// skipped: no append, no report, no rewrite, no
+			// corruption. Following the alias would append into the
+			// shared target — silently mutating every field anchored
+			// to it (for example risk_augmentation.agents) — trading
+			// FR-006 preservation for FR-005 adoption on a shape the
+			// spec does not settle, so the merge stays
+			// preservation-first. A list anchored INSIDE advisor
+			// still adopts missing reviewers through its anchored
+			// mode (every alias mode resolves to the appended
+			// target); a mode aliased to another field never gains
+			// the reviewer — the escape hatches are unsharing the
+			// alias or listing the reviewer under disabled.
 			continue
 		}
 		members := sequenceMemberSet(modeSeq)
