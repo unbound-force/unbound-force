@@ -54,6 +54,8 @@ Named `(superseded, superseding)` reviewer pair consulted by the init merge and 
 - **Effect**: superseder present in `advisor[mode]` ⇒ no merge add of the superseded reviewer for that mode (FR-005) and no doctor missing-reviewer advisory for it there (FR-011).
 - **No dispatch effect**: scheduling stays membership-driven; a matrix that lists both reviewers of a pair runs both.
 - **Direction**: the superseder (`divisor-gaze-testing`) is repo-locally enrolled, not part of the canonical shipped merge-candidate set, so a pair only ever suppresses; init never adds the superseder.
+- **Well-formedness**: both members match the agentName pattern; superseded members are shipped review-capable; no self-pairs, no duplicate superseded entries, and no security-class superseded member (FR-017 definition) — validated by a fail-closed test on the shared definition that names the offending entry (FR-020).
+- **Audit trail**: an init that skips a superseded reviewer for a mode names the reviewer and mode in the matrix "updated" report, mirroring FR-016's skipped-disabled line; no superseding suppression is silent.
 
 ### Dispatch Plan Entry
 

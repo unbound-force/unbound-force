@@ -56,7 +56,12 @@ in `internal/scaffold/assets`
 (`make coverage-gate`), plugin suite `make plugin-test` at the
 94% statements floor (`vitest.config.ts`), drift detection
 that embedded tool-owned assets match canonical sources,
-`make lint-instructions`/`make eval-scenarios`
+`make lint-instructions`/`make eval-scenarios`. Coverage
+targets: changed Go packages must meet the scope-based
+thresholds in `coverage-gate.json`; the disabled/superseding
+helpers, the merge path, and the doctor check assert every
+branch and error return through table-driven unit tests
+(contract-style coverage), not line coverage alone.
 
 **Target Platform**: Linux + macOS CLI single binary; plugin
 host requires Node 22+; Podman optional
@@ -80,7 +85,10 @@ Security-by-Default justification; file perms 0o644/0o755;
 `false` for `uf/review-matrix.yaml` (user-owned) — correct the
 comment only, do not change the predicate; superseding pairs
 are one shared named list consulted by the scaffold merge and
-doctor, never per-reviewer conditionals (FR-020)
+doctor, never per-reviewer conditionals (FR-020); new helpers
+stay under the repository's CRAP 30 regression gate
+(`ci_crapload.yml`) — the merge decomposes into
+candidate-selection and write phases to bound complexity
 
 **Scale/Scope**: 6 shipped divisor reviewers currently in
 template advisor lists, 4 matrix modes
