@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:39:05Z
+compiled_at: 2026-12-20T20:22:29Z
 compiled_by: dewey-distill-auto
 sources:
   - ci-1
@@ -41,6 +41,7 @@ sources:
   - review-threads-20261207T043450-jay-flowers
   - test-quality-20261115T173236-jay-flowers
   - uf-workflow-20261107T191448-jay-flowers
+  - determinism-20261116T154112-jay-flowers
 topic: fail-fast
 synthesis_model: gpt-6.2-sol
 ---
@@ -144,6 +145,8 @@ Give each fallible command a point-of-failure contract: surface the specific err
 Make re-entry gates accept the state the recovery path itself preserves. [resilience-20261105T193557-jay-flowers] When `uf.address-feedback` keeps unpushed local commits after a push failure, exact equality with the frozen `head_sha` blocks the rerun before `get_progress` can resume; use containment (`git merge-base --is-ancestor <remote_sha> HEAD`) for that recovery path and reserve equality for cold starts. [resilience-20261105T193557-jay-flowers]
 
 For a gate tool, document both success branches and the failure-envelope branch at the call site, even if the tool is internally fail-safe. [instruction-quality-20261115T060855-jay-flowers] The `relay_spec_review_gate` calls in `uf.unleash.md` and `uf.run-pipeline-plan.md` specified only how to branch on `gate_paused`; stating that the agent must emit the envelope error and stop prevents improvisation from bypassing the gate. [instruction-quality-20261115T060855-jay-flowers]
+
+Do not rely on command prose alone to enforce a completion gate when the consuming tool deliberately records failure states as data. [determinism-20261116T154112-jay-flowers] In `/uf.address-feedback`, Section 4.6 says to end the run on `complete: false`, and Section 4.7 runs only after `complete: true` or on the skip-posting path. [determinism-20261116T154112-jay-flowers] `post_feedback_replies` computes `complete` and records the reply-comments checkpoint only when complete, but `write_feedback_triage_artifact` does not enforce the gate: its `joinFiledIssues` renders failed issue filings as nulls rather than rejecting them. [determinism-20261116T154112-jay-flowers] Move the completion gate into the consuming tool's fail-closed validation, for example by returning `invalid_input` when the replies projection is incomplete or a FILE item carries `reply: "issue_failed"`. [determinism-20261116T154112-jay-flowers] Otherwise the gate remains prose routing (DE-005 residue) that cannot be tested at the tool boundary and can drift after context compression. [determinism-20261116T154112-jay-flowers]
 
 Use a JSON-safe composer such as `jq -n --arg key "$value"` or `gh api --field` for reviewer-authored or external text; a quoted heredoc delimiter prevents shell expansion but does not JSON-escape quotes, newlines, or backslashes. [error-handling-20261108T184630-jay-flowers] If a FILE reply links a newly filed issue, do not post the reply until the issue is known to exist. [error-handling-20261108T184630-jay-flowers]
 
