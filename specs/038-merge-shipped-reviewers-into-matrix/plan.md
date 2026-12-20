@@ -28,6 +28,13 @@ named list of superseding pairs (FR-020): `divisor-testing` is
 neither re-added to nor flagged missing in a mode that already
 lists `divisor-gaze-testing` (#1637).
 
+**Phase discipline**: Spec artifacts were committed before any
+implementation on this branch — commit `09334308` (spec, plan,
+tasks, contracts) precedes every implementation commit. The
+cumulative PR diff bundles spec artifacts and code by design
+(one change, one PR); the per-commit history preserves the
+specify→implement boundary.
+
 ## Technical Context
 
 **Language/Version**: Go 1.25 (module
@@ -58,10 +65,20 @@ in `internal/scaffold/assets`
 that embedded tool-owned assets match canonical sources,
 `make lint-instructions`/`make eval-scenarios`. Coverage
 targets: changed Go packages must meet the scope-based
-thresholds in `coverage-gate.json`; the disabled/superseding
+thresholds in `coverage-gate.json` — `internal/scaffold`,
+`internal/schemas`, and `internal/doctor` each sit in the
+helper scope at an 80% statement threshold, and the plugin
+suite keeps its 94% statements floor; the disabled/superseding
 helpers, the merge path, and the doctor check assert every
 branch and error return through table-driven unit tests
-(contract-style coverage), not line coverage alone.
+(contract-style coverage), not line coverage alone. Test
+classes are labeled: **unit** — disabled/superseding helpers
+and validator rejection (T009, T052); **integration** —
+scaffold reconciliation and dispatch precedence (T015-T017,
+T024-T026); **e2e** — T037 runs `quickstart.md` exercises 1-3
+(adoption, opt-out invalid shape, doctor JSON advisory with
+`jq`) against a local checkout of this branch as the e2e
+target.
 
 **Target Platform**: Linux + macOS CLI single binary; plugin
 host requires Node 22+; Podman optional
@@ -90,6 +107,18 @@ stay under the repository's CRAP 30 regression gate
 (`ci_crapload.yml`) — the merge decomposes into
 candidate-selection and write phases to bound complexity
 
+**Mode-list single source**: The review-mode enumeration
+(`code`/`spec`/`triage`/`feedback`) exists in three
+language-local copies — `ReviewModes` in
+`internal/scaffold/review_matrix_disabled.go`, `REVIEW_MODES`
+in `.opencode/lib/review-matrix-disabled.ts`, and
+`reviewMatrixModeOrder` in `internal/schemas/validate.go`
+(private because `internal/schemas` cannot import
+`internal/scaffold` without an import cycle). The enumeration
+is change-controlled as one logical source: the T052 parity
+test fails closed naming any divergent copy, and a new mode
+MUST land in all three copies in one change.
+
 **Scale/Scope**: 6 shipped divisor reviewers currently in
 template advisor lists, 4 matrix modes
 (`code`/`spec`/`triage`/`feedback`), up to 32 entries per
@@ -97,6 +126,16 @@ template advisor lists, 4 matrix modes
 per-mode map), 1 superseding pair (`divisor-testing` ←
 `divisor-gaze-testing`, #1637), 20 FRs across
 scaffold/dispatch/doctor/schema/docs
+
+**Downstream Impact**: Sibling hero repositories that consume
+`review-matrix.yaml` see the v3 `disabled` field as an
+additive, backward-compatible schema change — matrices
+predating it validate unchanged. Their migration path is
+re-running `uf init`, which backfills missing shipped
+reviewers into every mode unless the repo lists them under
+`disabled` (FR-005/FR-008); the superseding-pair exception
+keeps `divisor-testing` out of modes that already list
+`divisor-gaze-testing` (FR-020).
 
 **Instruction-text deltas**: The template advisor comment,
 the empty `disabled` block, the schema README addition, and

@@ -37,6 +37,19 @@
     { "reason": "empty string entry", "value": [""] },
     { "reason": "null entry", "value": [null] },
     { "reason": "wrong-case name", "value": ["Divisor-Curator"] },
-    { "reason": "overlong name", "value": ["divisor-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }
+    { "reason": "overlong name", "value": ["divisor-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] },
+    { "reason": "overlong list", "value": [
+      "divisor-loadtest-01", "divisor-loadtest-02", "divisor-loadtest-03",
+      "divisor-loadtest-04", "divisor-loadtest-05", "divisor-loadtest-06",
+      "divisor-loadtest-07", "divisor-loadtest-08", "divisor-loadtest-09",
+      "divisor-loadtest-10", "divisor-loadtest-11", "divisor-loadtest-12",
+      "divisor-loadtest-13", "divisor-loadtest-14", "divisor-loadtest-15",
+      "divisor-loadtest-16", "divisor-loadtest-17", "divisor-loadtest-18",
+      "divisor-loadtest-19", "divisor-loadtest-20", "divisor-loadtest-21",
+      "divisor-loadtest-22", "divisor-loadtest-23", "divisor-loadtest-24",
+      "divisor-loadtest-25", "divisor-loadtest-26", "divisor-loadtest-27",
+      "divisor-loadtest-28", "divisor-loadtest-29", "divisor-loadtest-30",
+      "divisor-loadtest-31", "divisor-loadtest-32", "divisor-loadtest-33"
+    ] }
   ]
 }

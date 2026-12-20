@@ -3,7 +3,8 @@
 
 **Feature Branch**: `038-merge-shipped-reviewers-into-matrix`
 **Created**: 2026-04-18
-**Status**: Draft
+**Status**: In Progress (spec-review iterations processed and
+  adjudicated; implementation underway)
 **Input**: User description: "uf init: merge shipped reviewers
   into review-matrix.yaml, with an explicit disabled opt-out"
 **Originating Issue**: #649
