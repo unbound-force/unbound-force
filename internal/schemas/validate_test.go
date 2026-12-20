@@ -93,3 +93,61 @@ func TestValidateBytes_Invalid(t *testing.T) {
 		t.Fatal("expected validation error for wrong type")
 	}
 }
+
+// TestValidateReviewMatrix_DisabledEnrollment smoke-tests the shipped-
+// enrollment membership check (specs/038 FR-002, T006): schema-valid
+// disabled entries that name an unshipped persona are rejected with an
+// error naming the offending entry, while shipped entries in both
+// shapes pass. The full disabled validation test matrix lands with T009.
+func TestValidateReviewMatrix_DisabledEnrollment(t *testing.T) {
+	schemaData, err := os.ReadFile(filepath.Join("..", "..", "schemas", "review-matrix", "v3.schema.json"))
+	if err != nil {
+		t.Fatalf("read review matrix schema: %v", err)
+	}
+	capabilitiesData, err := os.ReadFile(filepath.Join(
+		"..", "..", "internal", "scaffold", "assets", "uf", "reviewer-capabilities.yaml"))
+	if err != nil {
+		t.Fatalf("read canonical reviewer capabilities: %v", err)
+	}
+
+	// Minimal v3-valid matrix; each case appends a disabled shape.
+	const baseMatrix = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+`
+
+	validShapes := []struct{ name, disabled string }{
+		{name: "flat form", disabled: "disabled: [divisor-curator]\n"},
+		{name: "per-mode form", disabled: "disabled:\n  code:\n    - divisor-curator\n"},
+	}
+	for _, shape := range validShapes {
+		t.Run(shape.name, func(t *testing.T) {
+			if err := ValidateReviewMatrix(schemaData, []byte(baseMatrix+shape.disabled), capabilitiesData); err != nil {
+				t.Fatalf("expected valid, got: %v", err)
+			}
+		})
+	}
+
+	t.Run("unknown per-mode entry rejected with naming error", func(t *testing.T) {
+		// divisor-performance matches the agentName pattern but is not
+		// currently shipped, so the schema pass accepts it and the
+		// membership check must reject it (the same retired persona the
+		// reviewer-capabilities suite uses for its unknown-agent case).
+		matrix := []byte(baseMatrix + "disabled:\n  code:\n    - divisor-performance\n")
+		err := ValidateReviewMatrix(schemaData, matrix, capabilitiesData)
+		if err == nil {
+			t.Fatal("expected unknown disabled entry to be rejected")
+		}
+		want := "unknown shipped reviewer: 'divisor-performance' (disabled[code][0])"
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want substring %q", err, want)
+		}
+	})
+}
