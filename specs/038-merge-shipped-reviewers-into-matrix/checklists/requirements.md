@@ -36,7 +36,9 @@
 - [x] Edge cases are identified — collision with
   custom agents, mixed disabled shapes, run
   precedence, comment preservation, empty lists,
-  atomic I/O failure, suppression audit trail
+  atomic I/O failure, suppression audit trail,
+  superseding-pair behavior and its disabled
+  interaction
 - [x] Scope is clearly bounded — six change
   items listed and excluded website repo noted
 - [x] Dependencies and assumptions identified —
@@ -46,7 +48,7 @@
 ## Feature Readiness
 
 - [x] All functional requirements have clear
-  acceptance criteria — FR-001..FR-019 map to
+  acceptance criteria — FR-001..FR-020 map to
   scenarios and doctor/merge/validation gates
 - [x] User scenarios cover primary flows —
   adoption, opt-out, diagnostics, docs alignment
@@ -75,4 +77,12 @@
   (FR-011), data-model stray fence removed.
 - Originating issue #649 is referenced in the
   spec header per the change description.
+- Amended mid-implementation per a recorded human
+  decision after issue #649's body changed: FR-020
+  adds the named superseding-pairs exception
+  (`divisor-testing` superseded by
+  `divisor-gaze-testing`, #1637) to the merge,
+  migration, and doctor advisory, with new
+  acceptance scenarios (US1 scenario 4, US3
+  scenario 4) and tasks T048-T051.
 

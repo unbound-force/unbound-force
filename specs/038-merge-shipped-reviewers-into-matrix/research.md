@@ -56,9 +56,15 @@ directory); on any I/O failure the on-disk matrix stays
 byte-identical to its pre-merge state, the error names the
 file, and init exits non-zero (FR-018).
 
+## Superseding Pairs
+
+**Decision**: One shared, named list of superseding pairs — currently exactly `divisor-testing` superseded by `divisor-gaze-testing` (#1637: same test-quality ground; running both duplicates findings) — is consulted by the init merge (FR-005/FR-008) and the doctor missing-reviewer check (FR-011). When the superseding reviewer is present in `advisor[mode]`, the superseded reviewer is not added there by init and not flagged missing there by doctor; in modes without the superseder it stays a normal candidate/subject. The list is data (pairs), never a hardcoded per-reviewer `if`, and is defined once (scaffold), consumed by both the scaffold merge and `internal/doctor` (which already imports scaffold). Dispatch is unaffected: scheduling stays membership-driven, so a matrix that explicitly lists both reviewers of a pair runs both. This is what keeps this repository's own post-#1637 matrix (gaze-testing listed, testing dropped) stable across plain init runs.
+
+**Alternatives**: Hardcoded per-agent conditionals in merge and doctor — rejected: scattered, unauditable, and exactly what the issue forbids. A `superseded_by` field in `reviewer-capabilities.yaml` — rejected: the superseder (`divisor-gaze-testing`) is repo-locally enrolled and not part of the canonical shipped enrollment that file describes; release substitution policy is not capability data. A user-facing matrix key — rejected: the pair list is release policy, not user configuration; user suppression already has `disabled`.
+
 ## Doctor Advisory
 
-**Decision**: `internal/doctor` gains a check that loads both shipped enrollment and parsed `review-matrix.yaml` (with schema-validated `disabled`). For each mode+shipped reviewer, if reviewer absent from `advisor[mode]` AND not under `disabled` (flat or per-mode branch) for that mode, emit advisory naming reviewer+mode with suggestion `re-run uf init` or `explicitly disable`. When reviewer present in `disabled` for that mode, no advisory (P2 acceptance 2). Doctor runs unconditionally; not gated on `uf init` version.
+**Decision**: `internal/doctor` gains a check that loads both shipped enrollment and parsed `review-matrix.yaml` (with schema-validated `disabled`). For each mode+shipped reviewer, if reviewer absent from `advisor[mode]` AND not under `disabled` (flat or per-mode branch) for that mode AND not superseded there (FR-020), emit advisory naming reviewer+mode with suggestion `re-run uf init` or `explicitly disable`. When reviewer present in `disabled` for that mode, no advisory (P2 acceptance 2); when a superseding reviewer is listed there, no advisory either (P2 acceptance 4). Doctor runs unconditionally; not gated on `uf init` version.
 
 ## Suppression Observability
 
@@ -88,4 +94,4 @@ silent.
 
 ## Migration Note
 
-No distinction between prior deliberate removal vs never-added on first post-ship init (Assumption + FR-008). CHANGELOG under Unreleased must state `reviewer kept out intentionally MUST be listed under disabled`.
+No distinction between prior deliberate removal vs never-added on first post-ship init (Assumption + FR-008), subject to the superseding-pair exception (FR-020): `divisor-testing` is not re-added to modes that list `divisor-gaze-testing`. CHANGELOG under Unreleased must state `reviewer kept out intentionally MUST be listed under disabled` and note the pair exception.

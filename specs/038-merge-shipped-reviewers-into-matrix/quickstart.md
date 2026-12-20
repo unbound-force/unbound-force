@@ -22,6 +22,7 @@ python3 -c "import json, jsonschema; jsonschema.Draft202012Validator(json.load(o
 1. In `t.TempDir()` repo, seed matrix missing `divisor-testing` in one mode (use sample below).
 2. Run `uf init` (plain, no `--force`).
 3. Assert `advisor[mode]` now contains `divisor-testing` in every mode and `Result.Updated` includes `uf/review-matrix.yaml` with detail naming `divisor-testing`.
+4. Superseding pairs (FR-020): seed a repo whose matrix lists `divisor-gaze-testing` in `code` but lacks `divisor-testing` everywhere; plain `uf init` MUST NOT add `divisor-testing` to `code`, MUST add it to the other modes, and the report names only those.
 
 Flat-list sample before:
 
@@ -75,7 +76,9 @@ Advisory names `divisor-testing` + mode + suggestion `re-run
 uf init` or `explicitly disable`. With `disabled:
 [divisor-testing]`, no advisory. With `disabled:
 [divisor-adversary]`, the security-class disabled warning is
-emitted (FR-017).
+emitted (FR-017). With `divisor-gaze-testing` listed in a
+mode and `divisor-testing` missing there, no advisory for
+that mode (FR-020).
 
 ## Regression fence
 
