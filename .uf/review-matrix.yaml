@@ -37,7 +37,6 @@ advisor:
     - divisor-gaze-testing
     - divisor-determinism
     - divisor-linguist
-    - divisor-testing
   spec:
     - divisor-adversary
     - divisor-architect
@@ -47,7 +46,6 @@ advisor:
     - divisor-gaze-testing
     - divisor-determinism
     - divisor-linguist
-    - divisor-testing
   triage:
     - divisor-adversary
     - divisor-architect
@@ -57,7 +55,6 @@ advisor:
     - divisor-gaze-testing
     - divisor-determinism
     - divisor-linguist
-    - divisor-testing
   feedback:
     - divisor-adversary
     - divisor-architect
@@ -67,7 +64,6 @@ advisor:
     - divisor-gaze-testing
     - divisor-determinism
     - divisor-linguist
-    - divisor-testing
 # Explicit mode/agent arrays are authoritative and preserve
 # declaration order.
 # The canonical policy starts without explicit replacements.
