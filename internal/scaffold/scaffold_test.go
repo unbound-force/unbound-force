@@ -5003,6 +5003,165 @@ func TestFR020_InitMergeHonorsSupersedingPairs(t *testing.T) {
 	})
 }
 
+// TestFR018_FailedInitMergeLeavesMatrixByteIdentical pins the
+// failure-path contract of the uf-init reviewer merge (specs/038
+// FR-018, US1 acceptance scenario 3, task T042): when the merge
+// cannot write the matrix, a plain Run MUST return an error that
+// names .uf/review-matrix.yaml — the cmd layer's mapping of Run's
+// error return to a non-zero exit is already pinned by the
+// existing command tests, so this test asserts on Run's error
+// directly — the on-disk matrix MUST remain byte-identical to its
+// pre-run state (the atomic temp-file-plus-rename write leaves no
+// partial merge behind), and the failed merge MUST NOT report the
+// matrix under Result.Updated (a failed merge is not an update).
+// The fixture is two plain runs over one temp dir so the merge
+// write is the only write run 2 can attempt: run 1 materializes
+// the full scaffold with nothing locked down (the canonical
+// matrix included), the matrix is then overwritten with
+// matrixMissingTesting — the user-owned state the merge would
+// want to update — and the failure is injected with permission
+// bits, never a real disk-full: the matrix drops to 0o400 and
+// its .uf parent directory to 0o500, so the merge write fails
+// whether the future implementation writes the file in place
+// (0o400 blocks the write) or atomically via
+// temp-file-plus-rename (0o500 blocks creating the temp file in
+// the target directory). Root bypasses permission bits, so the
+// whole test skips when running as root.
+//
+// Written test-first (tasks.md Phase 3 execution order): the
+// error-naming leg is RED until the merge lands (T010-T014) —
+// today no merge code exists and the matrix is user-owned, so
+// run 2 skips it outright and returns a nil error rather than
+// attempting any write. The byte-identity and
+// no-spurious-report legs are green today by design and must
+// stay green — the T050 post-#1637 precedent, pinned rather than
+// accidental: today the matrix survives byte-identical because
+// run 2 never writes it; once T010-T014 land, it survives
+// byte-identical because a failed merge writes nothing (FR-018
+// atomicity). Either way the pinned contract — a failed merge
+// leaves the seed byte-identical and unreported — holds, so
+// those legs must keep passing unchanged through the merge
+// implementation.
+func TestFR018_FailedInitMergeLeavesMatrixByteIdentical(t *testing.T) {
+	// chmod-based failure injection is not enforced on Windows, and
+	// root ignores permission bits; on either platform the write this
+	// test must make fail would succeed, so the contract under test
+	// cannot be exercised.
+	if runtime.GOOS == "windows" {
+		t.Skip("permission-based failure injection is not reliable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based failure injection does not work as root")
+	}
+
+	dir := t.TempDir()
+	ufDir := filepath.Join(dir, ".uf")
+	matrixPath := filepath.Join(ufDir, "review-matrix.yaml")
+
+	// Run 1: a plain Run over the fresh dir materializes the full
+	// scaffold — every asset in its deployed form, the canonical
+	// matrix included. A failure here is a broken precondition (the
+	// fixture, not the FR-018 contract under test), so it is fatal
+	// rather than an assertion.
+	var bufRunOne bytes.Buffer
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &bufRunOne,
+	}); err != nil {
+		t.Fatalf("run 1 plain init must materialize the full scaffold (broken precondition, not the FR-018 contract): %v", err)
+	}
+
+	// Overwrite the canonical matrix run 1 deployed with
+	// matrixMissingTesting, simulating the user-owned matrix state the
+	// merge would want to update (it omits divisor-testing from every
+	// mode, so a plain Run over it must attempt a merge write — the
+	// write this test makes fail).
+	if err := os.WriteFile(matrixPath, []byte(matrixMissingTesting), 0o644); err != nil {
+		t.Fatalf("overwrite the canonical matrix with the user-owned seed: %v", err)
+	}
+
+	// Safety net before anything is locked down: whatever exit path the
+	// test takes, the seeded permissions (0o755 dir, 0o644 file) come
+	// back so the byte comparison below and t.TempDir's cleanup always
+	// run against a normally-permitted tree.
+	defer func() {
+		_ = os.Chmod(ufDir, 0o755)
+		_ = os.Chmod(matrixPath, 0o644)
+	}()
+
+	// Make the merge write fail regardless of whether the future
+	// implementation writes the matrix in place or via
+	// temp-file-plus-rename: 0o400 on the file blocks an in-place
+	// write, 0o500 on the directory blocks creating (and renaming
+	// into place) a temp file inside it.
+	if err := os.Chmod(matrixPath, 0o400); err != nil {
+		t.Fatalf("chmod matrix file read-only: %v", err)
+	}
+	if err := os.Chmod(ufDir, 0o500); err != nil {
+		t.Fatalf("chmod .uf directory read-only: %v", err)
+	}
+
+	// Run 2 is the run under test: a plain (no --force) Run with the
+	// same Options shape runPlainInitAndReadMatrix uses. Invariant of
+	// the two-run shape: every other asset is content-equal to what
+	// run 1 wrote — tool-owned files are skipped when content
+	// matches, user-owned files are skipped outright — so the matrix
+	// merge write is the sole write this Run can attempt over the
+	// locked-down tree, and its failure is the operative error. The
+	// error is kept because Run's error return is itself the FR-018
+	// contract under test.
+	var buf bytes.Buffer
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+
+	// (a) The merge failure MUST surface as Run's error return, and
+	// the error MUST name the matrix file (FR-018); the cmd layer's
+	// error-to-exit-code mapping is the command tests' contract, not
+	// re-tested here. Errorf rather than Fatalf — the T017 precedent —
+	// so the pinned legs below still run and stay green-pinnable
+	// today.
+	if err == nil {
+		t.Errorf("Run() error = nil, want a failed merge write to return an error naming .uf/review-matrix.yaml (FR-018)")
+	} else if !strings.Contains(err.Error(), ".uf/review-matrix.yaml") {
+		t.Errorf("Run() error must name the matrix file .uf/review-matrix.yaml (FR-018), got: %v", err)
+	}
+
+	// (b) FR-018 atomicity: restore the seeded permissions first (so
+	// the read runs under normal bits), then require the on-disk
+	// matrix to be byte-identical to the seed — no partial write, no
+	// reformat, nothing but the untouched pre-run bytes.
+	if err := os.Chmod(ufDir, 0o755); err != nil {
+		t.Fatalf("restore .uf directory permissions: %v", err)
+	}
+	if err := os.Chmod(matrixPath, 0o644); err != nil {
+		t.Fatalf("restore matrix file permissions: %v", err)
+	}
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after the failed merge run: %v", err)
+	}
+	if !bytes.Equal(got, []byte(matrixMissingTesting)) {
+		t.Errorf("failed merge must leave the matrix byte-identical to its pre-run state, no partial write (FR-018):\ngot:\n%s\nwant (byte-identical seed):\n%s",
+			got, matrixMissingTesting)
+	}
+
+	// (c) A failed merge is not an update: the matrix MUST NOT appear
+	// under Result.Updated. Run returns its partial Result alongside
+	// the error (the walk-error precedent), and that Result is what
+	// the no-report pin inspects; a nil Result would leave the pin
+	// uninspectable, so it fails the test rather than vacuously
+	// passing.
+	if result == nil {
+		t.Errorf("Run() returned a nil Result with its error, want the partial Result preserved so the no-report contract (FR-018/FR-007) stays inspectable")
+	} else {
+		assertMatrixNotReportedUpdated(t, "failed merge run", result)
+	}
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
