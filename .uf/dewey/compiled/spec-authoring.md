@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T10:02:25Z
+compiled_at: 2026-12-20T20:48:13Z
 compiled_by: dewey-distill-auto
 sources:
   - schema-design-20261009T171028-jay-flowers
@@ -72,6 +72,7 @@ sources:
   - spec-authoring-20261115T190800-jay-flowers
   - spec-authoring-20261120T170601-jay-flowers
   - spec-authoring-20261120T181929-jay-flowers
+  - spec-authoring-20261106T194038-jay-flowers
 topic: spec-authoring
 synthesis_model: gpt-6.2-sol
 ---
@@ -101,6 +102,10 @@ validations — since patching the symptom left a sibling phrase ban with no sce
 
 For a closed contract, audit both directions: every MUST clause needs a scenario and a task verification row, and every enforced schema or implementation constraint needs an FR clause that the task can cite [spec-authoring-20261101T011203-jay-flowers, spec-authoring-20261101T011206-jay-flowers].
 Specify numeric bounds before writing boundary-test rows and check them against shipped defaults: model-matrix tasks rejected zero agent pins even though the schema accepted an empty `agents` map and the starter matrix depended on it, while the `agent_timeout_ms` cap of 1_800_000 and `request_timeout_ms` cap of 180_000 appeared in the schema and test rows but not the requirements [spec-authoring-20261101T011206-jay-flowers].
+
+When a verification check iterates a package allow-list, name that list in the requirement text [spec-authoring-20261106T194038-jay-flowers].
+In `stop-shipping-plugin-lock`, SC-FR-005 (`spec.md:139`) called for agreement between `package.json` pins and installed versions, which reads as covering every pin, including `devDependencies`, but `checkManifestInstallConsistency` in `internal/doctor/checks.go` iterated only the runtime allow-list `reviewPluginPackages` [spec-authoring-20261106T194038-jay-flowers].
+Use “each declared runtime pin” if the check is intentionally scoped to runtime packages, or extend the check if the requirement is meant to cover every pin; otherwise, a repository that declares its own `devDependencies` has no doctor verification path for those pins [spec-authoring-20261106T194038-jay-flowers].
 
 Drift runs in both directions: token lists drift between artifacts, and applicability scope drifts between
 a standard's generic scenarios and a pilot's conformance subset — record excluded requirements and why
