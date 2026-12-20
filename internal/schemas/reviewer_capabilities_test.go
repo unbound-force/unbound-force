@@ -2,6 +2,7 @@ package schemas_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -96,7 +97,21 @@ func validateReviewerManifestSemanticsForTest(manifest reviewerManifestFixture) 
 	return nil
 }
 
+// eligibleReviewersForTest mirrors the dispatch planner's Pass 1
+// under the matrix-as-source-of-truth policy (RD-FR-067): the
+// membership gate runs before the manifest lookup and relevance(), so
+// an agent the matrix does not list for the mode is skipped without
+// an error, and the missing-manifest-entry error fires only for
+// matrix-listed agents. Baseline reviewers (divisor-adversary,
+// divisor-guard) carry no always-eligible exemption — they are
+// included only through matrix membership plus scope matching, like
+// every other reviewer. The mirror covers the four matrix review
+// modes; the plugin's test-mode restriction and full-panel branches
+// stay pinned in its own suite. mode is the matrix mode, after the
+// plugin's matrixMode mapping (test -> code).
 func eligibleReviewersForTest(
+	matrix reviewMatrixFixture,
+	mode string,
 	manifest reviewerManifestFixture,
 	discovered []string,
 	categories []string,
@@ -117,17 +132,37 @@ func eligibleReviewersForTest(
 
 	ordered := append([]string(nil), discovered...)
 	sort.Strings(ordered)
+	manifestAgents := make([]string, 0, len(manifest.Reviewers))
+	for _, entry := range manifest.Reviewers {
+		manifestAgents = append(manifestAgents, entry.Agent)
+	}
+	sort.Strings(manifestAgents)
 	eligible := make([]string, 0, len(ordered))
 	for _, agent := range ordered {
-		entry, exists := entries[agent]
-		if !exists {
-			return nil, fmt.Errorf("discovered agent %s has no manifest entry", agent)
-		}
-		if entry.Capability == "content" {
+		// Membership gate (RD-FR-067): an unlisted agent never reaches
+		// the manifest lookup or relevance().
+		if !isListedInMatrixForTest(matrix, mode, agent) {
 			continue
 		}
-		if agent == "divisor-adversary" || agent == "divisor-guard" {
-			eligible = append(eligible, agent)
+		entry, exists := entries[agent]
+		if !exists {
+			// Byte-identical to the planner's error string; the
+			// .uf/reviewer-capabilities.yaml literal mirrors its
+			// MANIFEST_PATH constant. Assembled through Sprintf and
+			// wrapped in errors.New so the replicated
+			// punctuation-terminated string is not a literal argument
+			// to an error constructor (which lint would flag).
+			missingEntry := fmt.Sprintf(
+				"discovered agent %s has no reviewer-manifest entry. "+
+					"Remediation: add an entry for %s to .uf/reviewer-capabilities.yaml "+
+					"(reviewers are keyed by agent name), or stop discovering it. "+
+					"Discovered agents: %s. "+
+					"Manifest-eligible agents: %s.",
+				agent, agent, strings.Join(ordered, ", "), strings.Join(manifestAgents, ", "),
+			)
+			return nil, errors.New(missingEntry)
+		}
+		if entry.Capability == "content" {
 			continue
 		}
 		if agent == "divisor-curator" {
@@ -155,6 +190,49 @@ func canonicalReviewerManifestPath() string {
 
 func repositoryReviewerManifestPath() string {
 	return filepath.Join(repoSchemasDir(), "..", ".uf", "reviewer-capabilities.yaml")
+}
+
+func repositoryReviewMatrixPath() string {
+	return filepath.Join(repoSchemasDir(), "..", ".uf", "review-matrix.yaml")
+}
+
+// reviewMatrixFixture mirrors the scheduling fields of the v3 review
+// matrix that the eligibility mirror consumes: per-mode advisor lists
+// and explicit runs. A runs[mode] key's presence is what lists an
+// agent — the planner's predicate checks the key, not its value.
+type reviewMatrixFixture struct {
+	Advisor map[string][]string                            `yaml:"advisor"`
+	Runs    map[string]map[string][]map[string]interface{} `yaml:"runs"`
+}
+
+func loadRepositoryReviewMatrixForTest(t *testing.T) reviewMatrixFixture {
+	t.Helper()
+	data, err := os.ReadFile(repositoryReviewMatrixPath())
+	if err != nil {
+		t.Fatalf("read repository review matrix: %v", err)
+	}
+	// Non-strict on purpose: the fixture reads only advisor and runs;
+	// v3 schema validity of the whole file is pinned separately by
+	// TestReviewMatrixSchema_RepositoryPolicyValidates.
+	var matrix reviewMatrixFixture
+	if err := yaml.UnmarshalWithOptions(data, &matrix); err != nil {
+		t.Fatalf("parse repository review matrix YAML: %v", err)
+	}
+	return matrix
+}
+
+// isListedInMatrixForTest mirrors the planner's membership predicate
+// (isListedInMatrix, RD-FR-067): an agent is listed for a mode when
+// it appears in advisor[mode] or has a runs[mode] entry. Absent or
+// empty mode keys evaluate as not listed.
+func isListedInMatrixForTest(matrix reviewMatrixFixture, mode, agent string) bool {
+	for _, listed := range matrix.Advisor[mode] {
+		if listed == agent {
+			return true
+		}
+	}
+	_, hasRun := matrix.Runs[mode][agent]
+	return hasRun
 }
 
 func loadReviewerManifestForTest(t *testing.T, path string) reviewerManifestFixture {
@@ -243,6 +321,63 @@ func TestReviewerCapabilities_RepoLocalPersonasEnrolled(t *testing.T) {
 	}
 }
 
+// TestReviewerCapabilities_MatrixEntriesHaveManifestEntries pins
+// referential integrity between the live review matrix and the live
+// reviewer manifest: every agent named in any advisor[mode] list and
+// every runs[mode] key must have a reviewer-manifest entry. The v3
+// schema pattern-checks names only (^divisor-[a-z0-9-]{1,63}$) with no
+// referential constraint, and a typo'd or orphaned matrix entry never
+// matches a discovered agent, so the membership gate (RD-FR-067)
+// would silently drop that reviewer from every dispatch in the mode
+// with zero CI signal. The manifest is the registry, the matrix is
+// the scheduling policy (RD-FR-069) — the reverse direction (a
+// manifest entry absent from the matrix) is an intentionally disabled
+// reviewer and stays valid.
+func TestReviewerCapabilities_MatrixEntriesHaveManifestEntries(t *testing.T) {
+	matrix := loadRepositoryReviewMatrixForTest(t)
+	manifest := loadReviewerManifestForTest(t, repositoryReviewerManifestPath())
+
+	enrolled := make(map[string]bool, len(manifest.Reviewers))
+	for _, entry := range manifest.Reviewers {
+		enrolled[entry.Agent] = true
+	}
+
+	modes := make([]string, 0, len(matrix.Advisor)+len(matrix.Runs))
+	for mode := range matrix.Advisor {
+		modes = append(modes, mode)
+	}
+	for mode := range matrix.Runs {
+		if _, inAdvisor := matrix.Advisor[mode]; !inAdvisor {
+			modes = append(modes, mode)
+		}
+	}
+	sort.Strings(modes)
+
+	references := 0
+	for _, mode := range modes {
+		for _, agent := range matrix.Advisor[mode] {
+			references++
+			if !enrolled[agent] {
+				t.Errorf("advisor[%s] lists %s with no reviewer-manifest entry; the membership gate would silently drop it from every %s dispatch", mode, agent, mode)
+			}
+		}
+		runsAgents := make([]string, 0, len(matrix.Runs[mode]))
+		for agent := range matrix.Runs[mode] {
+			runsAgents = append(runsAgents, agent)
+		}
+		sort.Strings(runsAgents)
+		for _, agent := range runsAgents {
+			references++
+			if !enrolled[agent] {
+				t.Errorf("runs[%s] key %s has no reviewer-manifest entry; the membership gate would silently drop it from every %s dispatch", mode, agent, mode)
+			}
+		}
+	}
+	if references == 0 {
+		t.Fatal("live review matrix references no reviewer agents in advisor or runs; matrix layout changed")
+	}
+}
+
 func TestReviewerCapabilities_CanonicalManifestHasExactOrderAndScopes(t *testing.T) {
 	manifest := loadCanonicalReviewerManifestForTest(t)
 	want := knownReviewerEntriesForTest()
@@ -259,7 +394,12 @@ func TestReviewerCapabilities_CanonicalManifestHasExactOrderAndScopes(t *testing
 }
 
 func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
-	manifest := loadCanonicalReviewerManifestForTest(t)
+	// The repository's live policy pair: the matrix is the scheduling
+	// source of truth (RD-FR-067), the manifest supplies scopes, and
+	// the mirror applies the same-mode gate plus scope matching with
+	// no baseline exemption.
+	matrix := loadRepositoryReviewMatrixForTest(t)
+	manifest := loadReviewerManifestForTest(t, repositoryReviewerManifestPath())
 	tests := []struct {
 		name       string
 		discovered []string
@@ -268,10 +408,13 @@ func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
 		want       []string
 	}{
 		{
-			name:       "adversary and guard are always eligible",
+			// RD-FR-067/D3: baselines carry no always-eligible
+			// exemption, so a test-quality diff scope-misses both of
+			// them; only divisor-testing's declared scope intersects.
+			name:       "test-quality category drops scope-missed baselines",
 			discovered: []string{"divisor-testing", "divisor-guard", "divisor-adversary"},
 			categories: []string{"test-quality"},
-			want:       []string{"divisor-adversary", "divisor-guard", "divisor-testing"},
+			want:       []string{"divisor-testing"},
 		},
 		{
 			name: "category intersections use declared scopes",
@@ -281,11 +424,11 @@ func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
 			},
 			categories: []string{"ci-cd"},
 			want: []string{
-				"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre",
+				"divisor-architect", "divisor-sre",
 			},
 		},
 		{
-			name:       "content personas are excluded",
+			name:       "content personas are not matrix-listed",
 			discovered: []string{"divisor-scribe", "divisor-guard", "divisor-herald", "divisor-envoy"},
 			categories: []string{"documentation"},
 			want:       []string{"divisor-guard"},
@@ -313,11 +456,11 @@ func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			first, err := eligibleReviewersForTest(manifest, test.discovered, test.categories, test.userFacing)
+			first, err := eligibleReviewersForTest(matrix, "code", manifest, test.discovered, test.categories, test.userFacing)
 			if err != nil {
 				t.Fatalf("select eligible reviewers: %v", err)
 			}
-			second, err := eligibleReviewersForTest(manifest, test.discovered, test.categories, test.userFacing)
+			second, err := eligibleReviewersForTest(matrix, "code", manifest, test.discovered, test.categories, test.userFacing)
 			if err != nil {
 				t.Fatalf("repeat eligible reviewer selection: %v", err)
 			}
@@ -333,19 +476,40 @@ func TestReviewerCapabilities_EligibilityPolicy(t *testing.T) {
 
 func TestReviewerCapabilities_UnknownAgentsRequireExplicitEntry(t *testing.T) {
 	manifest := loadCanonicalReviewerManifestForTest(t)
-	if _, err := eligibleReviewersForTest(
-		manifest,
-		[]string{"divisor-performance"},
-		[]string{"standard"},
-		false,
-	); err == nil {
-		t.Fatal("expected an unmanifested unknown reviewer to fail selection")
+
+	// RD-FR-067/068: the membership gate runs before the manifest
+	// lookup, so a discovered agent the matrix does not list skips
+	// without the missing-manifest-entry error.
+	liveMatrix := loadRepositoryReviewMatrixForTest(t)
+	if _, err := eligibleReviewersForTest(liveMatrix, "code", manifest, []string{"divisor-performance"}, []string{"standard"}, false); err != nil {
+		t.Fatalf("unlisted unknown reviewer must skip at the gate without an error: %v", err)
+	}
+
+	// A matrix-listed agent with no manifest entry fails selection
+	// with the planner's error, byte-identical to the plugin's string.
+	listingMatrix := reviewMatrixFixture{
+		Advisor: map[string][]string{"code": {"divisor-performance"}},
+	}
+	_, err := eligibleReviewersForTest(listingMatrix, "code", manifest, []string{"divisor-performance"}, []string{"standard"}, false)
+	if err == nil {
+		t.Fatal("expected a matrix-listed unmanifested reviewer to fail selection")
+	}
+	wantError := "discovered agent divisor-performance has no reviewer-manifest entry. " +
+		"Remediation: add an entry for divisor-performance to .uf/reviewer-capabilities.yaml " +
+		"(reviewers are keyed by agent name), or stop discovering it. " +
+		"Discovered agents: divisor-performance. " +
+		"Manifest-eligible agents: divisor-adversary, divisor-architect, divisor-curator, divisor-envoy, divisor-guard, divisor-herald, divisor-scribe, divisor-sre, divisor-testing."
+	if err.Error() != wantError {
+		t.Errorf("selection error = %q, want the planner's byte-identical string %q", err, wantError)
 	}
 
 	manifest.Reviewers = append(manifest.Reviewers, reviewerEntryFixture{
 		Agent: "divisor-performance", Capability: "review", Scopes: []string{"standard", "ci-cd"},
 	})
+	listingMatrix.Advisor["code"] = append(listingMatrix.Advisor["code"], "divisor-guard")
 	got, err := eligibleReviewersForTest(
+		listingMatrix,
+		"code",
 		manifest,
 		[]string{"divisor-performance", "divisor-guard"},
 		[]string{"standard"},

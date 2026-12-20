@@ -154,6 +154,22 @@ async function makeScratch(prefix = "uf-golden-"): Promise<string> {
 }
 
 /**
+ * Golden-project review matrix (review-matrix-source-of-truth, RD-FR-067):
+ * the shared fixture plus `divisor-testing` in `advisor.code`, so the
+ * test-review plan site (speckit.testreview.md:154 — command mode `test`
+ * maps to matrix `code` via matrixMode) pins a READY plan with
+ * divisor-testing included through matrix membership. The triage advisor
+ * list keeps divisor-testing (inherited from the shared fixture) for the
+ * triage plan site (uf.triage-issue.md:190): its test-quality issue
+ * derives `categories: ["test-quality"]`, which only testing's canonical
+ * scope intersects now that the baseline reviewers flow through
+ * relevance(). Per-test fixture — test/fixtures/review-dispatch/matrix.json
+ * stays the shared, untouched baseline.
+ */
+const goldenProjectMatrix = structuredClone(matrixFixture)
+goldenProjectMatrix.advisor.code = [...goldenProjectMatrix.advisor.code, "divisor-testing"]
+
+/**
  * Scratch project carrying the review-dispatch policy files (written as
  * JSON, parsed by the JSON-backed Bun shim) and a sibling declaration
  * whose only local candidate is missing -- the deterministic
@@ -162,7 +178,7 @@ async function makeScratch(prefix = "uf-golden-"): Promise<string> {
 async function makeScratchProject(): Promise<string> {
   const directory = await makeScratch("uf-golden-project-")
   await mkdir(join(directory, ".uf"), { recursive: true })
-  await writeFile(join(directory, ".uf", "review-matrix.yaml"), JSON.stringify(matrixFixture))
+  await writeFile(join(directory, ".uf", "review-matrix.yaml"), JSON.stringify(goldenProjectMatrix))
   await writeFile(join(directory, ".uf", "reviewer-capabilities.yaml"), JSON.stringify(manifestFixture))
   await writeFile(
     join(directory, ".uf", "sibling-repos.yaml"),
@@ -1703,8 +1719,17 @@ describe("golden output shapes -- uf-finale registry (9 documented sites)", () =
 // review-dispatch registry -- 14 documented sites
 // ---------------------------------------------------------------------------
 
-/** plan_review_dispatch inputs for the seven documented call sites. */
-const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<string, unknown> }> = [
+/**
+ * plan_review_dispatch inputs for the seven documented call sites.
+ * expectedIncludes pins the exact included-agent set for the sites the
+ * review-matrix membership gate (RD-FR-067) reshaped; sites without it
+ * keep the generic ready-plan shape assertions only.
+ */
+const PLAN_SITES: ReadonlyArray<{
+  readonly site: string
+  readonly args: Record<string, unknown>
+  readonly expectedIncludes?: readonly string[]
+}> = [
   {
     site: "uf.unleash.md:665",
     args: {
@@ -1741,9 +1766,14 @@ const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<s
     site: "uf.triage-issue.md:190",
     args: {
       mode: "triage",
-      discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+      // The documented site passes every discovered divisor-* agent; the
+      // test-quality issue leaves only divisor-testing schedulable now that
+      // adversary and guard flow through relevance() with their canonical
+      // scopes instead of the removed always-required exemption (RD-FR-067).
+      discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard", "divisor-testing"],
       issue: { title: "Coverage regression in the golden suite", body: null, comments: [] },
     },
+    expectedIncludes: ["divisor-testing"],
   },
   {
     site: "uf.address-feedback.md:339",
@@ -1756,11 +1786,14 @@ const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<s
   {
     site: "speckit.testreview.md:154",
     args: {
-      // test review is restricted to divisor-testing by the review matrix.
+      // Test review runs divisor-testing only, and only when the golden
+      // project's matrix lists it for the mapped code mode (RD-FR-067) —
+      // goldenProjectMatrix adds it to advisor.code for exactly that.
       mode: "test",
       discovered_agents: ["divisor-testing"],
       changed_files: [{ path: "internal/golden/golden_test.go", additions: 30, deletions: 0 }],
     },
+    expectedIncludes: ["divisor-testing"],
   },
 ]
 
@@ -1782,7 +1815,7 @@ const CONSOLIDATE_SITES: ReadonlyArray<{
 describe("golden output shapes -- review-dispatch registry (18 documented sites)", () => {
   it.each(PLAN_SITES)(
     "plan_review_dispatch [$site] returns a ready plan with workflow_result null and empty errors",
-    async ({ args }) => {
+    async ({ args, expectedIncludes }) => {
       const directory = await makeScratchProject()
       const registry = await loadRegistry(ReviewDispatchPlugin, directory)
 
@@ -1798,7 +1831,7 @@ describe("golden output shapes -- review-dispatch registry (18 documented sites)
         augmentation_requested: boolean
         change_profile: Record<string, unknown>
         limits: Record<string, unknown>
-        entries: unknown[]
+        entries: Array<{ agent: string; decision: string }>
         omissions: unknown[]
         limit_state: unknown
         advisories: unknown[]
@@ -1815,6 +1848,14 @@ describe("golden output shapes -- review-dispatch registry (18 documented sites)
       expect(Array.isArray(plan.omissions)).toBe(true)
       expect(Array.isArray(plan.advisories)).toBe(true)
       expect(plan.mode).toBe(args.mode)
+      if (expectedIncludes !== undefined) {
+        // RD-FR-067: the golden project's matrix membership decides the
+        // included set — pin it exactly for the reshaped sites.
+        const includedAgents = [
+          ...new Set(plan.entries.filter((entry) => entry.decision === "include").map((entry) => entry.agent)),
+        ].sort()
+        expect(includedAgents).toEqual([...expectedIncludes].sort())
+      }
     },
   )
 

@@ -3637,6 +3637,200 @@ func TestRun_ModelMatrixPreservedOnRerun(t *testing.T) {
 	assertContent(matrixPath, deployedForm(matrixAsset), "reset model matrix")
 }
 
+// commentBlockAboveKey returns the de-wrapped text of the contiguous
+// '#' comment lines immediately above the line whose trimmed content
+// equals key (for example "advisor:"). A blank or non-comment line
+// ends the block, so only the comment directly attached to the key is
+// returned; ok is false when the key line is absent. RD-FR-070 pins
+// its sentences to the comment block attached to their key, so
+// sentence assertions run against this block — a sentence elsewhere
+// in the file must not satisfy the positional requirement. The block
+// is matched de-wrapped because the template may wrap a sentence
+// across comment lines (the sentences are verbatim, the wrapping is
+// free to differ).
+func commentBlockAboveKey(content, key string) (block string, ok bool) {
+	lines := strings.Split(content, "\n")
+	keyIndex := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == key {
+			keyIndex = i
+			break
+		}
+	}
+	if keyIndex == -1 {
+		return "", false
+	}
+	start := keyIndex
+	for start > 0 {
+		trimmed := strings.TrimSpace(lines[start-1])
+		if !strings.HasPrefix(trimmed, "#") {
+			break
+		}
+		start--
+	}
+	var parts []string
+	for _, line := range lines[start:keyIndex] {
+		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, " "), true
+}
+
+// TestRDFR071_InitInstallsPersonaOmittedFromMatrix pins the
+// uf-init preservation scenario of the
+// review-matrix-source-of-truth change (RD-FR-071, design D8): the
+// matrix is the dispatch-time scheduling policy, not a deployment
+// manifest, so uf init installs every shipped persona regardless
+// of what the matrix lists. The seeded matrix drops two shipped
+// reviewers from every advisor mode and leaves runs empty —
+// divisor-herald (never scheduled by the shipped template) and
+// divisor-guard (a baseline reviewer the template schedules in
+// every mode) — so the omission covers both a never-listed and a
+// template-listed persona. The matrix is a project-owned extension
+// point, so it must also survive the run byte-identical: that
+// proves the run really happened with the omitting matrix on disk.
+func TestRDFR071_InitInstallsPersonaOmittedFromMatrix(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// A minimal valid v3 matrix (version, profiles, and defaults
+	// are schema-required) that omits divisor-herald and
+	// divisor-guard from every advisor mode and carries no runs
+	// entries: neither reviewer is listed for any mode, so
+	// dispatch would skip both.
+	const omittedMatrix = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+runs: {}
+`
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	matrixPath := filepath.Join(dir, ".uf", "review-matrix.yaml")
+	if err := os.WriteFile(matrixPath, []byte(omittedMatrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix omitting shipped reviewers: %v", err)
+	}
+
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	// The omitted reviewers' persona files must exist on disk and
+	// be reported as created: uf init deploys the shipped persona
+	// set without consulting the matrix.
+	for _, agent := range []string{"divisor-guard", "divisor-herald"} {
+		agentPath := filepath.Join(dir, ".opencode", "agents", agent+".md")
+		if _, statErr := os.Stat(agentPath); statErr != nil {
+			t.Errorf("agent file %s must exist after uf init even though the matrix omits %s from every mode: %v",
+				agentPath, agent, statErr)
+		}
+		rel := ".opencode/agents/" + agent + ".md"
+		if !containsPath(result.Created, rel) {
+			t.Errorf("expected %s in result.Created", rel)
+		}
+	}
+
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	if !bytes.Equal(got, []byte(omittedMatrix)) {
+		t.Error("seeded review matrix was modified by uf init")
+	}
+}
+
+// TestRDFR070_TemplateDocumentsMembershipDecides pins the template
+// snapshot half of the review-matrix-source-of-truth change
+// (RD-FR-070, design D7): the scaffolded .uf/review-matrix.yaml
+// documents that membership decides which reviewers run and that an
+// `always` entry is inert for a mode the agent is not listed in.
+// The requirement is positional — the membership-decides sentences
+// must live in the comment block attached to the `advisor:` key and
+// the inert statement in the block attached to `always:` — so the
+// assertions run against each key's attached comment block
+// (commentBlockAboveKey), not the whole file's comment text. The
+// template wraps the pinned sentences across comment lines, so the
+// blocks are matched de-wrapped — the sentences are verbatim, the
+// wrapping is free to differ.
+func TestRDFR070_TemplateDocumentsMembershipDecides(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	scaffolded, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded review matrix: %v", err)
+	}
+
+	// Membership-decides sentences above the advisor block, verbatim
+	// per RD-FR-070 (line wrapping MAY differ).
+	advisorBlock, ok := commentBlockAboveKey(string(scaffolded), "advisor:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no advisor: key; template layout changed")
+	}
+	wantAdvisor := "Membership decides which reviewers run: an agent runs in a mode only when the matrix lists it for that mode (in `advisor[mode]` or with a `runs[mode]` entry). Reviewer capabilities still determine relevance within that set, and `full` includes every matrix-listed reviewer for the mode."
+	if !strings.Contains(advisorBlock, wantAdvisor) {
+		t.Errorf("comment block above advisor: is missing a pinned template sentence:\nwant: %s\ngot (comment block above advisor:): %s", wantAdvisor, advisorBlock)
+	}
+
+	// `always` inert statement in the `always` comment block, verbatim
+	// per RD-FR-070 (line wrapping MAY differ).
+	alwaysBlock, ok := commentBlockAboveKey(string(scaffolded), "always:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no always: key; template layout changed")
+	}
+	wantAlways := "If an agent is not listed in `advisor` for a mode, its `always` entry is inert for that mode: no warning, no error."
+	if !strings.Contains(alwaysBlock, wantAlways) {
+		t.Errorf("comment block above always: is missing a pinned template sentence:\nwant: %s\ngot (comment block above always:): %s", wantAlways, alwaysBlock)
+	}
+}
+
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
 // fresh-scaffold scenario: a full (non-stealth, non-divisor) Run() seeds
 // both per-developer override stubs with exactly their constant content
