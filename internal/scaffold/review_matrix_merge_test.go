@@ -13,14 +13,17 @@ import (
 	"github.com/unbound-force/unbound-force/internal/schemas"
 )
 
-// The tests in this file pin the pure merge engine of specs/038 task
-// T010: MergeReviewMatrix (FR-005/FR-006/FR-010/FR-020) and
-// writeReviewMatrixAtomically (FR-018). They exercise the engine
-// directly — the scaffold.Run wiring is task T011 and its own red
-// tests — so every test here is green on delivery and stays green
-// through the wiring. The shared matrix fixtures live in
-// scaffold_test.go (same package); the ones below extend them for
-// disabled and absent-mode shapes this file owns.
+// The tests in this file pin the pure merge machinery of specs/038:
+// the engine (task T010: MergeReviewMatrix,
+// FR-005/FR-006/FR-010/FR-020), the atomic write (task T010:
+// writeReviewMatrixAtomically, FR-018), and the Result.Updated entry
+// renderer with its applyReviewMatrixMerge caller (task T012:
+// FR-007/FR-016/FR-020). They exercise that machinery directly — the
+// scaffold.Run wiring is task T011 and its own tests — so every test
+// here is green on delivery and stays green through the wiring. The
+// shared matrix fixtures live in scaffold_test.go (same package); the
+// ones below extend them for disabled and absent-mode shapes this
+// file owns.
 
 // matrixWithoutAdvisor is the smallest schema-valid v3 matrix (the
 // root's required keys only). The v3 schema does not require advisor,
@@ -1031,6 +1034,188 @@ func TestMergeReviewMatrix_AbsentModeAllDisabledStaysNoOp(t *testing.T) {
 	if len(result.SkippedSuperseded) != 0 {
 		t.Errorf("SkippedSuperseded = %v, want empty (an absent list cannot carry a superseder)", result.SkippedSuperseded)
 	}
+}
+
+// TestFormatReviewMatrixMergeEntry_RendersDeterministicClauseOrder
+// pins the Result.Updated entry renderer (specs/038
+// FR-007/FR-016/FR-020, task T012): the deployed path plus one
+// parenthesized clause group — added clauses first (agents sorted,
+// Unicode →), then skipped-superseded clauses, then skipped-disabled
+// clauses (each skip group sorted, ASCII ->), "; "-joined, empty
+// groups omitted. The pure-addition and addition-plus-superseded
+// cases assert the exact strings the FR-005 and FR-020 integration
+// tests pin; the disabled-skip and multi-agent cases pin the forms
+// FR-016's Phase 4 reporting tests (T044) will build on, including
+// the superseded-before-disabled group order.
+func TestFormatReviewMatrixMergeEntry_RendersDeterministicClauseOrder(t *testing.T) {
+	const rel = ".uf/review-matrix.yaml"
+	cases := []struct {
+		name string
+		res  *ReviewMatrixMergeResult
+		want string
+	}{
+		{
+			name: "pure addition matches the FR-005 pinned entry",
+			res: &ReviewMatrixMergeResult{
+				Added: map[string][]string{
+					"divisor-testing": {"code", "spec", "triage", "feedback"},
+				},
+			},
+			want: rel + " (added divisor-testing → [code spec triage feedback])",
+		},
+		{
+			name: "addition plus superseded skip matches the FR-020 pinned entry",
+			res: &ReviewMatrixMergeResult{
+				Added: map[string][]string{
+					"divisor-testing": {"triage", "feedback"},
+				},
+				SkippedSuperseded: map[string][]string{
+					"divisor-testing": {"code", "spec"},
+				},
+			},
+			want: rel + " (added divisor-testing → [triage feedback]; skipped superseded: divisor-testing -> [code spec])",
+		},
+		{
+			name: "addition plus disabled skip mirrors the FR-016 example form",
+			res: &ReviewMatrixMergeResult{
+				Added: map[string][]string{
+					"divisor-testing": {"spec", "triage", "feedback"},
+				},
+				SkippedDisabled: map[string][]string{
+					"divisor-testing": {"code"},
+				},
+			},
+			want: rel + " (added divisor-testing → [spec triage feedback]; skipped disabled: divisor-testing -> [code])",
+		},
+		{
+			name: "multi-agent entry orders added, superseded, then disabled clauses",
+			res: &ReviewMatrixMergeResult{
+				Added: map[string][]string{
+					"divisor-testing": {"code", "spec", "triage", "feedback"},
+					"divisor-sre":     {"code", "spec"},
+				},
+				SkippedSuperseded: map[string][]string{
+					"divisor-testing": {"triage"},
+				},
+				SkippedDisabled: map[string][]string{
+					"divisor-curator":   {"spec"},
+					"divisor-adversary": {"code"},
+				},
+			},
+			want: rel + " (added divisor-sre → [code spec]; added divisor-testing → [code spec triage feedback]" +
+				"; skipped superseded: divisor-testing -> [triage]" +
+				"; skipped disabled: divisor-adversary -> [code]; skipped disabled: divisor-curator -> [spec])",
+		},
+		{
+			name: "reviewer suppressed everywhere it was a candidate reports only its skip clause",
+			// Reachable Run shape: another reviewer's adoption makes the
+			// merge changed, while this reviewer — suppressed in every
+			// mode it was a candidate in — contributes no added clause,
+			// only the observable skip (FR-020's pure-skip contract).
+			res: &ReviewMatrixMergeResult{
+				Added: map[string][]string{
+					"divisor-sre": {"code"},
+				},
+				SkippedSuperseded: map[string][]string{
+					"divisor-testing": {"code", "spec", "triage", "feedback"},
+				},
+			},
+			want: rel + " (added divisor-sre → [code]; skipped superseded: divisor-testing -> [code spec triage feedback])",
+		},
+		{
+			name: "skip-only result still renders its clause",
+			// Formatter totality: the Run path always pairs a skip with
+			// someone's added clause (a changed merge always appends at
+			// least one reviewer), so this exact shape never reaches
+			// Result.Updated — but the renderer stays total over its
+			// input and never drops a suppression.
+			res: &ReviewMatrixMergeResult{
+				SkippedSuperseded: map[string][]string{
+					"divisor-testing": {"code", "spec"},
+				},
+			},
+			want: rel + " (skipped superseded: divisor-testing -> [code spec])",
+		},
+		{
+			name: "empty result renders the empty string",
+			res:  &ReviewMatrixMergeResult{},
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatReviewMatrixMergeEntry(rel, tc.res); got != tc.want {
+				t.Errorf("formatReviewMatrixMergeEntry(%q, %+v) = %q, want %q",
+					rel, tc.res, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestApplyReviewMatrixMerge_ReportsFormattedEntryAndSkipsUnchanged
+// pins the caller half of the T012 report contract (specs/038
+// FR-007): a changed merge appends formatReviewMatrixMergeEntry's
+// rendered entry — deployed path plus parenthesized merge detail —
+// to Result.Updated and writes the merged bytes, while an unchanged
+// merge never reaches the formatter at all: the matrix lands under
+// Result.Skipped with its bytes untouched and no Result.Updated
+// entry names it, so the formatter's empty-result return can never
+// surface as a bare or malformed entry.
+func TestApplyReviewMatrixMerge_ReportsFormattedEntryAndSkipsUnchanged(t *testing.T) {
+	const rel = ".uf/review-matrix.yaml"
+
+	t.Run("changed merge reports the formatted entry", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "review-matrix.yaml")
+		if err := os.WriteFile(outPath, []byte(matrixMissingTesting), 0o644); err != nil {
+			t.Fatalf("seed review matrix: %v", err)
+		}
+		result := &Result{}
+		if err := applyReviewMatrixMerge(outPath, rel, []byte(matrixMissingTesting), result); err != nil {
+			t.Fatalf("applyReviewMatrixMerge over a missing-reviewer matrix must succeed: %v", err)
+		}
+		want := rel + " (added divisor-testing → [code spec triage feedback])"
+		if !slices.Contains(result.Updated, want) {
+			t.Errorf("Result.Updated = %+v, want the formatted entry %q", result.Updated, want)
+		}
+		if slices.Contains(result.Skipped, rel) {
+			t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read review matrix after merge: %v", err)
+		}
+		if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("merged bytes must adopt divisor-testing in every mode:\ngot:\n%s\nwant:\n%s",
+				got, matrixMissingTestingMerged)
+		}
+	})
+
+	t.Run("unchanged merge never calls the formatter", func(t *testing.T) {
+		dir := t.TempDir()
+		outPath := filepath.Join(dir, "review-matrix.yaml")
+		if err := os.WriteFile(outPath, []byte(matrixMissingTestingMerged), 0o644); err != nil {
+			t.Fatalf("seed review matrix: %v", err)
+		}
+		result := &Result{}
+		if err := applyReviewMatrixMerge(outPath, rel, []byte(matrixMissingTestingMerged), result); err != nil {
+			t.Fatalf("applyReviewMatrixMerge over a complete matrix must succeed: %v", err)
+		}
+		if len(result.Updated) != 0 {
+			t.Errorf("an unchanged merge must leave Result.Updated empty, got %+v", result.Updated)
+		}
+		if !slices.Contains(result.Skipped, rel) {
+			t.Errorf("an unchanged merge must report the matrix under Result.Skipped, got %+v", result.Skipped)
+		}
+		got, err := os.ReadFile(outPath)
+		if err != nil {
+			t.Fatalf("read review matrix after merge: %v", err)
+		}
+		if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("an unchanged merge must leave the bytes untouched:\ngot:\n%s\nwant:\n%s",
+				got, matrixMissingTestingMerged)
+		}
+	})
 }
 
 // TestWriteReviewMatrixAtomically_ReplacesTargetAtomically pins the
