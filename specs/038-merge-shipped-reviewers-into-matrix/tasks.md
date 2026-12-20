@@ -30,9 +30,9 @@
 - [x] T004 Update `v3.schema.json` to add `disabled` property (`oneOf` flat `agentArray` vs per-mode `advisorModes` subset) and `disabledSpec` defs in `internal/scaffold/assets/uf/schemas/review-matrix/v3.schema.json`, mirroring the revision byte-identically to `schemas/review-matrix/v3.schema.json` and `.uf/schemas/review-matrix/v3.schema.json` (drift-enforced)
 - [x] T005 Create Go disabled helper that normalizes flat and per-mode forms into `(agent,mode)` pairs and exposes `IsDisabled(agent,mode)` in `internal/scaffold/review_matrix_disabled.go`
 - [x] T006 Update matrix validator to enforce `agentName` pattern `^divisor-[a-z0-9-]{1,63}$` and shipped-enrollment enum plus closed `oneOf` for disabled entries in `internal/schemas/validate.go`
-- [x] T007 [P] Add valid samples (flat list, per-mode map, empty flat/per-mode) and invalid samples (wrong type, unknown agent, mixed shape, duplicate entry, empty string, null entry, wrong case, overlong name, unknown mode key) under `schemas/review-matrix/samples/` and `.uf/schemas/review-matrix/samples/` (the embedded asset tree carries schemas only), cross-checking `specs/038-merge-shipped-reviewers-into-matrix/contracts/review-matrix-disabled.json`
+- [ ] T007 [P] Add valid samples (flat list, per-mode map, empty flat/per-mode) and invalid samples (wrong type, unknown agent, mixed shape, duplicate entry, empty string, null entry, wrong case, overlong name, overlong list — 33 entries, one past the maxItems-32 boundary of FR-002 — unknown mode key) under `schemas/review-matrix/samples/` and `.uf/schemas/review-matrix/samples/` (the embedded asset tree carries schemas only), cross-checking `specs/038-merge-shipped-reviewers-into-matrix/contracts/review-matrix-disabled.json`
 - [x] T008 [P] Create TypeScript disabled helper that normalizes `disabled` spec and exposes `isDisabledForMode(agent,mode)` in `.opencode/lib/review-matrix-disabled.ts`
-- [x] T009 [P] Add validator unit tests for disabled (valid flat/per-mode/empty + invalid wrong type/unknown/mixed/duplicate/empty-string/null/wrong-case/overlong-name/overlong-list, each error naming the offending entry) in `internal/schemas/validate_test.go`
+- [x] T009 [P] Add validator unit tests for disabled (valid flat/per-mode/empty + invalid wrong type/unknown/mixed/duplicate/empty-string/null/wrong-case/overlong-name/overlong-list — 33 entries, one past maxItems 32 — each error naming the offending entry) in `internal/schemas/validate_test.go`
 
 **Checkpoint**: Foundation ready — schema validates, both Go and TS helpers normalize disabled pairs
 
@@ -43,6 +43,8 @@
 **Goal**: Plain `uf init` merges every missing shipped review-capable persona into every `advisor[mode]` where it is not disabled and not superseded (FR-020)
 
 **Independent Test**: Seed a repo whose matrix predates `divisor-testing` (missing in one or more modes), run plain `uf init`, assert `divisor-testing` appears in every mode's advisor list and the file is reported under updated with the reviewer name; when already complete, matrix is unchanged; when a mode lists `divisor-gaze-testing`, `divisor-testing` is not added there (FR-020)
+
+**Execution order (TDD)**: The test tasks T015-T017, T050, and T042 are written first and verified failing before the merge implementation tasks T010-T014, T048, and T049 they pin; the checkbox order below groups implementation first, but execution writes the tests first
 
 ### Implementation for User Story 1
 
@@ -69,12 +71,14 @@
 
 **Independent Test**: Configure `disabled: [divisor-curator]` (flat) and `disabled: { code: [divisor-curator] }` (per-mode), run `uf init` (no re-add for suppressed modes) and dispatch (skip with reason `disabled` in normal and full, and over explicit `runs`)
 
+**Execution order (TDD)**: The test tasks T024-T026, T043, and T044 are written first and verified failing before the planner and validation tasks T018-T023 they pin; the checkbox order below groups implementation first, but execution writes the tests first
+
 ### Implementation for User Story 2
 
-- [ ] T018 [US2] Implement dispatch planner skip for any `(agent,mode)` disabled pair emitting `reason: disabled` in `.opencode/lib/review-dispatch-planner.ts` (or `.opencode/plugins/review-dispatch/index.ts` call path via `plan_review_dispatch`)
-- [ ] T019 [US2] Enforce disabled suppression in full mode (where full would otherwise include every matrix-listed reviewer) in `.opencode/lib/review-dispatch-planner.ts`
-- [ ] T020 [US2] Enforce disabled precedence over explicit `runs[mode][agent]` (explicit run suppressed with `disabled`) in `.opencode/lib/review-dispatch-planner.ts`
-- [ ] T021 [US2] Handle empty disabled (`[]` or `{mode: []}` or absent key) as no suppression for affected modes in `.opencode/lib/review-dispatch-planner.ts`
+- [ ] T018 [US2] Implement dispatch planner skip for any `(agent,mode)` disabled pair emitting `reason: disabled` in the review-dispatch call path — the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts` (the planner is not a `.opencode/lib/review-dispatch-planner.ts` module) — with its tests at `.opencode/test/review-dispatch-disabled.test.ts` (T024)
+- [ ] T019 [US2] Enforce disabled suppression in full mode (where full would otherwise include every matrix-listed reviewer) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
+- [ ] T020 [US2] Enforce disabled precedence over explicit `runs[mode][agent]` (explicit run suppressed with `disabled`) in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
+- [ ] T021 [US2] Handle empty disabled (`[]` or `{mode: []}` or absent key) as no suppression for affected modes in the `plan_review_dispatch` consumer in `.opencode/plugins/review-dispatch/index.ts`
 - [ ] T022 [US2] Ensure `uf init` merge respects disabled (flat global and per-mode) — missing-but-disabled reviewer is not re-added in `internal/scaffold/scaffold.go`
 - [ ] T023 [US2] Validate invalid disabled inputs rejected before merge/dispatch (unknown name, non-list type, mixed shape, duplicate, empty string, null entry, wrong case, overlong name/list) with errors naming the offending entry, in `internal/schemas/validate.go` and `.opencode/lib/review-matrix-disabled.ts`
 - [ ] T024 [P] [US2] Add dispatch planner tests for flat-disabled skip, per-mode scoping, full-mode suppression, and `runs`-override precedence in `.opencode/test/review-dispatch-disabled.test.ts`
@@ -93,12 +97,15 @@
 
 **Independent Test**: Seed a matrix missing `divisor-testing` without disabled entry, run `uf doctor` and confirm advisory naming reviewer+mode with suggestion to re-run `uf init` or disable; with `disabled: [divisor-testing]` no advisory; with `divisor-gaze-testing` listed in a mode, no advisory there (FR-020)
 
+**Execution order (TDD)**: The test tasks T030 and T053, plus the test legs of T051 and T045, are written first and verified failing before the check-implementation tasks T027-T029 they pin; the checkbox order below groups implementation first, but execution writes the tests first
+
 - [ ] T027 [US3] Implement doctor check that loads shipped enrollment and parsed matrix (schema-validated disabled) and for each `(shippedReviewer,mode)` where `advisor[mode]` lacks agent and `disabled` lacks pair, emits advisory in `internal/doctor/checks.go`
 - [ ] T028 [US3] Suppress advisory when reviewer present in `disabled` for that mode (flat and per-mode branches) in `internal/doctor/checks.go`
 - [ ] T029 [US3] Format advisory payload: reviewer, mode, message suggesting `re-run 'uf init' or add to disabled[mode]` in `internal/doctor/checks.go` (and JSON output in `internal/doctor/format.go` if rendering separate)
 - [ ] T030 [US3] Add doctor tests (advisory emitted for missing-not-disabled, suppressed when disabled, multi-mode coverage, no advisory when already listed) in `internal/doctor/doctor_test.go`
 - [ ] T051 [US3] Apply superseding pairs in doctor: no missing-reviewer advisory for a superseded reviewer in a mode whose advisor list contains its superseder, while modes without the superseder still receive the advisory, with tests (FR-011/FR-020) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
 - [ ] T045 [US3] Implement the doctor warning advisory for a disabled security-class reviewer (any persona whose `scopes` in `reviewer-capabilities.yaml` includes `security`), emitted even though the missing-reviewer advisory is suppressed, with tests (FR-017) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
+- [ ] T053 [US3] Add the doctor invalid-disabled branch test: when the loaded matrix's `disabled` fails schema validation, doctor emits an advisory carrying the validation error and naming the offending entry, does not crash, and stands in for the missing-reviewer check on that run (FR-011 second sentence), in `internal/doctor/doctor_test.go`
 
 **Checkpoint**: US3 independently testable — stale missing-but-not-disabled state surfaced without manual release-note comparison
 
@@ -131,6 +138,7 @@
 - [ ] T040 Verify zero-waste and no orphaned specs — all new files mapped to FRs, no empty contract artifacts in `specs/038-merge-shipped-reviewers-into-matrix/contracts/` and `specs/038-merge-shipped-reviewers-into-matrix/tasks.md`
 - [ ] T041 Ensure file perms 0o644/0o755 and performance budgets (`uf init` <500ms, doctor <2s, no new network I/O) preserved in `internal/scaffold/scaffold.go` and `internal/doctor/checks.go`
 - [ ] T046 Verify the disabled seam across DE-007's three layers — registration surface (schema `disabled` def, Go `IsDisabled`, TS `isDisabledForMode`, planner skip reason, doctor advisory, superseding-pair list consulted by merge and doctor), documented output shape (plan entries + summary counts, init updated/skipped-disabled/skipped-superseded lines, doctor payload), and write→read round-trips (init writes a matrix with `disabled`; dispatch and doctor read it back and honor it; init and doctor honor superseding pairs against a mode listing `divisor-gaze-testing`; dispatch still runs both pair members when the matrix lists both, FR-020's membership-driven exclusion) in `internal/scaffold/scaffold_test.go`, `.opencode/test/review-dispatch-disabled.test.ts`, and `internal/doctor/doctor_test.go`
+- [ ] T052 Add the review-mode parity test asserting the four-mode enumeration stays identical across its three language-local definitions — `ReviewModes` in `internal/scaffold/review_matrix_disabled.go`, `REVIEW_MODES` in `.opencode/lib/review-matrix-disabled.ts`, and `reviewMatrixModeOrder` in `internal/schemas/validate.go` — reading the sibling definition files per the TC-007 drift-detection precedent, failing closed and naming the divergent site, in `internal/schemas/validate_test.go`
 - [ ] T047 Record DE-004 deltas: before/after line and token counts for the instruction-adjacent text changes (template advisor comment, empty `disabled` block, schema README, `scaffold.go` comment) in the PR description, referencing `internal/scaffold/assets/uf/review-matrix.yaml`, `schemas/review-matrix/README.md`, and `internal/scaffold/scaffold.go`
 
 ---
@@ -230,6 +238,7 @@ With multiple developers:
 - [Story] label maps task to specific user story for traceability (P1 → P1 → P2 → P3)
 - Each user story independently completable and testable per spec acceptance scenarios
 - Verify tests fail before implementing (especially T009, T015, T024, T042)
+- Execution order within each user story is test-first, per the per-phase Execution order notes: T015-T017/T050/T042 before the T010-T014/T048/T049 merge code, T024-T026/T043/T044 before T018-T023, and T030/T053 (plus the T051/T045 test legs) before T027-T029 — the checkbox grouping lists implementation first, but the tests are written first and verified failing
 - Commit after each task or logical group; never use `git add -A` on feature branches
 - Stop at any checkpoint to validate story independently per quickstart.md
 - Avoid: vague tasks, same-file [P] conflicts, cross-story dependencies that break independence
