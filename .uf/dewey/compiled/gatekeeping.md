@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:40:24Z
+compiled_at: 2026-12-20T20:23:46Z
 compiled_by: dewey-distill-auto
 sources:
   - governance-20261014T123131-jay-flowers
@@ -54,6 +54,7 @@ sources:
   - review-dispatch-20261025T200956-jay-flowers
   - review-process-20261107T162457-jay-flowers
   - spec-governance-20261105T151807-jay-flowers
+  - determinism-20261116T071222-jay-flowers
 topic: gatekeeping
 synthesis_model: gpt-6.2-sol
 ---
@@ -189,6 +190,11 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
 - Trace the provenance of values supplied to a tool’s allowlist, skip flag, or force flag, and compare the call template against both nearby guard prose and the tool schema. [instruction-quality-20261207T034709-jay-flowers]
   In PR 1402, `/uf.review-pr` passed `automation_allowlist: [<prior_review.author.login>]` to `resolve_accepted_review_threads`; because the prior review was the current user’s own, the template classified that human as automation and made the RTH-FR-004 consent gate unreachable for the threads the step handled. [instruction-quality-20261207T034709-jay-flowers]
   Quote both sides of that contradiction and classify it IQ-10 HIGH even if a separate ownership check limits the impact. [instruction-quality-20261207T034709-jay-flowers]
+- The shipped DE-split precedent for human-authorization gates is SYNTH-001..006 in `synthetic-compaction-continue-prompt-rec`: the write tool generates a UUID v4 `decision_id` and stamps `recorded_at`, using a strict Zod contract that rejects caller-supplied stamps. [determinism-20261116T071222-jay-flowers]
+  The checkpoint validates the reference shape before reading any record, resolves the reference against the persisted append-only record and fails closed, and overwrites any same-name caller-supplied data key with the machinery stamp to prevent spoofed provenance. [determinism-20261116T071222-jay-flowers]
+  The pure function `isEscalatedAdvisorySpecVerdict` maps APPROVE WITH ADVISORIES to an escalated relay hold rather than leaving that decision to agent judgment. [determinism-20261116T071222-jay-flowers]
+  Instruction prose keeps only the recovery judgment: recognize `missing_human_decision`, `undeclared_step`, or `escalated_advisory_unrelayed`, stop, and obtain a real human decision; a Go contract test pins this wording in both canonical and scaffold-mirror copies. [determinism-20261116T071222-jay-flowers]
+  In-session `record_human_decision` and the orchestrator-relay envelope persisted at delegation spawn time serialize through one shared append store so authorization cannot drift between plugins. [determinism-20261116T071222-jay-flowers]
 
 ## Gate Verification and Test Coverage
 
