@@ -15,9 +15,9 @@
 
 **Purpose**: Verify prerequisites and inventory the matrix, scaffold, and shipped-reviewer artifacts
 
-- [ ] T001 Verify prerequisites via `.specify/scripts/bash/check-prerequisites.sh --json` and confirm FEATURE_DIR at `specs/038-merge-shipped-reviewers-into-matrix/`
-- [ ] T002 Inventory existing matrix artifacts: read `internal/scaffold/assets/uf/review-matrix.yaml`, `internal/scaffold/assets/uf/schemas/review-matrix/v3.schema.json`, and `internal/scaffold/scaffold.go` lines 780-810
-- [ ] T003 Confirm shipped reviewer source of truth at `.opencode/lib/reviewer-manifest.ts` and `internal/scaffold/assets/uf/reviewer-capabilities.yaml` (review-capable filter, FR-010)
+- [x] T001 Verify prerequisites via `.specify/scripts/bash/check-prerequisites.sh --json` and confirm FEATURE_DIR at `specs/038-merge-shipped-reviewers-into-matrix/`
+- [x] T002 Inventory existing matrix artifacts: read `internal/scaffold/assets/uf/review-matrix.yaml`, `internal/scaffold/assets/uf/schemas/review-matrix/v3.schema.json`, and `internal/scaffold/scaffold.go` lines 780-810
+- [x] T003 Confirm shipped reviewer source of truth at `.opencode/lib/reviewer-manifest.ts` and `internal/scaffold/assets/uf/reviewer-capabilities.yaml` (review-capable filter, FR-010)
 
 ---
 
@@ -27,7 +27,7 @@
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T004 Update `v3.schema.json` to add `disabled` property (`oneOf` flat `agentArray` vs per-mode `advisorModes` subset) and `disabledSpec` defs in `internal/scaffold/assets/uf/schemas/review-matrix/v3.schema.json`, mirroring the revision byte-identically to `schemas/review-matrix/v3.schema.json` and `.uf/schemas/review-matrix/v3.schema.json` (drift-enforced)
+- [x] T004 Update `v3.schema.json` to add `disabled` property (`oneOf` flat `agentArray` vs per-mode `advisorModes` subset) and `disabledSpec` defs in `internal/scaffold/assets/uf/schemas/review-matrix/v3.schema.json`, mirroring the revision byte-identically to `schemas/review-matrix/v3.schema.json` and `.uf/schemas/review-matrix/v3.schema.json` (drift-enforced)
 - [ ] T005 Create Go disabled helper that normalizes flat and per-mode forms into `(agent,mode)` pairs and exposes `IsDisabled(agent,mode)` in `internal/scaffold/review_matrix_disabled.go`
 - [ ] T006 Update matrix validator to enforce `agentName` pattern `^divisor-[a-z0-9-]{1,63}$` and shipped-enrollment enum plus closed `oneOf` for disabled entries in `internal/schemas/validate.go`
 - [ ] T007 [P] Add valid samples (flat list, per-mode map, empty flat/per-mode) and invalid samples (wrong type, unknown agent, mixed shape, duplicate entry, empty string, null entry, wrong case, overlong name, unknown mode key) under `schemas/review-matrix/samples/` and `.uf/schemas/review-matrix/samples/` (the embedded asset tree carries schemas only), cross-checking `specs/038-merge-shipped-reviewers-into-matrix/contracts/review-matrix-disabled.json`
