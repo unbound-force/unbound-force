@@ -60,8 +60,16 @@ export type YamlParser = (text: string) => unknown
  * parseReviewerManifest throws. That guard protects manifest-file
  * integrity only — matrix membership is the planner's concern and is
  * never consulted here.
+ *
+ * Exported so the parity test (reviewer-manifest.test.ts,
+ * specs/038 FR-010/T014) can pin this table byte-for-byte against the
+ * canonical manifest asset (internal/scaffold/assets/uf/
+ * reviewer-capabilities.yaml) that the Go merge enrolls against —
+ * without the export, the pin could observe the guard's behavior
+ * (every entry present and matching) but never its completeness, so a
+ * stray extra entry would drift silently.
  */
-const KNOWN_REVIEWERS: Readonly<Record<string, Omit<Reviewer, "agent">>> = {
+export const KNOWN_REVIEWERS: Readonly<Record<string, Omit<Reviewer, "agent">>> = {
   "divisor-adversary": {
     capability: "review",
     scopes: ["security", "dependencies", "standard"],
