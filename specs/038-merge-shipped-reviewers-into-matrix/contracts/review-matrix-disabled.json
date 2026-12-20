@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract:review-matrix-disabled",
+  "description": "Contract for disabled field — flat list OR per-mode map, closed, agentName pattern",
+  "oneOf": [
+    {
+      "title": "FlatDisabled",
+      "type": "array",
+      "items": { "$ref": "https://github.com/unbound-force/unbound-force/schemas/review-matrix/v3.schema.json#/$defs/agentName" },
+      "maxItems": 32,
+      "uniqueItems": true
+    },
+    {
+      "title": "PerModeDisabled",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "code": { "$ref": "https://github.com/unbound-force/unbound-force/schemas/review-matrix/v3.schema.json#/$defs/agentArray" },
+        "spec": { "$ref": "https://github.com/unbound-force/unbound-force/schemas/review-matrix/v3.schema.json#/$defs/agentArray" },
+        "triage": { "$ref": "https://github.com/unbound-force/unbound-force/schemas/review-matrix/v3.schema.json#/$defs/agentArray" },
+        "feedback": { "$ref": "https://github.com/unbound-force/unbound-force/schemas/review-matrix/v3.schema.json#/$defs/agentArray" }
+      }
+    }
+  ],
+  "examples": {
+    "flat": ["divisor-curator"],
+    "perMode": { "code": ["divisor-curator"], "triage": [] },
+    "emptyFlat": [],
+    "emptyPerMode": { "code": [] }
+  },
+  "invalid": [
+    { "reason": "wrong type", "value": { "code": "not-a-list" } },
+    { "reason": "unknown agent pattern", "value": ["not-a-divisor"] },
+    { "reason": "mixed shape at wrong level", "value": ["divisor-curator", { "code": ["divisor-curator"] }] },
+    { "reason": "unknown mode key", "value": { "codez": ["divisor-curator"] } },
+    { "reason": "duplicate entries", "value": ["divisor-curator", "divisor-curator"] },
+    { "reason": "empty string entry", "value": [""] },
+    { "reason": "null entry", "value": [null] },
+    { "reason": "wrong-case name", "value": ["Divisor-Curator"] },
+    { "reason": "overlong name", "value": ["divisor-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"] }
+  ]
+}
