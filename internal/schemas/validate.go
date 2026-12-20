@@ -75,13 +75,14 @@ var reviewMatrixModeOrder = []string{"code", "spec", "triage", "feedback"}
 
 // reviewerCapabilitiesManifest mirrors the fields of the shipped
 // reviewer-capabilities manifest (internal/scaffold/assets/uf/
-// reviewer-capabilities.yaml) that the disabled-enrollment check
-// consumes. The manifest's own JSON Schema validation stays with its
-// test suite (reviewer_capabilities_test.go); decoding here is strict
-// and the version is pinned to the constant that schema declares, so a
-// manifest this validator cannot fully understand fails closed instead
-// of producing an empty shipped set that would reject every disabled
-// entry.
+// reviewer-capabilities.yaml) that the disabled-enrollment check and
+// the security-class derivation consume. The manifest's own JSON
+// Schema validation stays with its test suite
+// (reviewer_capabilities_test.go); decoding here is strict and the
+// version is pinned to the constant that schema declares, so a
+// manifest this validator cannot fully understand fails closed
+// instead of producing an empty shipped set that would reject every
+// disabled entry.
 type reviewerCapabilitiesManifest struct {
 	Version   int                       `yaml:"version"`
 	Reviewers []reviewerCapabilityEntry `yaml:"reviewers"`
@@ -140,27 +141,48 @@ func ValidateReviewMatrix(schemaData, matrixData, capabilitiesData []byte) error
 		return err
 	}
 
-	shipped, err := shippedReviewers(capabilitiesData)
+	shipped, err := ShippedReviewers(capabilitiesData)
 	if err != nil {
 		return err
 	}
 	return validateDisabledEnrollment(matrix, shipped)
 }
 
-// shippedReviewers decodes a reviewer-capabilities manifest and returns
-// the set of currently shipped review-capable persona names: the agents
-// whose entries carry capability "review". Content-capability personas
-// and absent agents never enter the set, so they never count as valid
-// disabled entries (specs/038 FR-010).
-func shippedReviewers(capabilitiesData []byte) (map[string]bool, error) {
+// decodeReviewerCapabilities strictly decodes a reviewer-capabilities
+// manifest: unknown fields and a version other than the one the decode
+// structs understand are hard errors, so a manifest this package
+// cannot fully understand fails closed instead of decoding to an
+// enrollment that would silently vacate every check built on it.
+// ShippedReviewers and SecurityClassReviewers share this decode so the
+// shipped set and the security class always derive from the same bytes
+// with the same strictness.
+func decodeReviewerCapabilities(capabilitiesData []byte) (reviewerCapabilitiesManifest, error) {
 	var manifest reviewerCapabilitiesManifest
 	decoder := yaml.NewDecoder(bytes.NewReader(capabilitiesData))
 	decoder.KnownFields(true)
 	if err := decoder.Decode(&manifest); err != nil {
-		return nil, fmt.Errorf("parse reviewer capabilities: %w", err)
+		return manifest, fmt.Errorf("parse reviewer capabilities: %w", err)
 	}
 	if manifest.Version != 1 {
-		return nil, fmt.Errorf("unsupported reviewer capabilities version: %d", manifest.Version)
+		return manifest, fmt.Errorf("unsupported reviewer capabilities version: %d", manifest.Version)
+	}
+	return manifest, nil
+}
+
+// ShippedReviewers decodes a reviewer-capabilities manifest and returns
+// the set of currently shipped review-capable persona names: the agents
+// whose entries carry capability "review". Content-capability personas
+// and absent agents never enter the set, so they never count as valid
+// disabled entries (specs/038 FR-010).
+//
+// Consumers enroll against this one set (specs/038 FR-002, FR-010,
+// FR-020): the disabled-enrollment pass of ValidateReviewMatrix, the
+// uf init reviewer merge's candidate selection and superseding-pair
+// validation (internal/scaffold), and the uf doctor enrollment check.
+func ShippedReviewers(capabilitiesData []byte) (map[string]bool, error) {
+	manifest, err := decodeReviewerCapabilities(capabilitiesData)
+	if err != nil {
+		return nil, err
 	}
 
 	shipped := make(map[string]bool, len(manifest.Reviewers))
@@ -173,6 +195,41 @@ func shippedReviewers(capabilitiesData []byte) (map[string]bool, error) {
 		return nil, errors.New("reviewer capabilities manifest declares no review-capable reviewers")
 	}
 	return shipped, nil
+}
+
+// SecurityClassReviewers decodes a reviewer-capabilities manifest and
+// returns the set of shipped persona names whose scopes list includes
+// "security" (specs/038 FR-017's definition — currently
+// divisor-adversary and divisor-sre). The class is derived from the
+// manifest field, never hard-coded, so a future security-scoped
+// reviewer is covered without a spec change. Consumers: uf doctor's
+// disabled-security-reviewer warning (FR-017) and the superseding-pair
+// well-formedness validation in internal/scaffold, which must refuse a
+// pair naming a security-class reviewer as its superseded member
+// (FR-020). Like ShippedReviewers, this fails closed: an undecodable
+// manifest surfaces its error, and a manifest that declares no
+// security-scoped persona is an error rather than an empty set,
+// because every check built on the class would silently vanish
+// behind an empty result.
+func SecurityClassReviewers(capabilitiesData []byte) (map[string]bool, error) {
+	manifest, err := decodeReviewerCapabilities(capabilitiesData)
+	if err != nil {
+		return nil, err
+	}
+
+	security := make(map[string]bool, len(manifest.Reviewers))
+	for _, entry := range manifest.Reviewers {
+		for _, scope := range entry.Scopes {
+			if scope == "security" {
+				security[entry.Agent] = true
+				break
+			}
+		}
+	}
+	if len(security) == 0 {
+		return nil, errors.New("reviewer capabilities manifest declares no security-class reviewers")
+	}
+	return security, nil
 }
 
 // validateDisabledEnrollment checks that every disabled entry in the
