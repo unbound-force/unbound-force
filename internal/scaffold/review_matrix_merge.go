@@ -1,0 +1,431 @@
+package scaffold
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/unbound-force/unbound-force/internal/schemas"
+)
+
+// reviewMatrixSchemaAsset is the embedded path of the canonical review
+// matrix v3 JSON Schema the merge validates against (AP-004: embedded
+// assets, never the runtime filesystem).
+const reviewMatrixSchemaAsset = "uf/schemas/review-matrix/v3.schema.json"
+
+// reviewerCapabilitiesAsset is the embedded path of the canonical
+// reviewer-capabilities manifest the merge enrolls its candidates
+// against (specs/038 FR-010, AP-004).
+const reviewerCapabilitiesAsset = "uf/reviewer-capabilities.yaml"
+
+// ReviewMatrixMergeResult reports the outcome of one review matrix
+// merge pass (specs/038 FR-005/FR-006/FR-016/FR-020). The three
+// reporting maps are never nil; each maps a merge-candidate agent name
+// to the dispatch modes where that candidate's outcome applied, with
+// every mode list ordered as ReviewModes returns them (code, spec,
+// triage, feedback). A mode appears in exactly one outcome per
+// candidate: a candidate already listed in a mode's advisor list is
+// not reported at all, while a candidate both disabled and
+// superseder-suppressed in one mode appears in both skip maps for that
+// mode — the two suppression conditions are independent (specs/038
+// FR-005 edge case) and neither may be silent.
+type ReviewMatrixMergeResult struct {
+	// Merged holds the merged matrix bytes. When Changed is false it is
+	// exactly the bytes passed to MergeReviewMatrix (the same slice,
+	// never re-encoded), so a no-op merge leaves every file — canonical
+	// or hand-edited — byte-identical. When Changed is true it holds the
+	// re-encoded document, which for canonical-style (template-derived,
+	// 2-space) files differs from the input only by the appended advisor
+	// lines and the materialized advisor blocks those appends demanded.
+	Merged []byte
+	// Changed reports whether at least one advisor entry was appended.
+	// Skip reports do not set it: a merge that only suppressed
+	// candidates changes nothing on disk.
+	Changed bool
+	// Added maps each appended candidate to the modes where it was
+	// appended, in ReviewModes order.
+	Added map[string][]string
+	// SkippedDisabled maps each candidate suppressed by the disabled key
+	// to the modes where it was suppressed, in ReviewModes order.
+	SkippedDisabled map[string][]string
+	// SkippedSuperseded maps each candidate suppressed by a listed
+	// superseding reviewer to the modes where it was suppressed, in
+	// ReviewModes order.
+	SkippedSuperseded map[string][]string
+}
+
+// MergeReviewMatrix computes the uf init reviewer merge (specs/038
+// FR-005, FR-006, FR-010, FR-020; task T010) over existing review
+// matrix bytes and returns the merged bytes plus the reporting maps.
+// It is pure: no filesystem reads or writes, no globals — the embedded
+// schema and capabilities assets are the only inputs beyond existing.
+// The Run-path wiring (task T011) calls it and owns the atomic write
+// via writeReviewMatrixAtomically.
+//
+// Validation first, fail-closed (FR-002): existing is validated against
+// the embedded v3 schema plus the shipped-enrollment pass
+// (schemas.ValidateReviewMatrix) before any merge work; on failure the
+// wrapped error is returned and no merged bytes are produced. A
+// malformed disabled entry therefore never reaches the merge.
+//
+// Candidates are the currently shipped review-capable personas
+// (schemas.ShippedReviewers over the embedded manifest — FR-010);
+// custom and retired agents are never candidates. For each candidate ×
+// dispatch mode (ReviewModes), the FR-005 conditions decide the
+// outcome: a candidate already listed in advisor[mode] is left alone
+// and unreported; a candidate disabled for that mode (flat or per-mode
+// shape, via DisabledSet) is reported under SkippedDisabled; a
+// candidate whose superseder (SupersedersOf) is listed in that mode is
+// reported under SkippedSuperseded; otherwise the candidate is appended
+// to the END of that mode's advisor sequence — materializing the
+// sequence when it does not exist yet (see below) — and reported under
+// Added. Candidates are evaluated in sorted name order and modes in
+// ReviewModes order, so appends and reports are deterministic.
+//
+// Comment-aware editing (FR-006): existing is parsed with
+// gopkg.in/yaml.v3 into a Node tree, appends are scalar nodes added to
+// each mode sequence's Content, and the tree is re-encoded with
+// SetIndent(2). Chosen over a full remarshal (drops comments and
+// reorders keys) and over goccy/go-yaml's comment-aware path because
+// the yaml.v3 Node round-trip is a verified byte fixed-point on the
+// canonical fixtures — TestMergeReviewMatrix_AdoptsMissingReviewerInEveryMode
+// and TestMergeReviewMatrix_CompleteMatricesRoundTripUnchanged pin it —
+// and yaml.v3 is the parser the schema validation pass already uses.
+// Every other node — profiles, defaults, always, runs,
+// risk_augmentation, limits, custom agents, and inline comments
+// (HeadComment/LineComment/FootComment ride on the nodes) — survives
+// verbatim. When zero appends happen the input bytes are returned
+// untouched (no re-encode), so the no-op contract holds for files of
+// any indentation style; when appends do happen, user files written
+// with non-canonical indentation may re-indent on encode — semantic
+// preservation is the contract there, while byte-stability beyond the
+// appended advisor lines — and the materialized advisor blocks those
+// appends demanded — is the contract for canonical-style files.
+//
+// Absent advisor structure is materialized, never silently skipped.
+// The spec's state machine (data-model transition 2) appends a
+// candidate whenever `advisor[mode] ∌ agent && disabled ∌
+// (agent,mode) && no superseder ∈ advisor[mode]` — and for a mode
+// with no advisor list the first condition is vacuously true, so the
+// reviewer MUST be appended, which requires creating the list (FR-005;
+// FR-008 counts a missing reviewer as a candidate to add). The v3
+// schema makes `advisor` and every mode key optional, so an absent
+// list is a schema-valid state a user may hold; leaving it untouched
+// would strand that user in the loop uf doctor's FR-011 advisory
+// prescribes — "re-run 'uf init' or add to disabled[mode]" — because
+// the advised init could never fulfill its half. FR-006's
+// "only append missing advisor entries" governs EXISTING fields;
+// creating the containing list when a mode key (or the whole advisor
+// block) is absent is the infrastructure that append requires. The
+// user's escape hatch for keeping a reviewer out of a mode stays
+// `disabled`. Materialization happens only when at least one candidate
+// qualifies for that mode: a mode whose every candidate is suppressed
+// stays absent, and a merge with zero appends anywhere still returns
+// the input bytes untouched. A materialized mode key goes at the END
+// of the advisor mapping's keys, and a materialized advisor block at
+// the END of the top-level mapping — the position where yaml.v3
+// round-trips stably, because appending to mapping Content is the
+// same in-place operation the sequence appends perform (no existing
+// node moves, is restyled, or loses comments) and the emitted block
+// re-parses identically on the next merge, keeping
+// merge(merge(x)) == merge(x).
+func MergeReviewMatrix(existing []byte) (*ReviewMatrixMergeResult, error) {
+	schemaData, err := assetContent(reviewMatrixSchemaAsset)
+	if err != nil {
+		return nil, fmt.Errorf("read embedded review matrix schema: %w", err)
+	}
+	capabilitiesData, err := assetContent(reviewerCapabilitiesAsset)
+	if err != nil {
+		return nil, fmt.Errorf("read embedded reviewer capabilities: %w", err)
+	}
+	if err := schemas.ValidateReviewMatrix(schemaData, existing, capabilitiesData); err != nil {
+		return nil, fmt.Errorf("validate review matrix: %w", err)
+	}
+
+	candidates, err := schemas.ShippedReviewers(capabilitiesData)
+	if err != nil {
+		return nil, fmt.Errorf("derive shipped reviewers: %w", err)
+	}
+	// ShippedReviewers returns a map; sorting its keys makes the
+	// candidate order — and therefore the append order within a mode —
+	// deterministic regardless of Go map iteration order.
+	candidateNames := make([]string, 0, len(candidates))
+	for name := range candidates {
+		candidateNames = append(candidateNames, name)
+	}
+	slices.Sort(candidateNames)
+
+	var doc yaml.Node
+	if err := yaml.Unmarshal(existing, &doc); err != nil {
+		return nil, fmt.Errorf("parse review matrix YAML: %w", err)
+	}
+
+	result := &ReviewMatrixMergeResult{
+		Merged:            existing,
+		Added:             map[string][]string{},
+		SkippedDisabled:   map[string][]string{},
+		SkippedSuperseded: map[string][]string{},
+	}
+
+	// The document content is the root mapping; validation guarantees
+	// an object document, so a contentless or non-mapping root degrades
+	// to a no-op result rather than a panic — materialization only
+	// ever writes into a real mapping.
+	var root *yaml.Node
+	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
+		root = doc.Content[0]
+	}
+	if root == nil || root.Kind != yaml.MappingNode {
+		return result, nil
+	}
+
+	var disabledSpec any
+	if disabledNode := mappingValueForKey(root, "disabled"); disabledNode != nil {
+		if err := disabledNode.Decode(&disabledSpec); err != nil {
+			return nil, fmt.Errorf("decode review matrix disabled entries: %w", err)
+		}
+	}
+	// NewDisabledSet normalizes both schema-validated shapes (flat list
+	// and per-mode map); validation has already rejected malformed
+	// values, so this only needs the not-disabled lookup (FR-005
+	// condition 2).
+	disabled := NewDisabledSet(disabledSpec)
+
+	advisorNode := mappingValueForKey(root, "advisor")
+	if advisorNode != nil && advisorNode.Kind != yaml.MappingNode {
+		// Post-validation the advisor block is a mapping; any other
+		// shape is unreachable through the schema gate, and there is
+		// nothing to merge into — degrade to a no-op rather than
+		// inventing structure around a shape the merge does not
+		// understand.
+		return result, nil
+	}
+
+	appends := 0
+	for _, mode := range ReviewModes() {
+		modeSeq := mappingValueForKey(advisorNode, mode)
+		if modeSeq != nil && modeSeq.Kind != yaml.SequenceNode {
+			// Present but not a sequence (also unreachable
+			// post-validation): never touch a shape the merge does not
+			// understand.
+			continue
+		}
+		members := sequenceMemberSet(modeSeq)
+		// qualifying collects the candidates an ABSENT mode list must
+		// gain; existing sequences are appended in place below.
+		var qualifying []string
+		for _, candidate := range candidateNames {
+			// Present → not reported at all (FR-005 condition 1). For
+			// an absent list the member set is empty, so every
+			// candidate is absent — the data model's vacuous case.
+			if members[candidate] {
+				continue
+			}
+			suppressed := false
+			// Disabled → observable skip (FR-005 condition 2, FR-016).
+			if disabled.IsDisabled(candidate, mode) {
+				result.SkippedDisabled[candidate] = append(result.SkippedDisabled[candidate], mode)
+				suppressed = true
+			}
+			// Superseder listed → observable skip (FR-005 condition 3,
+			// FR-020). Independent of disabled: both may hold for one
+			// (candidate, mode) and both are reported. An absent list
+			// cannot carry listings, so this never fires there — the
+			// evaluation stays uniform across existing and absent
+			// modes.
+			if supersederListed(members, SupersedersOf(candidate)) {
+				result.SkippedSuperseded[candidate] = append(result.SkippedSuperseded[candidate], mode)
+				suppressed = true
+			}
+			if suppressed {
+				continue
+			}
+			if modeSeq != nil {
+				// Append at the END of the mode's existing advisor
+				// sequence (FR-005) as a plain scalar; the encoder
+				// places it at the sequence's indentation.
+				modeSeq.Content = append(modeSeq.Content, &yaml.Node{
+					Kind:  yaml.ScalarNode,
+					Tag:   "!!str",
+					Value: candidate,
+				})
+			} else {
+				qualifying = append(qualifying, candidate)
+			}
+			result.Added[candidate] = append(result.Added[candidate], mode)
+			appends++
+		}
+		// Materialize the absent mode list, but only when at least one
+		// candidate qualified for it (FR-005's vacuous absent-list
+		// condition, FR-008's missing ⇒ candidate posture, and the
+		// doctor-advice loop it prevents — see the doc comment). A
+		// mode whose every candidate was suppressed stays absent, so
+		// the zero-append no-op contract below still holds.
+		if modeSeq == nil && len(qualifying) > 0 {
+			if advisorNode == nil {
+				advisorNode = materializedAdvisorMapping(root)
+			}
+			appendMaterializedModeList(advisorNode, mode, qualifying)
+		}
+	}
+
+	if appends == 0 {
+		// Nothing appended: return the input bytes untouched — no
+		// re-encode, so the no-op contract holds for any indentation
+		// style, not just canonical files.
+		return result, nil
+	}
+
+	var buf bytes.Buffer
+	encoder := yaml.NewEncoder(&buf)
+	// The canonical matrix style is 2-space indentation; the round-trip
+	// is a byte fixed-point at this indent (pinned by the adoption
+	// tests), so canonical files change only by the appended lines.
+	encoder.SetIndent(2)
+	if err := encoder.Encode(&doc); err != nil {
+		return nil, fmt.Errorf("encode merged review matrix: %w", err)
+	}
+	if err := encoder.Close(); err != nil {
+		return nil, fmt.Errorf("finalize merged review matrix encoding: %w", err)
+	}
+	result.Merged = buf.Bytes()
+	result.Changed = true
+	return result, nil
+}
+
+// writeReviewMatrixAtomically writes data to path through a temp file
+// plus rename (specs/038 FR-018; task T010): the temp file is created
+// in the target's own directory — rename is only atomic within one
+// filesystem — written, synced, set to 0o644 (SC-005; os.CreateTemp
+// creates 0o600), and renamed over the target. On any failure the temp
+// file is removed and the target keeps its prior bytes byte-identical;
+// the returned error names the target path. The sync before the rename
+// keeps a post-rename process death from surfacing partially written
+// content.
+func writeReviewMatrixAtomically(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".*.review-matrix.tmp")
+	if err != nil {
+		return fmt.Errorf("write review matrix %s: create temp file: %w", path, err)
+	}
+	tmpPath := tmp.Name()
+
+	// fail discards the temp file and wraps err with the failing step
+	// and the target path. It is never invoked after a successful
+	// rename — the temp file has become the target.
+	fail := func(step string, err error) error {
+		_ = tmp.Close() // best-effort; the primary error is what matters
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write review matrix %s: %s: %w", path, step, err)
+	}
+
+	if _, err := tmp.Write(data); err != nil {
+		return fail("write temp file", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fail("sync temp file", err)
+	}
+	if err := tmp.Chmod(0o644); err != nil {
+		return fail("set temp file permissions", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write review matrix %s: close temp file: %w", path, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write review matrix %s: replace existing file: %w", path, err)
+	}
+	return nil
+}
+
+// mappingValueForKey returns the value node paired with key in a
+// mapping node, or nil when node is nil, is not a mapping, or lacks
+// the key. Post-validation the review matrix's relevant values are
+// mappings and sequences; the nil returns signal absent structure,
+// which the merge materializes only when a qualifying append demands
+// it (see MergeReviewMatrix).
+func mappingValueForKey(node *yaml.Node, key string) *yaml.Node {
+	if node == nil || node.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		if node.Content[i].Value == key {
+			return node.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// materializedAdvisorMapping appends a fresh advisor mapping block to
+// the END of the top-level root mapping and returns the new mapping
+// node. End-of-mapping is the placement that round-trips stably:
+// appending key/value nodes to existing Content is the same in-place
+// operation the sequence appends perform — no existing node moves, is
+// restyled, or loses its comments — and the SetIndent(2) encoder emits
+// keys in Content order, so the block lands after the last top-level
+// key and re-parses identically on the next merge (idempotence).
+// Splicing the block in anywhere earlier would relocate existing
+// content for no benefit.
+func materializedAdvisorMapping(root *yaml.Node) *yaml.Node {
+	advisorNode := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	root.Content = append(root.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "advisor"},
+		advisorNode)
+	return advisorNode
+}
+
+// appendMaterializedModeList appends a mode key and a fresh sequence
+// carrying qualifying — the candidates that must be added to a mode
+// whose advisor list was absent, in the engine's sorted candidate
+// order — to the END of the advisor mapping's keys. The new nodes
+// carry no style overrides and no comments, so the SetIndent(2)
+// encoder renders them in the canonical block style: mode key at the
+// mapping's indent, items two spaces deeper, matching the surrounding
+// entries of a canonical-style file.
+func appendMaterializedModeList(advisorNode *yaml.Node, mode string, qualifying []string) {
+	modeSeq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for _, candidate := range qualifying {
+		modeSeq.Content = append(modeSeq.Content, &yaml.Node{
+			Kind:  yaml.ScalarNode,
+			Tag:   "!!str",
+			Value: candidate,
+		})
+	}
+	advisorNode.Content = append(advisorNode.Content,
+		&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: mode},
+		modeSeq)
+}
+
+// sequenceMemberSet returns the scalar values of a sequence node as a
+// membership set. Non-scalar entries — impossible in a validated
+// advisor list — are skipped, so they can never look like a listed
+// reviewer.
+func sequenceMemberSet(node *yaml.Node) map[string]bool {
+	members := make(map[string]bool)
+	if node == nil || node.Kind != yaml.SequenceNode {
+		return members
+	}
+	for _, item := range node.Content {
+		if item.Kind == yaml.ScalarNode {
+			members[item.Value] = true
+		}
+	}
+	return members
+}
+
+// supersederListed reports whether any of the superseding reviewers is
+// present in members, the FR-020 suppression lookup: a candidate is
+// not added to a mode whose advisor list already covers its ground via
+// a superseder.
+func supersederListed(members map[string]bool, superseding []string) bool {
+	for _, superseder := range superseding {
+		if members[superseder] {
+			return true
+		}
+	}
+	return false
+}
