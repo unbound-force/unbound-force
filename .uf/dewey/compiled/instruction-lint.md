@@ -1,7 +1,7 @@
 ---
 topic: instruction-lint
 tier: draft
-compiled_at: 2026-12-20T20:28:59Z
+compiled_at: 2026-12-21T09:23:40Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -36,6 +36,9 @@ sources:
   - preflight-20261107T202324-jay-flowers
   - review-dispatch-20261116T110418-jay-flowers
   - review-scope-20261115T003411-jay-flowers
+  - instruction-quality-20261217T170216-jay-flowers
+  - instruction-quality-20261220T002340-jay-flowers
+  - review-scope-20261219T235846-jay-flowers
 ---
 
 # instruction-lint
@@ -45,6 +48,12 @@ sources:
 Use `.uf/scripts/instruction-lint --json --base <merge-base> --changed` for change-scoped evidence, and inspect both `delta.files` and the findings before attributing anything to a PR. [instruction-lint-20261109T194243-jay-flowers, instruction-lint-20261110T195033-jay-flowers]
 
 For Linguist review, instruction files are Markdown prose in the paths listed in the instruction-files table: `.opencode/agents/*.md`, `.opencode/commands/*.md`, `.opencode/skills/*/SKILL.md`, `.opencode/uf/packs/*.md`, `AGENTS.md`, and `internal/scaffold/assets/opencode/**/*.md`. [review-scope-20261115T003411-jay-flowers] In Code Review Mode, package manifests are not instruction files even under the canonical or scaffold instruction directories, and `openspec/changes/**` artifacts belong to Spec Review Mode. [instruction-quality-20261110T202834-jay-flowers, instruction-quality-20261204T152951-jay-flowers] When a dependency-pin PR changes no instruction files, skip instruction lint and instruction-quality checks, approve with no findings, and leave unrelated whole-repo warnings unreported; PR #1397 is an example. [instruction-quality-20261204T152951-jay-flowers] If such a PR also changes a CI workflow-table row in `AGENTS.md`, verify the referenced job names in `.github/workflows/` rather than reviewing the dependency manifests as instructions. [instruction-quality-20261110T202834-jay-flowers] In Spec Review Mode, a proposal limited to TypeScript tool code and its mirrors, tests, eval fixtures, and the changelog likewise gets a no-findings Linguist approval; tool code belongs to the Determinist, Architect, and Tester, and spec-artifact structure belongs to the Determinist's planned-deltas checklist. [review-scope-20261115T003411-jay-flowers]
+
+In Spec Review Mode, first check whether the artifacts propose any new or changed instruction files from the table. [instruction-quality-20261217T170216-jay-flowers] The tool-only `fix-finale-fork-detection` proposal received an APPROVE verdict with zero Linguist findings: its impact list contained only TypeScript plugin source, tests, a spec-delta annotation, and `CHANGELOG`. [instruction-quality-20261217T170216-jay-flowers] The headline file, `internal/scaffold/assets/opencode/plugins/uf-finale/index.ts`, shares the scaffold instruction prefix but does not match the Markdown-only glob, so it is outside Linguist scope in both modes. [instruction-quality-20261217T170216-jay-flowers] Delta structure, classification, and seam-verification tasks belong to the Determinist; constitution alignment belongs to the Guard. [instruction-quality-20261217T170216-jay-flowers, instruction-quality-20261220T002340-jay-flowers]
+
+In Code Review Mode, neither `.specify/memory/constitution.md` nor its mirror at `internal/scaffold/assets/specify/memory/constitution.md` matches the Linguist's Instruction Files table; the scaffold row is limited to `internal/scaffold/assets/opencode/**`. [instruction-quality-20261220T002340-jay-flowers] Use the changed-files list to settle direct scope before retrieving diff chunks: removing the agent-executed Cross-Repo Documentation MUST from those templates did not itself warrant a Linguist finding, the accompanying OpenSpec artifacts proposed no instruction-file changes, and the instruction-lint pre-flight row corroborated the scope with “SKIP — no in-scope files.” [instruction-quality-20261220T002340-jay-flowers, review-scope-20261219T235846-jay-flowers]
+
+Before issuing a no-findings review for a rule deletion outside the instruction-file table, grep in-scope instruction files for the removed rule's anchor terms and classify every hit; only references orphaned by the diff are reportable downstream impact. [review-scope-20261219T235846-jay-flowers] On `remove-website-rule-from-constitution`, neither hit was reportable: `divisor-curator.md` had already been retargeted to the detected repo by `cfd5b68c`, and the “Website gate” item in `uf.agent-brief.md` was pre-existing staleness tracked in issue #825 and declared a design Non-Goal. [review-scope-20261219T235846-jay-flowers]
 
 For pin-only or spec-artifact PRs with neither instruction changes nor tool-code changes under `.opencode/lib` or `.opencode/plugins`, the DE-001..DE-008 review surface is empty. [determinism-20261109T135504-jay-flowers] Verify that on the intended tree: `.uf/scripts/instruction-lint --json --base <merge-base-sha> --changed` should return empty `delta.files` and no IL-040/041/042 hints, and `node .opencode/lib/tool-inventory.ts --seams --base <merge-base-sha> --json` should return an empty `seams` array. [determinism-20261109T135504-jay-flowers] Those results support both a zero-findings Determinist approval and a proposal's Constitution Principle VI claim of “N/A — no instruction text changes.” [determinism-20261109T135504-jay-flowers]
 
