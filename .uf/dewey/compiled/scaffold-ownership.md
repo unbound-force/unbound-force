@@ -1,7 +1,7 @@
 ---
 topic: scaffold-ownership
 tier: draft
-compiled_at: 2026-12-20T20:42:29Z
+compiled_at: 2026-12-21T09:32:34Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -19,6 +19,9 @@ sources:
   - scaffold-ownership-20261102T035444-jay-flowers
   - scaffold-sentinels-20261101T233831-jay-flowers
   - spec-traceability-20261105T164541-jay-flowers
+  - scaffold-20261220T000114-jay-flowers
+  - scaffold-migration-20261219T233809-jay-flowers
+  - scaffold-ownership-20261220T000113-jay-flowers
 ---
 
 # scaffold-ownership
@@ -32,6 +35,10 @@ Project-owned and user-owned files survive plain `uf init` re-runs, but `isToolO
 Check any claim about force protection against `isNeverOverwrite`, not `isToolOwned`. [scaffold-ownership-20261102T035446-jay-flowers] Issue #649 triage found two misleading examples in `scaffold.go`: the comment for `uf/review-matrix.yaml` implies that force cannot replace it, and the stale-command-reference warning says force re-scaffolds only tool-owned files. [scaffold-ownership-20261102T035446-jay-flowers] The documented contract in `docs/configuration.md` is that the matrix survives plain re-init and is reset to canonical only by `--force`. [scaffold-ownership-20261102T035446-jay-flowers]
 
 Before borrowing an adjacent ownership comment as precedent, check it against the write path: the `uf/model-matrix.yaml` comment correctly says `--force` is the explicit replacement path, while the neighboring review-matrix comment says the opposite. [scaffold-ownership-20261102T035444-jay-flowers]
+
+Under SC-FR-020 (issue #1617), `uf init` treats every `opencode/agents/divisor-*` path in the embedded asset set (`internal/scaffold/assets/opencode/agents/`) as tool-owned: a re-run replaces a deployed persona that differs from the embedded copy and reports it under “updated.” [scaffold-ownership-20261220T000113-jay-flowers] Scaffold writes evaluate `isToolOwned` only for embedded asset paths, so repo-local personas such as `divisor-linguist.md` and `divisor-determinism.md` are left alone because they are not shipped. [scaffold-ownership-20261220T000113-jay-flowers] Keep a customized persona out of the embedded set to preserve it; adding it to that set makes the next init sync overwrite any differing deployed copy. [scaffold-ownership-20261220T000113-jay-flowers] Stale-model-pin advisories in `uf init` (SC-FR-017) and `uf doctor` (SC-FR-018) now cover only user-owned agents, so shipped personas no longer trigger them. [scaffold-ownership-20261220T000113-jay-flowers]
+
+When a scan of deployed files reuses an embedded-path ownership predicate, map the deployed basename into asset-path space with `path.Join`, not `filepath.Join`: Windows-native separators would fail forward-slash prefix matches such as `isToolOwned`’s `opencode/agents/divisor-` prefix. [scaffold-20261220T000114-jay-flowers] The SC-FR-020 change for issue #1617 applies this mapping in `agentAssetPath` in `internal/scaffold/agent_model_pins.go`. [scaffold-20261220T000114-jay-flowers]
 
 ## Keep test labels aligned with the taxonomy
 
@@ -48,6 +55,10 @@ Follow `preservePluginDevDependencies` and `preservePluginRuntimeDependencies`: 
 For structural config whose consumer branches on `version:`, skip-if-present ownership needs either a scaffold-time warning when the on-disk file differs from the canonical copy or an explicit consumer error on version mismatch. [scaffold-ownership-20261102T035448-jay-flowers] Silently accepting both versions leaves repositories on old schemas without telling users that behavior or policy may differ from the current defaults. [scaffold-ownership-20261102T035448-jay-flowers]
 
 Issue #649 illustrates the failure mode: a v2 `uf/review-matrix.yaml` with inline model identities survives plain re-init while the canonical matrix is v3. [scaffold-ownership-20261102T035446-jay-flowers, scaffold-ownership-20261102T035448-jay-flowers] The scaffold skip path records a `Skipped` disposition with a generic force hint but does not compare the on-disk matrix with the canonical copy. [scaffold-ownership-20261102T035446-jay-flowers] At dispatch time, the review-dispatch plugin’s Zod union accepts both v2 and v3, so stale configuration can degrade dispatch without a version error. [scaffold-ownership-20261102T035448-jay-flowers] The reviewer-capabilities work in #884/#886 shows a fail-closed alternative: the consumer names the missing entry and the exact file to edit. [scaffold-ownership-20261102T035448-jay-flowers]
+
+## Migrate never-overwritten templates with doctor advisories
+
+Assets protected by `isNeverOverwrite`, such as `.specify/memory/constitution.md`, are user-owned once scaffolded and survive even `uf init --force`, so a template fix does not reach repositories that already have the file. [scaffold-migration-20261219T233809-jay-flowers] Use a `uf doctor` advisory with severity Warn, never Fail, so the advisory does not change the exit code or break CI that gates on doctor failures. [scaffold-migration-20261219T233809-jay-flowers] Fail open on unreadable or oversized content: check the file with stat before reading, enforce a byte cap, and check the size again after reading. [scaffold-migration-20261219T233809-jay-flowers] Read through the injected `ReadFile` seam with a fallback when it is nil, and give an `InstallHint` that describes a manual fix rather than a command that modifies the user-owned file. [scaffold-migration-20261219T233809-jay-flowers] Follow the precedents in `checkStaleAgentModelPins`, `checkOpencodeGitignoreVisibility`, and `checkStaleWebsiteRule`; the last implements DR-FR-001 by flagging deployed constitutions that still carry the removed Cross-Repo Documentation bullet. [scaffold-migration-20261219T233809-jay-flowers]
 
 ## Verify configuration authority at triage
 
