@@ -69,7 +69,7 @@ Expected: validation error.
 Seed matrix missing `divisor-testing` with no `disabled` entry, run:
 
 ```bash
-go run ./cmd/unbound-force doctor --format json | jq '.advisories[] | select(.check=="review-matrix")'
+go run ./cmd/unbound-force doctor --format json | jq '.groups[] | select(.name == "Review Matrix") | .results[] | select(.severity == "warn")'
 ```
 
 Advisory names `divisor-testing` + mode + suggestion `re-run

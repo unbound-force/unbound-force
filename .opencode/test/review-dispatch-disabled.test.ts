@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs"
+import { fileURLToPath } from "node:url"
+import { parse } from "yaml"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -308,6 +311,127 @@ describe("FR-020 superseding pairs do not affect dispatch scheduling", () => {
       reason_code: "advisor-run",
     })
     expect(entryFor(plan, "divisor-gaze-testing")).toMatchObject({
+      decision: "include",
+      reason_code: "advisor-run",
+    })
+  })
+})
+
+// T046 (specs/038 DE-007 write→read seam, TS leg): the YAML bytes uf
+// init's merge writes — a stale matrix that gained divisor-testing in
+// the modes its per-mode disabled entry does not cover — are the
+// document dispatch itself parses. The fixture is raw YAML on purpose:
+// the round-trip under test is "what init writes parses and honors at
+// dispatch time", so the matrix reaches the planner as text through a
+// real YAML parser (the YamlParser contract the production plugin
+// injects), not as a pre-parsed JSON object like the JSON fixtures
+// above. The Go legs of the seam (init's own write re-validating, and
+// doctor clearing an init-merged matrix to Pass) live in
+// internal/scaffold/scaffold_test.go and internal/doctor/doctor_test.go.
+describe("T046 init-written matrix round-trip", () => {
+  const initMergedMatrix = readFileSync(
+    fileURLToPath(new URL("./fixtures/review-dispatch/init-merged-matrix.yaml", import.meta.url)),
+    "utf8",
+  )
+
+  /** Issue content whose keywords classify as test-quality, matching divisor-testing's scopes. */
+  const TEST_QUALITY_ISSUE = {
+    title: "Flaky coverage assertion in golden_test fixture",
+    body: null,
+    comments: [],
+  } as const
+
+  /** Dependencies whose review-matrix document is the YAML text init wrote. */
+  function initMergedDependencies(): PlannerDependencies {
+    const documents: Record<string, string> = {
+      ".uf/review-matrix.yaml": initMergedMatrix,
+      ".uf/reviewer-capabilities.yaml": JSON.stringify(manifestFixture),
+    }
+    return {
+      readText: async (relativePath: string): Promise<string> => {
+        const document = documents[relativePath]
+        if (document !== undefined) {
+          return document
+        }
+        // Simulate ENOENT for the override file so loadPolicies takes the
+        // "override does not exist" branch (review-dispatch.test.ts pattern).
+        if (relativePath === ".uf/review-matrix.override.yaml") {
+          const err = new Error(`ENOENT: no such file or directory, open '${relativePath}'`)
+          ;(err as NodeJS.ErrnoException).code = "ENOENT"
+          throw err
+        }
+        throw new Error(`unexpected policy read: ${relativePath}`)
+      },
+      parseYaml: (text: string): unknown => parse(text),
+    }
+  }
+
+  it("honors the per-mode disabled block init preserved, in normal and full code mode", async () => {
+    const codePlan = await planReviewDispatch(
+      { mode: "code", discovered_agents: ["divisor-testing"], changed_files: [testFile()] },
+      initMergedDependencies(),
+    )
+
+    // code is the one mode the user suppressed: init left it out of
+    // advisor[code] and kept the per-mode disabled entry, so dispatch
+    // reports the sharper disabled skip rather than a matrix omission.
+    expect(entryFor(codePlan, "divisor-testing")).toMatchObject({
+      decision: "skip",
+      reason_code: "disabled",
+    })
+    expect(codePlan.skip_counts).toEqual({ disabled: 1 })
+
+    // Full mode would otherwise include every matrix-listed reviewer;
+    // the disabled entry suppresses testing there too.
+    const fullPlan = await planReviewDispatch(
+      {
+        mode: "code",
+        discovered_agents: ["divisor-testing", "divisor-guard"],
+        full: true,
+        changed_files: [testFile()],
+      },
+      initMergedDependencies(),
+    )
+
+    expect(entryFor(fullPlan, "divisor-testing")).toMatchObject({
+      decision: "skip",
+      reason_code: "disabled",
+    })
+    expect(entryFor(fullPlan, "divisor-guard")).toMatchObject({
+      decision: "include",
+      reason_code: "full-panel",
+    })
+    expect(fullPlan.skip_counts).toEqual({ disabled: 1 })
+  })
+
+  it("schedules the reviewers init adopted into the modes their suppression does not cover", async () => {
+    // spec, triage, and feedback gained divisor-testing through the
+    // merge, so a matching change schedules it as a normal advisor run —
+    // the round-trip proof that init's adoption is what makes dispatch
+    // run the reviewer, exactly as the adoption report promised.
+    const specPlan = await planReviewDispatch(
+      { mode: "specs", discovered_agents: ["divisor-testing"], changed_files: [testFile()] },
+      initMergedDependencies(),
+    )
+    expect(entryFor(specPlan, "divisor-testing")).toMatchObject({
+      decision: "include",
+      reason_code: "advisor-run",
+    })
+
+    const triagePlan = await planReviewDispatch(
+      { mode: "triage", discovered_agents: ["divisor-testing"], issue: TEST_QUALITY_ISSUE },
+      initMergedDependencies(),
+    )
+    expect(entryFor(triagePlan, "divisor-testing")).toMatchObject({
+      decision: "include",
+      reason_code: "advisor-run",
+    })
+
+    const feedbackPlan = await planReviewDispatch(
+      { mode: "feedback", discovered_agents: ["divisor-testing"], changed_files: [testFile()] },
+      initMergedDependencies(),
+    )
+    expect(entryFor(feedbackPlan, "divisor-testing")).toMatchObject({
       decision: "include",
       reason_code: "advisor-run",
     })

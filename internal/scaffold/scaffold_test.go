@@ -20,6 +20,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/unbound-force/unbound-force/internal/schemas"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
 
@@ -3852,6 +3853,69 @@ func TestRDFR070_TemplateDocumentsMembershipDecides(t *testing.T) {
 	}
 }
 
+// TestFR019_TemplateDocumentsDisabledOptOut pins the template snapshot
+// half of specs/038 FR-019 (task T036): the scaffolded
+// .uf/review-matrix.yaml documents the disabled opt-out so a
+// maintainer who wants a shipped reviewer out of a mode reaches for
+// `disabled`, never for deleting the `advisor` entry — which
+// `uf init` re-adds on its next run (FR-005), so removal is not a
+// durable opt-out. The advisor comment's disabled sentences are
+// pinned positionally — they must live in the comment block attached
+// to `advisor:` (commentBlockAboveKey), the same contract
+// TestRDFR070 pins for the membership sentences — and matched
+// de-wrapped because the template wraps sentences across comment
+// lines. The commented-out empty `disabled` block is pinned as
+// literal whole lines: it is deliberately not attached to a key (an
+// active `disabled:` key would change dispatch for every scaffolded
+// repo), so commentBlockAboveKey cannot see it, and the trailing
+// newline keeps each pin a full-line match. Only what FR-019
+// requires is asserted — the opt-out sentences and the two commented
+// shape examples — not the whole template.
+func TestFR019_TemplateDocumentsDisabledOptOut(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	scaffolded, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded review matrix: %v", err)
+	}
+
+	// The advisor comment must direct the opt-out to `disabled`, say
+	// why removal from `advisor` is not durable (FR-005 re-adds), what
+	// suppression means at dispatch time (FR-003), and what doctor
+	// flags (FR-011). Verbatim sentences; wrapping MAY differ.
+	advisorBlock, ok := commentBlockAboveKey(string(scaffolded), "advisor:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no advisor: key; template layout changed")
+	}
+	wantSentences := []string{
+		"To keep a reviewer out of a mode, list it under `disabled` below; do not remove it from `advisor`, because `uf init` re-adds missing shipped reviewers on its next run.",
+		"A `disabled` reviewer never dispatches, in normal or `full` mode, and the plan reports the skip with reason `disabled`.",
+		"`uf doctor` flags shipped reviewers that are neither listed in `advisor` nor under `disabled` for a mode.",
+	}
+	for _, want := range wantSentences {
+		if !strings.Contains(advisorBlock, want) {
+			t.Errorf("comment block above advisor: is missing a pinned FR-019 sentence:\nwant: %s\ngot (comment block above advisor:): %s", want, advisorBlock)
+		}
+	}
+
+	// The commented-out empty disabled block shows both valid shapes
+	// as whole literal lines a maintainer can uncomment to opt out.
+	for _, wantLine := range []string{"# disabled: []\n", "# disabled: { code: [] }\n"} {
+		if !strings.Contains(string(scaffolded), wantLine) {
+			t.Errorf("scaffolded .uf/review-matrix.yaml is missing the commented disabled shape line %q (FR-019)", wantLine)
+		}
+	}
+}
+
 // matrixMissingTesting is a valid v3 review matrix (version, profiles,
 // and defaults are schema-required) whose advisor lists omit
 // divisor-testing from every mode while listing the other five shipped
@@ -5177,6 +5241,80 @@ func TestFR005_InitMergeRespectsDisabled(t *testing.T) {
 		assertMatrixReportedExactEntry(t, result,
 			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
 	})
+}
+
+// TestFR005_InitWrittenFlatDisabledMatrixRevalidates pins the write
+// seam of task T046(a): a plain uf init whose merge both ADOPTS a
+// missing reviewer and HONORS a flat disabled entry writes a matrix
+// that still satisfies the v3 schema (FR-002) — the same validation
+// the next merge, the doctor check, and every dispatch run apply to
+// the file. The seed combines both conditions at once
+// (matrixMissingCuratorAndTesting plus a flat disabled entry for
+// divisor-testing): curator is missing everywhere and never disabled,
+// so it is adopted into all four modes — the write this test needs,
+// since the flat pure-skip shape of TestFR005 above never writes —
+// while testing is missing everywhere and disabled everywhere, so
+// the merge appends nothing for it and reports the suppression
+// (FR-016). The written bytes are pinned exactly — the seed plus the
+// four appended curator advisor lines and the flow-style disabled
+// line preserved verbatim (FR-006) — and then re-validated through
+// schemas.ValidateReviewMatrix with the same embedded schema and
+// capabilities assets the merge itself uses, so the seam under test
+// is "what init writes passes what every consumer validates", not a
+// re-derivation of merge behavior (that stays with TestFR005 and
+// TestFR016).
+func TestFR005_InitWrittenFlatDisabledMatrixRevalidates(t *testing.T) {
+	seed := matrixMissingCuratorAndTesting + "disabled: [divisor-testing]\n"
+
+	// Derivation self-check (the matrixMissingCuratorAndTesting
+	// pattern): stripping the appended curator advisor lines from the
+	// merged expectation must reproduce the seed byte-for-byte,
+	// proving the two differ by exactly the four appends. The
+	// curator lines appear exactly once per mode in the expectation
+	// and nowhere else, because the base fixture carries none.
+	merged := strings.NewReplacer(
+		"    - divisor-sre\n  spec:", "    - divisor-sre\n    - divisor-curator\n  spec:",
+		"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-curator\n  triage:",
+		"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-curator\n  feedback:",
+		"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-curator\nruns: {}",
+	).Replace(matrixMissingCuratorAndTesting) + "disabled: [divisor-testing]\n"
+	if stripped := strings.ReplaceAll(merged, "    - divisor-curator\n", ""); stripped != seed {
+		t.Fatalf("test fixture drift: merged expectation is not the seed plus four appended divisor-curator advisor lines:\n%s",
+			stripped)
+	}
+
+	// The seed must be schema-valid before the merge runs — the same
+	// precondition MergeReviewMatrix itself enforces — so a failure
+	// here is a broken fixture, not a merge finding.
+	schemaData, err := assetContent(reviewMatrixSchemaAsset)
+	if err != nil {
+		t.Fatalf("read embedded review matrix schema: %v", err)
+	}
+	capabilitiesData, err := assetContent(reviewerCapabilitiesAsset)
+	if err != nil {
+		t.Fatalf("read embedded reviewer capabilities: %v", err)
+	}
+	if err := schemas.ValidateReviewMatrix(schemaData, []byte(seed), capabilitiesData); err != nil {
+		t.Fatalf("seed matrix must be schema-valid before the merge: %v", err)
+	}
+
+	result, got := seedReviewMatrixAndRunInit(t, seed)
+	if !bytes.Equal(got, []byte(merged)) {
+		t.Errorf("merged matrix must add divisor-curator to every mode and preserve the flat disabled entry verbatim:\ngot:\n%s\nwant:\n%s",
+			got, merged)
+	}
+	assertMatrixReportedExactEntry(t, result,
+		".uf/review-matrix.yaml (added divisor-curator → [code spec triage feedback]; skipped disabled: divisor-testing -> [code spec triage feedback])")
+	if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+		t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+	}
+
+	// The seam: the written file re-validates against the same
+	// schema + enrollment the merge and doctor consume.
+	if err := schemas.ValidateReviewMatrix(schemaData, got, capabilitiesData); err != nil {
+		t.Errorf("init-written matrix with a flat disabled entry must re-validate (FR-002): %v\nwritten bytes:\n%s",
+			err, got)
+	}
 }
 
 // TestFR016_InitReportsSkippedDisabledPerMode pins the reporting half

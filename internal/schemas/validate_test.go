@@ -2,8 +2,13 @@ package schemas
 
 import (
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -348,4 +353,157 @@ func TestValidateReviewMatrix_DisabledFlatEntryInsidePerModeMap(t *testing.T) {
 	if !strings.Contains(err.Error(), "additional properties 'divisor-curator' not allowed") {
 		t.Errorf("error = %q, want it to name the misplaced key 'divisor-curator'", err)
 	}
+}
+
+// TestReviewModes_ParityAcrossLanguageDefinitions pins T052 (specs/038
+// plan "Mode-list single source"): the four-mode enumeration exists in
+// three language-local copies — reviewMatrixModeOrder in this package
+// (private because internal/schemas cannot import internal/scaffold
+// without an import cycle), ReviewModes in internal/scaffold/
+// review_matrix_disabled.go, and REVIEW_MODES in
+// .opencode/lib/review-matrix-disabled.ts — and is change-controlled
+// as one logical source. The three extracted values are compared
+// pairwise, so any single divergent copy is named in both of its
+// mismatched pairs while a new mode landing in all three copies in
+// one change keeps the test green. The sibling files are parsed, not
+// regex-guessed: the Go copy through go/parser + go/ast (the actual
+// string-literal elements of ReviewModes' return value), the
+// TypeScript copy through a strict extraction of the REVIEW_MODES
+// array literal. Every extraction failure is fatal — a divergent,
+// missing, or reshaped copy MUST fail the test, never skip or
+// silently pass.
+func TestReviewModes_ParityAcrossLanguageDefinitions(t *testing.T) {
+	sites := []struct {
+		name  string
+		modes func(*testing.T) []string
+	}{
+		{
+			name:  "reviewMatrixModeOrder (internal/schemas/validate.go)",
+			modes: func(*testing.T) []string { return reviewMatrixModeOrder },
+		},
+		{
+			name: "ReviewModes (internal/scaffold/review_matrix_disabled.go)",
+			modes: func(t *testing.T) []string {
+				return reviewModesFromGoSource(t, filepath.Join("..", "..", "internal", "scaffold", "review_matrix_disabled.go"))
+			},
+		},
+		{
+			name: "REVIEW_MODES (.opencode/lib/review-matrix-disabled.ts)",
+			modes: func(t *testing.T) []string {
+				return reviewModesFromTSSource(t, filepath.Join("..", "..", ".opencode", "lib", "review-matrix-disabled.ts"))
+			},
+		},
+	}
+
+	extracted := make([][]string, len(sites))
+	for i, site := range sites {
+		extracted[i] = site.modes(t)
+	}
+	for i := range sites {
+		for j := i + 1; j < len(sites); j++ {
+			if !slices.Equal(extracted[i], extracted[j]) {
+				t.Errorf("T052 parity: %s = %v diverges from %s = %v; the review-mode enumeration is one logical source, so a new mode MUST land in all three copies in one change (specs/038 plan Mode-list single source)",
+					sites[i].name, extracted[i], sites[j].name, extracted[j])
+			}
+		}
+	}
+}
+
+// reviewModesFromGoSource parses the Go sibling that single-sources
+// the mode list for internal/scaffold's consumers and extracts the
+// string-literal elements of ReviewModes' return value. It uses
+// go/parser rather than substring matching so a refactored
+// declaration — a package-level variable, a non-literal element, a
+// renamed function — fails closed instead of silently passing.
+func reviewModesFromGoSource(t *testing.T, path string) []string {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("T052 parity: read Go sibling %s: %v", path, err)
+	}
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, src, 0)
+	if err != nil {
+		t.Fatalf("T052 parity: parse Go sibling %s: %v", path, err)
+	}
+	for _, decl := range file.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "ReviewModes" || fn.Body == nil {
+			continue
+		}
+		var modes []string
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			ret, ok := n.(*ast.ReturnStmt)
+			if !ok {
+				return true
+			}
+			for _, result := range ret.Results {
+				lit, ok := result.(*ast.CompositeLit)
+				if !ok {
+					continue
+				}
+				array, ok := lit.Type.(*ast.ArrayType)
+				if !ok {
+					continue
+				}
+				if elt, ok := array.Elt.(*ast.Ident); !ok || elt.Name != "string" {
+					continue
+				}
+				for _, elem := range lit.Elts {
+					basic, ok := elem.(*ast.BasicLit)
+					if !ok || basic.Kind != token.STRING {
+						t.Fatalf("T052 parity: ReviewModes in %s returns a []string with a non-literal element; update the parity extraction for the new shape", path)
+					}
+					value, err := strconv.Unquote(basic.Value)
+					if err != nil {
+						t.Fatalf("T052 parity: unquote ReviewModes element %s in %s: %v", basic.Value, path, err)
+					}
+					modes = append(modes, value)
+				}
+			}
+			return true
+		})
+		if len(modes) == 0 {
+			t.Fatalf("T052 parity: ReviewModes in %s no longer returns a []string literal; update the parity extraction for the new shape", path)
+		}
+		return modes
+	}
+	t.Fatalf("T052 parity: no ReviewModes function found in %s", path)
+	return nil
+}
+
+// reviewModesFromTSSource extracts the string-literal elements of the
+// REVIEW_MODES array declaration in the TypeScript sibling. Go's
+// stdlib has no TypeScript parser, so the extraction is bounded and
+// strict rather than a regex guess at mode names: it locates the
+// exported const declaration, requires the bracket-delimited array
+// literal that follows, and accepts only quoted elements. Any
+// deviation — a missing declaration, an unbalanced bracket, an
+// unquoted or empty element — fails closed naming the file.
+func reviewModesFromTSSource(t *testing.T, path string) []string {
+	t.Helper()
+	src, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("T052 parity: read TypeScript sibling %s: %v", path, err)
+	}
+	const marker = "export const REVIEW_MODES"
+	decl := strings.Index(string(src), marker)
+	if decl < 0 {
+		t.Fatalf("T052 parity: %s no longer declares %q; update the parity extraction for the new shape", path, marker)
+	}
+	rest := string(src[decl+len(marker):])
+	open := strings.Index(rest, "[")
+	closeIdx := strings.Index(rest, "]")
+	if open < 0 || closeIdx < open {
+		t.Fatalf("T052 parity: REVIEW_MODES in %s no longer initializes from a bracketed array literal", path)
+	}
+	var modes []string
+	for _, raw := range strings.Split(rest[open+1:closeIdx], ",") {
+		element := strings.TrimSpace(raw)
+		if len(element) < 2 || !strings.HasPrefix(element, `"`) || !strings.HasSuffix(element, `"`) {
+			t.Fatalf("T052 parity: REVIEW_MODES in %s has a non-quoted element %q; update the parity extraction for the new shape", path, raw)
+		}
+		modes = append(modes, element[1:len(element)-1])
+	}
+	return modes
 }
