@@ -1,7 +1,7 @@
 ---
 topic: gh-cli
 tier: draft
-compiled_at: 2026-12-14T09:42:00Z
+compiled_at: 2026-12-21T09:21:34Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -29,6 +29,7 @@ sources:
   - github-actions-20261124T143459-jay-flowers
   - instruction-quality-20261108T184628-jay-flowers
   - testing-20261125T002210-jay-flowers
+  - gh-cli-20261217T194100-jay-flowers
 ---
 
 # gh-cli
@@ -56,6 +57,13 @@ Verify the zero-check output on the deployed CLI, just as you verify bucket valu
 In `uf.fix-ci`, replacing the fetched `isCrossRepository` boolean with `IS_FORK` derived from `HEAD_REPOSITORY != BASE_REPOSITORY` made fork detection depend on both repository values being valid [gh-cli-20261030T010350-jay-flowers].
 If the GitHub.com-only PR URL regex cannot parse a URL, as can happen with a GHES hostname, `base_repository` degrades to an empty string; a non-empty `head_repository` then makes a same-repository PR look like a fork and changes fork-aware remote resolution [gh-cli-20261030T010350-jay-flowers].
 When replacing a fetched flag with a derivation, specify what happens if a source value is empty or its degradation warning fired—for example, treat the derived flag as indeterminate and stop rather than assuming a fork [gh-cli-20261030T010350-jay-flowers].
+
+When no repository argument is supplied, `gh` resolves the repository from Git remotes and prefers `upstream` over `origin`, so a no-argument `gh repo view` on a fork checkout with that setup describes the parent rather than the fork [gh-cli-20261217T194100-jay-flowers].
+If the question is which repository `git push origin` reaches, read `git remote get-url --push origin` through injectable Git plumbing and pass the resolved repository explicitly to `gh repo view` [gh-cli-20261217T194100-jay-flowers].
+To extract the owner/name slug, trim the push URL, enforce length and control-character bounds, and handle GitHub SSH, `ssh://`, and HTTPS forms, discarding userinfo before examining the host and path [gh-cli-20261217T194100-jay-flowers].
+Validate both slug segments against strict allow-lists before interpolating the slug into a command string, and use the no-argument call only when the slug cannot be resolved [gh-cli-20261217T194100-jay-flowers].
+This fix shipped for `uf_finale_pr_context` fork detection in `openspec/changes/fix-finale-fork-detection/` (#1583) [gh-cli-20261217T194100-jay-flowers].
+A related precedent is `/uf.fix-ci`, which derives `BASE_REPOSITORY` from the PR URL because `gh pr view` exposes no `baseRepository` field [gh-cli-20261217T194100-jay-flowers].
 
 ## PR checkout and push-target validation
 
