@@ -1,7 +1,7 @@
 ---
 topic: regression-protection
 tier: draft
-compiled_at: 2026-12-20T20:36:54Z
+compiled_at: 2026-12-21T09:27:30Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -19,6 +19,8 @@ sources:
   - spec-enforcement-20261105T143719-jay-flowers
   - test-quality-20261110T195006-jay-flowers
   - test-quality-20261110T195038-jay-flowers
+  - regression-protection-20261218T194846-jay-flowers
+  - regression-protection-20261219T233815-jay-flowers
 ---
 
 # regression-protection
@@ -37,6 +39,14 @@ Derive each parity expectation from the canonical pin rather than a test-owned v
 
 Document deliberate exclusions at the guard itself, where maintainers can distinguish them from missed coverage [regression-protection-20261107T190454-jay-flowers]. `TestOsvRecipeDoc_PinsMatchCanonicalJob` checks the npm-runner, `GOTOOLCHAIN`, and osv-scanner pins in `docs/osv-transitive-scan.md` against `ci_security.yml`; its comment should also explain that the recipe's three SHA-pinned action references are excluded because readers are told to resolve their own trusted SHAs [regression-protection-20261107T190454-jay-flowers].
 
+## Pin cross-component timing budgets
+
+A cross-component timing invariant is only as well protected as its least-tested constant: checking a value in prose verifies what the documentation says, not what another component does, and a generous fake-timer advance can miss a deadline that fires too early [regression-protection-20261218T194846-jay-flowers]. The fix for issue #1577 set the `/uf.finale` delegation wall clock to 1,500,000 ms in command prose and pinned that text with a Go contract test, but neither timing value it depended on was tested in the direction that could break the budget [regression-protection-20261218T194846-jay-flowers].
+
+The `uf_finale_ci_poll` watch defaults through `args.timeoutMinutes ?? 15`, not a Zod default; tests that supplied `timeoutMinutes` used an explicit 1, leaving the required default path untested [regression-protection-20261218T194846-jay-flowers]. The `IDLE_DEFERRAL_CAP_MS` tests referenced the symbol and advanced fake timers by 900_000 ms, which checked only an upper bound [regression-protection-20261218T194846-jay-flowers]. Raising the watch default or lowering the cap toward its spec-permitted 300_000 ms floor could leave all suites green while the unattended finale failed during the CI watch with `kind: idle` [regression-protection-20261218T194846-jay-flowers].
+
+Pin each timing value in its owning suite and document the inequalities: `idle_timeout` plus the cap must exceed the default watch, and the wall clock must exceed the watch plus the step margin [regression-protection-20261218T194846-jay-flowers]. Alternatively, enforce the budget in the tool by clamping its wait to the remaining delegation time and returning a resumable failure envelope, following DE-005/DE-006 [regression-protection-20261218T194846-jay-flowers].
+
 ## Re-audit coverage at final head
 
 Re-run the enumeration grep after the last commit in a fix series, and support any claim that a surface is the *only* unguarded copy with a same-day grep against head [regression-protection-20261107T195709-jay-flowers]. In PR #957, closing commit `32681e4d` added an `osv_plugin_transitive` job in `ci_scheduled.yml` with `npx -y npm@11.6.2`, `GOTOOLCHAIN=go1.27.0`, and `osv-scanner@v2.7.0`, but only prose sync comments; the parity tests read `ci_security.yml` only, so the earlier audit missed the new surface [regression-protection-20261107T195709-jay-flowers]. If a late commit adds another copy of a governed constant, extend the parity guard to cover it or amend the retrospective before merge so it does not overstate coverage [regression-protection-20261107T195709-jay-flowers].
@@ -46,6 +56,8 @@ Before landing a parity guard, grep the pinned value repository-wide and cover e
 ## Test the behavior users receive
 
 For spec-mandated content preservation, test the composed `Run()` path as well as the merge helper [regression-protection-20261107T165626-jay-flowers]. In PR #957, SC-FR-003's foreign-lock behavior had `TestSCFR003_ForeignLockSurvivesRun`, but direct tests of `preservePluginDevDependencies` could not catch a dropped call, a wrong `relPath` guard, or preservation moved after the `bytes.Equal` skip comparison [regression-protection-20261107T165626-jay-flowers]. Seed the target with an older pin and user-owned devDependencies so the merged result differs, then assert both that the dependencies survive and that the file reports `Updated`; a byte-identical seed exercises only the skip path [regression-protection-20261107T165626-jay-flowers].
+
+When a spec requires removing content from a scaffolded template, add an automated assertion that the removed text's identifying substring is absent; a one-time grep does not prevent it from returning [regression-protection-20261219T233815-jay-flowers]. In `scaffold_test.go`, `TestEmbeddedAssets_MatchSource` skips `specify/` assets because the embedded starter constitution is its own source of truth, and Warn-only doctor advisories scan only deployed copies, so neither guards the embedded template against reintroducing the text [regression-protection-20261219T233815-jay-flowers]. Follow `TestScaffoldOutput`, which checks that the deployed constitution has a version marker but no `[PLACEHOLDER]`, or the `specs/025` test `TestScaffoldOutput_NoOldPathReferences`, which fails if any scaffold asset contains a removed path pattern [regression-protection-20261219T233815-jay-flowers]. In unbound-force/unbound-force #1618, the remove-website-rule-from-constitution change had nine dedicated doctor tests covering all six DR-FR-001 scenarios, but no automated test covered the headline template deletion against its SC-FR-001 scenarios [regression-protection-20261219T233815-jay-flowers].
 
 When the fix is user-facing guidance, assert the corrected fragment on every surface that ships it and keep duplicated strings in sync with a parity test or a shared internal package [regression-protection-20261107T184103-jay-flowers]. In PR #957, the scaffold constants `pluginRuntimeRemediation` and `pluginInstallRemediation` and their doctor twins gained the `npx -y npm@11.6.2` escape hatch, but the existing failure-path test checked only an install-command fragment that was also present in the old guidance, and no test checked the D2 twin requirement [regression-protection-20261107T184103-jay-flowers]. When a spec scenario requires particular guidance, add an acceptance test named for that scenario, as for the escape-hatch clause in SC-FR-004 [regression-protection-20261107T184103-jay-flowers].
 
