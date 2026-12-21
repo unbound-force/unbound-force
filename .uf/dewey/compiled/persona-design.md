@@ -1,7 +1,7 @@
 ---
 topic: persona-design
 tier: draft
-compiled_at: 2026-12-20T20:35:14Z
+compiled_at: 2026-12-21T09:27:01Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -11,6 +11,7 @@ sources:
   - persona-design-20261108T213316-jay-flowers
   - per-task-delegation-budgets-20261116T095500-jay-flowers
   - persona-design-20261108T194949-jay-flowers
+  - determinism-20261219T233527-jay-flowers
 ---
 
 # persona-design
@@ -44,3 +45,7 @@ When a determinism review returns REQUEST CHANGES, move formatting and decision 
 One fix delegation addressed both findings: the `uf-workflow` plugin exported the pure `renderPhaseCheckpointLine` function so the checkpoint tool renders `Phase [N] checkpoint: [verdict] (remaining budget: ~[X]ms)` and the command emits the returned `phase_checkpoint_line` verbatim [per-task-delegation-budgets-20261116T095500-jay-flowers]. The retry branch now consumes the envelope’s already-computed `error.retryable` field [per-task-delegation-budgets-20261116T095500-jay-flowers]. Strengthen the scaffold content gate when fixing a determinism finding: pin the corrected contracts and make the gate fail if the old template or kind-enumeration prose returns [per-task-delegation-budgets-20261116T095500-jay-flowers].
 
 The second review (correlation `ea364acd`) returned APPROVE WITH ADVISORIES with seven findings: six MEDIUM and one LOW [per-task-delegation-budgets-20261116T095500-jay-flowers]. The human gate chose to carry those advisories forward rather than fix them before the PR, honoring the rule against code changes between approval and the PR [per-task-delegation-budgets-20261116T095500-jay-flowers]. Fixing advisories after approval requires a fresh review so the merged artifact is the one that was reviewed [per-task-delegation-budgets-20261116T095500-jay-flowers].
+
+When narrowing a compensating advisory, reuse the owning tool’s classification predicate rather than restating its rule [determinism-20261219T233527-jay-flowers]. The stale-model-pin scan in `internal/scaffold/agent_model_pins.go` excludes shipped Divisor personas by calling `isToolOwned(agentAssetPath(base))` in the shared `FindStaleAgentModelPinsFS` core [determinism-20261219T233527-jay-flowers]. The `agentAssetPath` helper maps a deployed basename to the embedded asset path using `path.Join`, not `filepath.Join`, because Windows-native separators would not match the predicate’s forward-slash prefixes [determinism-20261219T233527-jay-flowers].
+
+The `uf init` warning and `uf doctor` advisory share that predicate, so their exclusions cannot drift [determinism-20261219T233527-jay-flowers]. Each consumer’s test checks the shipped-persona exclusion alongside a user-owned control file so the exclusion check cannot pass vacuously: `TestWarnStaleAgentModelPins_ShippedPersonaExcluded` for the warning and `TestCheckStaleAgentModelPins_ExcludesShippedPersonas` for the advisory [determinism-20261219T233527-jay-flowers]. This pattern was observed on branch `opsx/uf-init-update-divisor-personas` (issue #1617) on 2026-12-19 [determinism-20261219T233527-jay-flowers].
