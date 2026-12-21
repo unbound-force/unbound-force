@@ -99,13 +99,13 @@
 
 **Execution order (TDD)**: The test tasks T030 and T053, plus the test legs of T051 and T045, are written first and verified failing before the check-implementation tasks T027-T029 they pin; the checkbox order below groups implementation first, but execution writes the tests first
 
-- [ ] T027 [US3] Implement doctor check that loads shipped enrollment and parsed matrix (schema-validated disabled) and for each `(shippedReviewer,mode)` where `advisor[mode]` lacks agent and `disabled` lacks pair, emits advisory in `internal/doctor/checks.go`
-- [ ] T028 [US3] Suppress advisory when reviewer present in `disabled` for that mode (flat and per-mode branches) in `internal/doctor/checks.go`
-- [ ] T029 [US3] Format advisory payload: reviewer, mode, message suggesting `re-run 'uf init' or add to disabled[mode]` in `internal/doctor/checks.go` (and JSON output in `internal/doctor/format.go` if rendering separate)
-- [ ] T030 [US3] Add doctor tests (advisory emitted for missing-not-disabled, suppressed when disabled, multi-mode coverage, no advisory when already listed) in `internal/doctor/doctor_test.go`
-- [ ] T051 [US3] Apply superseding pairs in doctor: no missing-reviewer advisory for a superseded reviewer in a mode whose advisor list contains its superseder, while modes without the superseder still receive the advisory, with tests (FR-011/FR-020) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
-- [ ] T045 [US3] Implement the doctor warning advisory for a disabled security-class reviewer (any persona whose `scopes` in `reviewer-capabilities.yaml` includes `security`), emitted even though the missing-reviewer advisory is suppressed, with tests (FR-017) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
-- [ ] T053 [US3] Add the doctor invalid-disabled branch test: when the loaded matrix's `disabled` fails schema validation, doctor emits an advisory carrying the validation error and naming the offending entry, does not crash, and stands in for the missing-reviewer check on that run (FR-011 second sentence), in `internal/doctor/doctor_test.go`
+- [x] T027 [US3] Implement doctor check that loads shipped enrollment and parsed matrix (schema-validated disabled) and for each `(shippedReviewer,mode)` where `advisor[mode]` lacks agent and `disabled` lacks pair, emits advisory in `internal/doctor/checks.go`
+- [x] T028 [US3] Suppress advisory when reviewer present in `disabled` for that mode (flat and per-mode branches) in `internal/doctor/checks.go`
+- [x] T029 [US3] Format advisory payload: reviewer, mode, message suggesting `re-run 'uf init' or add to disabled[mode]` in `internal/doctor/checks.go` (and JSON output in `internal/doctor/format.go` if rendering separate)
+- [x] T030 [US3] Add doctor tests (advisory emitted for missing-not-disabled, suppressed when disabled, multi-mode coverage, no advisory when already listed) in `internal/doctor/doctor_test.go`
+- [x] T051 [US3] Apply superseding pairs in doctor: no missing-reviewer advisory for a superseded reviewer in a mode whose advisor list contains its superseder, while modes without the superseder still receive the advisory, with tests (FR-011/FR-020) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
+- [x] T045 [US3] Implement the doctor warning advisory for a disabled security-class reviewer (any persona whose `scopes` in `reviewer-capabilities.yaml` includes `security`), emitted even though the missing-reviewer advisory is suppressed, with tests (FR-017) in `internal/doctor/checks.go` and `internal/doctor/doctor_test.go`
+- [x] T053 [US3] Add the doctor invalid-disabled branch test: when the loaded matrix's `disabled` fails schema validation, doctor emits an advisory carrying the validation error and naming the offending entry, does not crash, and stands in for the missing-reviewer check on that run (FR-011 second sentence), in `internal/doctor/doctor_test.go`
 
 **Checkpoint**: US3 independently testable — stale missing-but-not-disabled state surfaced without manual release-note comparison
 

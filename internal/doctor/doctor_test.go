@@ -6126,3 +6126,537 @@ func TestGenericInstallCmd_ReplicatorFixed(t *testing.T) {
 		t.Errorf("genericInstallCmd(replicator) = %q, want download URL", got)
 	}
 }
+
+// --- Review matrix check (specs/038 User Story 3: FR-011, FR-017, FR-020) ---
+
+// matrixBase is the minimal schema-valid review matrix: version,
+// profiles, and defaults are the only keys the v3 schema requires. Every
+// fixture below is matrixBase plus advisor and disabled blocks, so
+// advisor membership and disabled coverage stay the only variables under
+// test and each seed remains a valid matrix on its own terms.
+const matrixBase = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+`
+
+// matrixAdvisorsAllShipped lists every shipped review-capable persona
+// (divisor-adversary, divisor-architect, divisor-curator, divisor-guard,
+// divisor-sre, divisor-testing) in all four dispatch modes: the healthy
+// state the check must clear.
+const matrixAdvisorsAllShipped = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// matrixAdvisorsMissingTesting lists five shipped reviewers (all but
+// divisor-testing) in all four modes: the stale-matrix state FR-011
+// exists to surface, one advisory per dispatch mode.
+const matrixAdvisorsMissingTesting = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+`
+
+// matrixAdvisorsMissingFeedbackMode lists all six shipped reviewers in
+// code, spec, and triage, and omits the feedback key entirely. The v3
+// schema's advisorModes declares the four mode properties but requires
+// none, so the seed stays schema-valid — and per the T010 materialization
+// decision (data-model transition 2) the absent feedback list counts as
+// missing every shipped reviewer, so doctor must flag the mode exactly
+// like a present list that lacks them.
+const matrixAdvisorsMissingFeedbackMode = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// matrixAdvisorsGazeTestingInTwoModes lists divisor-gaze-testing — the
+// superseding reviewer of divisor-testing (FR-020) — in code and spec,
+// and omits divisor-testing everywhere. The pair suppresses the
+// missing-reviewer advisory for code and spec; triage and feedback list
+// no superseder, so the advisory still fires there.
+const matrixAdvisorsGazeTestingInTwoModes = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-gaze-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-gaze-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+`
+
+// matrixAdvisorsMissingSecurityInCode lists all six shipped reviewers in
+// spec, triage, and feedback, but drops divisor-adversary and
+// divisor-sre — the two security-class personas — from code. Combined
+// with a per-mode disabled entry for divisor-sre it exercises the
+// missing-not-disabled advisory (divisor-adversary) and the
+// disabled-security warning (divisor-sre) in the same mode.
+const matrixAdvisorsMissingSecurityInCode = `advisor:
+  code: [divisor-architect, divisor-curator, divisor-guard, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// Disabled-key blocks appended to the advisor fixtures above.
+const (
+	// Flat disabled list: suppresses the listed agent in every mode.
+	matrixDisabledTestingFlat   = "disabled: [divisor-testing]\n"
+	matrixDisabledAdversaryFlat = "disabled: [divisor-adversary]\n"
+	// Per-mode disabled map: suppresses only in the named mode.
+	matrixDisabledTestingCodeOnly = "disabled:\n  code: [divisor-testing]\n"
+	matrixDisabledSreCodeOnly     = "disabled:\n  code: [divisor-sre]\n"
+	// Invalid disabled entries (FR-011 second sentence): a well-formed
+	// name the current release does not ship (fails the enrollment
+	// pass) and a non-list value (fails the schema pass).
+	matrixDisabledRetired = "disabled: [divisor-retired]\n"
+	matrixDisabledNonList = "disabled: \"divisor-curator\"\n"
+)
+
+// matrixAdvisoryPayload mirrors the machine-parseable Detail fields the
+// review matrix advisories carry (specs/038 data-model "Doctor Advisory"
+// payload, pinned by FR-019).
+type matrixAdvisoryPayload struct {
+	Reviewer string `json:"reviewer"`
+	Mode     string `json:"mode"`
+}
+
+// matrixGroupOf seeds a review matrix into a fresh temp dir, runs
+// checkReviewMatrix over it with the injected file reader, and fails the
+// test when the check skips the group.
+func matrixGroupOf(t *testing.T, matrix string) *CheckGroup {
+	t.Helper()
+	dir := t.TempDir()
+	createFile(t, dir, ".uf/review-matrix.yaml", matrix)
+	group := checkReviewMatrix(&Options{TargetDir: dir, ReadFile: os.ReadFile})
+	if group == nil {
+		t.Fatal("checkReviewMatrix returned nil group for a present review matrix")
+	}
+	return group
+}
+
+// matrixWarnResults returns the group's Warn results — the advisory set.
+func matrixWarnResults(group *CheckGroup) []CheckResult {
+	var warns []CheckResult
+	for _, r := range group.Results {
+		if r.Severity == Warn {
+			warns = append(warns, r)
+		}
+	}
+	return warns
+}
+
+// decodeMatrixAdvisory decodes one advisory result's machine-parseable
+// Detail payload (FR-019 pin).
+func decodeMatrixAdvisory(t *testing.T, r CheckResult) matrixAdvisoryPayload {
+	t.Helper()
+	var payload matrixAdvisoryPayload
+	if err := json.Unmarshal([]byte(r.Detail), &payload); err != nil {
+		t.Fatalf("advisory %q carries Detail %q that is not the machine-parseable payload: %v",
+			r.Name, r.Detail, err)
+	}
+	return payload
+}
+
+// matrixMissingMessage renders the FR-011 advisory message the data
+// model pins, duplicated here (not shared with the implementation) so
+// the payload shape cannot regress silently (FR-019).
+func matrixMissingMessage(reviewer, mode string) string {
+	return fmt.Sprintf("shipped reviewer '%s' missing from '%s' advisor and not disabled — re-run 'uf init' or add to disabled[%s]",
+		reviewer, mode, mode)
+}
+
+// TestCheckReviewMatrix_MissingReviewerAdvisoryPerMode pins FR-011's
+// core advisory: a shipped reviewer missing from every mode with no
+// disabled entry warns exactly once per dispatch mode, with the pinned
+// message and machine-parseable payload (task T030).
+func TestCheckReviewMatrix_MissingReviewerAdvisoryPerMode(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting)
+
+	if len(group.Results) != 4 {
+		t.Fatalf("missing divisor-testing with no disabled entry must produce exactly one advisory per mode (4), got %d: %v",
+			len(group.Results), group.Results)
+	}
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 4 {
+		t.Fatalf("all four results must be warnings, got %v", group.Results)
+	}
+
+	// Modes arrive in ReviewModes order (code, spec, triage, feedback)
+	// and reviewers in sorted order, so the advisory sequence is
+	// deterministic and pinnable.
+	wantModes := []string{"code", "spec", "triage", "feedback"}
+	for i, r := range advisories {
+		if r.Name != "divisor-testing" {
+			t.Errorf("advisory %d name = %q, want divisor-testing", i, r.Name)
+		}
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Reviewer != "divisor-testing" {
+			t.Errorf("advisory %d payload reviewer = %q, want divisor-testing", i, payload.Reviewer)
+		}
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want the pinned FR-011 message %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_AllShippedListedPasses pins FR-011's silent
+// path: a matrix listing every shipped reviewer clears to a single Pass
+// result (task T030, "no advisory when already listed").
+func TestCheckReviewMatrix_AllShippedListedPasses(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped)
+
+	if len(group.Results) != 1 {
+		t.Fatalf("healthy matrix must produce exactly one Pass result, got %d: %v",
+			len(group.Results), group.Results)
+	}
+	result := group.Results[0]
+	if result.Severity != Pass {
+		t.Errorf("healthy matrix severity = %v, want Pass", result.Severity)
+	}
+	if result.Name != ".uf/review-matrix.yaml" {
+		t.Errorf("healthy result name = %q, want .uf/review-matrix.yaml", result.Name)
+	}
+	if result.Message == "" {
+		t.Error("healthy result message must be non-empty")
+	}
+}
+
+// TestCheckReviewMatrix_FlatDisabledSuppressesAdvisory pins FR-011's
+// disabled suppression for the flat shape: a globally disabled reviewer
+// produces no missing-reviewer advisory in any mode (task T030).
+func TestCheckReviewMatrix_FlatDisabledSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledTestingFlat)
+
+	if warns := matrixWarnResults(group); len(warns) != 0 {
+		t.Fatalf("flat disabled entry must suppress the missing-reviewer advisory in every mode, got %d: %v",
+			len(warns), warns)
+	}
+	if len(group.Results) != 1 || group.Results[0].Severity != Pass {
+		t.Fatalf("suppressed-by-disabled matrix must clear to one Pass result, got %v", group.Results)
+	}
+}
+
+// TestCheckReviewMatrix_PerModeDisabledSuppressesAdvisory pins FR-011's
+// disabled suppression for the per-mode shape: only the covered mode
+// stays silent while the other three still warn (task T030).
+func TestCheckReviewMatrix_PerModeDisabledSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledTestingCodeOnly)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 3 {
+		t.Fatalf("per-mode disabled entry must suppress only the code advisory, got %d: %v",
+			len(advisories), advisories)
+	}
+	wantModes := []string{"spec", "triage", "feedback"}
+	for i, r := range advisories {
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q (code must stay suppressed)", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_AbsentAdvisorListTreatedAsMissing pins the
+// consistency decision shared with the T010 materialization correction:
+// a mode whose advisor list is absent (schema-valid) is vacuously
+// missing every shipped reviewer, so the advisory fires for all of them
+// in that mode — never read as "nothing to check".
+func TestCheckReviewMatrix_AbsentAdvisorListTreatedAsMissing(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingFeedbackMode)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 6 {
+		t.Fatalf("absent feedback list must warn for all six shipped reviewers, got %d: %v",
+			len(advisories), advisories)
+	}
+	sortedShipped := []string{
+		"divisor-adversary", "divisor-architect", "divisor-curator",
+		"divisor-guard", "divisor-sre", "divisor-testing",
+	}
+	for i, r := range advisories {
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Reviewer != sortedShipped[i] {
+			t.Errorf("advisory %d payload reviewer = %q, want %q (sorted order)", i, payload.Reviewer, sortedShipped[i])
+		}
+		if payload.Mode != "feedback" {
+			t.Errorf("advisory %d payload mode = %q, want feedback", i, payload.Mode)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_SupersedingReviewerSuppressesAdvisory pins
+// FR-020 on the doctor side: a mode listing the superseding reviewer
+// (divisor-gaze-testing) stays silent for the superseded reviewer
+// (divisor-testing), while modes without the superseder still receive
+// the advisory (task T051).
+func TestCheckReviewMatrix_SupersedingReviewerSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsGazeTestingInTwoModes)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 2 {
+		t.Fatalf("superseder-listed modes must stay silent; only triage and feedback may warn, got %d: %v",
+			len(advisories), advisories)
+	}
+	wantModes := []string{"triage", "feedback"}
+	for i, r := range advisories {
+		if r.Name != "divisor-testing" {
+			t.Errorf("advisory %d name = %q, want divisor-testing", i, r.Name)
+		}
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q (code and spec list the superseder)", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_SecurityClassDisabledWarns pins FR-017: a
+// disabled security-class reviewer (scopes include "security" —
+// currently divisor-adversary and divisor-sre) always emits a distinct
+// warning, flat or per-mode, even though its missing-reviewer advisory
+// stays suppressed (task T045).
+func TestCheckReviewMatrix_SecurityClassDisabledWarns(t *testing.T) {
+	t.Run("flat disabled warns in every mode", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledAdversaryFlat)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 4 {
+			t.Fatalf("flat-disabled security-class reviewer must warn once per mode, got %d: %v",
+				len(advisories), advisories)
+		}
+		wantModes := []string{"code", "spec", "triage", "feedback"}
+		for i, r := range advisories {
+			if r.Name != "divisor-adversary" {
+				t.Errorf("warning %d name = %q, want divisor-adversary", i, r.Name)
+			}
+			payload := decodeMatrixAdvisory(t, r)
+			if payload.Mode != wantModes[i] {
+				t.Errorf("warning %d payload mode = %q, want %q", i, payload.Mode, wantModes[i])
+			}
+			want := fmt.Sprintf("security-class reviewer '%s' is disabled for '%s' — security review coverage is off for that mode; remove '%s' from disabled[%s] to restore it",
+				"divisor-adversary", wantModes[i], "divisor-adversary", wantModes[i])
+			if r.Message != want {
+				t.Errorf("warning %d message = %q, want %q", i, r.Message, want)
+			}
+		}
+	})
+
+	t.Run("per-mode disabled warns for that mode", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledSreCodeOnly)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 1 {
+			t.Fatalf("per-mode disabled security-class reviewer must warn once, got %d: %v",
+				len(advisories), advisories)
+		}
+		payload := decodeMatrixAdvisory(t, advisories[0])
+		if payload.Reviewer != "divisor-sre" || payload.Mode != "code" {
+			t.Errorf("warning payload = %+v, want reviewer divisor-sre in mode code", payload)
+		}
+	})
+
+	t.Run("warns even though the missing advisory is suppressed", func(t *testing.T) {
+		// divisor-adversary is missing from code and not disabled, so
+		// its FR-011 advisory fires. divisor-sre is disabled in code
+		// (and missing there too), so its missing-reviewer advisory is
+		// suppressed — but the FR-017 warning still fires, keeping a
+		// disabled security layer never invisible.
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingSecurityInCode+matrixDisabledSreCodeOnly)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 2 {
+			t.Fatalf("want one missing-reviewer advisory (divisor-adversary) plus one security warning (divisor-sre), got %d: %v",
+				len(advisories), advisories)
+		}
+		first := decodeMatrixAdvisory(t, advisories[0])
+		if first.Reviewer != "divisor-adversary" || first.Mode != "code" {
+			t.Errorf("first advisory payload = %+v, want divisor-adversary in code", first)
+		}
+		if want := matrixMissingMessage("divisor-adversary", "code"); advisories[0].Message != want {
+			t.Errorf("first advisory message = %q, want %q", advisories[0].Message, want)
+		}
+		second := decodeMatrixAdvisory(t, advisories[1])
+		if second.Reviewer != "divisor-sre" || second.Mode != "code" {
+			t.Errorf("second advisory payload = %+v, want divisor-sre in code", second)
+		}
+		if !strings.Contains(advisories[1].Message, "security-class reviewer 'divisor-sre' is disabled for 'code'") {
+			t.Errorf("second advisory message = %q, want the FR-017 disabled-security warning", advisories[1].Message)
+		}
+	})
+}
+
+// TestCheckReviewMatrix_InvalidDisabledEmitsValidationAdvisory pins the
+// FR-011 invalid-disabled branch: a matrix whose disabled entry fails
+// validation yields one advisory carrying the validation error and
+// naming the offending entry, stands in for the missing-reviewer check,
+// and never crashes (task T053).
+func TestCheckReviewMatrix_InvalidDisabledEmitsValidationAdvisory(t *testing.T) {
+	t.Run("unknown agent fails the enrollment pass", func(t *testing.T) {
+		// divisor-testing is missing from every mode, so without the
+		// validation gate four missing-reviewer advisories would fire;
+		// the invalid disabled entry must replace the whole
+		// missing-reviewer check instead (FR-011 second sentence).
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledRetired)
+		if len(group.Results) != 1 {
+			t.Fatalf("invalid disabled entry must replace the missing-reviewer check with exactly one result, got %d: %v",
+				len(group.Results), group.Results)
+		}
+		result := group.Results[0]
+		if result.Severity != Fail {
+			t.Errorf("validation advisory severity = %v, want Fail", result.Severity)
+		}
+		if !strings.Contains(result.Message, "unknown shipped reviewer: 'divisor-retired'") {
+			t.Errorf("validation advisory message = %q, want it to carry the enrollment error naming 'divisor-retired'", result.Message)
+		}
+		if !strings.Contains(result.Message, "invalid review matrix") {
+			t.Errorf("validation advisory message = %q, want the validation context prefix", result.Message)
+		}
+	})
+
+	t.Run("non-list disabled fails the schema pass", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledNonList)
+		if len(group.Results) != 1 {
+			t.Fatalf("non-list disabled entry must produce exactly one validation advisory, got %d: %v",
+				len(group.Results), group.Results)
+		}
+		result := group.Results[0]
+		if result.Severity != Fail {
+			t.Errorf("validation advisory severity = %v, want Fail", result.Severity)
+		}
+		if !strings.Contains(result.Message, "invalid review matrix") {
+			t.Errorf("validation advisory message = %q, want the validation context prefix", result.Message)
+		}
+		if !strings.Contains(result.Message, "disabled") {
+			t.Errorf("validation advisory message = %q, want it to name the disabled entry", result.Message)
+		}
+	})
+}
+
+// TestCheckReviewMatrix_AbsentMatrixSkipsGroup pins the T027 absent-file
+// decision: a repo without .uf/review-matrix.yaml never scaffolded one,
+// so the check skips (returns nil) rather than emitting
+// every-reviewer-missing noise — the Scaffolded Files group already
+// fails unscaffolded repos, mirroring checkReviewPlugins'
+// nil-on-absent-manifest contract. The zero-value ReadFile also
+// exercises the check's os.ReadFile fallback.
+func TestCheckReviewMatrix_AbsentMatrixSkipsGroup(t *testing.T) {
+	dir := t.TempDir()
+	group := checkReviewMatrix(&Options{TargetDir: dir})
+	if group != nil {
+		t.Fatalf("checkReviewMatrix must return nil for an absent review matrix, got group %q with %d results",
+			group.Name, len(group.Results))
+	}
+}
+
+// TestDoctorRun_ReviewMatrixGroupWired pins the Run wiring: the group
+// appears in a full doctor run only when the deployed matrix exists,
+// carries the missing-reviewer advisories, and the rendered JSON output
+// preserves the machine-parseable payload end to end (FR-019).
+func TestDoctorRun_ReviewMatrixGroupWired(t *testing.T) {
+	// Minimal Run rig (TestDoctorRun_NonGitDir pattern): an
+	// unscaffolded dir where every conditional group stays absent, so
+	// the seeded review matrix is the only marker.
+	dir := t.TempDir()
+	createFile(t, dir, ".uf/review-matrix.yaml", matrixBase+matrixAdvisorsMissingTesting)
+
+	var buf bytes.Buffer
+	opts := Options{
+		TargetDir:    dir,
+		Format:       "json",
+		Stdout:       &buf,
+		LookPath:     stubLookPathSimple(map[string]bool{}),
+		ExecCmd:      stubExecCmd(nil, nil),
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	report, err := Run(opts)
+	if report == nil {
+		t.Fatal("Run returned nil report")
+	}
+	// The unscaffolded dir fails unrelated groups; only the Review
+	// Matrix group's presence and advisories are under test.
+	_ = err
+
+	var group *CheckGroup
+	for i := range report.Groups {
+		if report.Groups[i].Name == "Review Matrix" {
+			group = &report.Groups[i]
+		}
+	}
+	if group == nil {
+		t.Fatal("Run report lacks the Review Matrix group (wiring into appendConditionalGroups is missing)")
+	}
+	if advisories := matrixWarnResults(group); len(advisories) != 4 {
+		t.Fatalf("wired group must carry the four missing-reviewer advisories, got %d: %v",
+			len(advisories), group.Results)
+	}
+
+	// FR-019 end-to-end leg: the rendered JSON output carries the
+	// machine-parseable advisory payload, so prose-only governance
+	// cannot regress it silently.
+	if err := FormatJSON(report, &buf); err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+	var rendered struct {
+		Groups []struct {
+			Name    string `json:"name"`
+			Results []struct {
+				Name     string `json:"name"`
+				Severity string `json:"severity"`
+				Message  string `json:"message"`
+				Detail   string `json:"detail"`
+			} `json:"results"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &rendered); err != nil {
+		t.Fatalf("rendered report is not valid JSON: %v", err)
+	}
+	var renderedAdvisories int
+	wantModes := []string{"code", "spec", "triage", "feedback"}
+	for _, g := range rendered.Groups {
+		if g.Name != "Review Matrix" {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name != "divisor-testing" {
+				continue
+			}
+			if renderedAdvisories >= len(wantModes) {
+				t.Fatalf("rendered report carries more divisor-testing advisories than the expected four")
+			}
+			if r.Severity != "warn" {
+				t.Errorf("rendered advisory severity = %q, want warn", r.Severity)
+			}
+			var payload matrixAdvisoryPayload
+			if err := json.Unmarshal([]byte(r.Detail), &payload); err != nil {
+				t.Fatalf("rendered advisory detail %q is not the machine-parseable payload: %v", r.Detail, err)
+			}
+			if payload.Reviewer != "divisor-testing" || payload.Mode != wantModes[renderedAdvisories] {
+				t.Errorf("rendered advisory payload = %+v, want divisor-testing in %q", payload, wantModes[renderedAdvisories])
+			}
+			if want := matrixMissingMessage("divisor-testing", wantModes[renderedAdvisories]); r.Message != want {
+				t.Errorf("rendered advisory message = %q, want %q", r.Message, want)
+			}
+			renderedAdvisories++
+		}
+	}
+	if renderedAdvisories != len(wantModes) {
+		t.Errorf("rendered JSON report carries %d divisor-testing advisories in the Review Matrix group, want %d",
+			renderedAdvisories, len(wantModes))
+	}
+}

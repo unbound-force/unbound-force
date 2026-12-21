@@ -33,6 +33,28 @@ const reviewerCapabilitiesAsset = "uf/reviewer-capabilities.yaml"
 // a fresh deploy keeps creating the template outright.
 const reviewMatrixAsset = "uf/review-matrix.yaml"
 
+// ReviewMatrixSchema returns the raw content of the embedded canonical
+// review matrix v3 JSON Schema (reviewMatrixSchemaAsset) — the same
+// bytes the uf init merge validates against (AP-004: embedded assets,
+// never the runtime filesystem). internal/doctor's review matrix check
+// (specs/038 FR-011) consumes it through this narrow accessor, following
+// the DevcontainerContent precedent: one asset, one exported reader, no
+// general embedded-asset API, so doctor and init can never disagree
+// about which schema is canonical.
+func ReviewMatrixSchema() ([]byte, error) {
+	return assetContent(reviewMatrixSchemaAsset)
+}
+
+// ReviewerCapabilities returns the raw content of the embedded canonical
+// reviewer-capabilities manifest (reviewerCapabilitiesAsset) — the same
+// bytes the merge enrolls its candidates against (specs/038 FR-010).
+// internal/doctor derives both the shipped review-capable enrollment and
+// the security class (FR-017) from these bytes, so the doctor advisory
+// and the uf init merge can never disagree about who is shipped.
+func ReviewerCapabilities() ([]byte, error) {
+	return assetContent(reviewerCapabilitiesAsset)
+}
+
 // ReviewMatrixMergeResult reports the outcome of one review matrix
 // merge pass (specs/038 FR-005/FR-006/FR-016/FR-020). The three
 // reporting maps are never nil; each maps a merge-candidate agent name

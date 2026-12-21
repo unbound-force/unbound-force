@@ -204,6 +204,15 @@ func appendConditionalGroups(groups []CheckGroup, opts *Options) []CheckGroup {
 		groups = append(groups, *reviewGroup)
 	}
 
+	// Review matrix: included when the deployed .uf/review-matrix.yaml is
+	// present (specs/038 FR-011). The check returns nil otherwise — a
+	// repo without the matrix never scaffolded one, and the Scaffolded
+	// Files group already fails unscaffolded repos, so the
+	// missing-reviewer advisory targets stale matrices, not absent ones.
+	if matrixGroup := checkReviewMatrix(opts); matrixGroup != nil {
+		groups = append(groups, *matrixGroup)
+	}
+
 	return groups
 }
 
