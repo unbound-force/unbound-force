@@ -1,7 +1,7 @@
 ---
 topic: scaffold-testing
 tier: draft
-compiled_at: 2026-12-20T20:43:13Z
+compiled_at: 2026-12-21T09:33:24Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -19,6 +19,7 @@ sources:
   - seam-testing-20261107T202328-jay-flowers
   - test-quality-20261105T203844-jay-flowers
   - test-quality-20261106T194049-jay-flowers
+  - scaffold-drift-20261220T002342-jay-flowers
 ---
 
 # scaffold-testing
@@ -56,6 +57,12 @@ The test walks only the embedded side, so a new canonical file with no mirror ca
 For a new shared lib module, update the staging list in `plugin_activation.go`, the `isToolOwned` and `isDivisorAsset` registrations in `scaffold.go` and their test-table rows, the mirror under `internal/scaffold/assets/opencode/lib/`, the expected-assets “Shared lib modules” block, and `task42CanonicalAssets` in the same change [scaffold-20261115T060900-jay-flowers].
 Do not register a shared lib module in `isActivationGatedAsset`, which gates only the plugin index files [scaffold-20261115T060900-jay-flowers].
 `TestStageReviewPluginSources_CoversImportedLibModules` checks staging coverage, `TestAssetPaths_MatchExpected` checks the expected deployed inventory, and the create, skip-existing, and force-overwrite count tests derive their counts from `expectedInitiallyDeployedAssetPaths` [scaffold-20261115T060900-jay-flowers].
+
+`TestEmbeddedAssets_MatchSource` in `internal/scaffold/scaffold_test.go` skips `specify/` assets, so each content change to the embedded constitution template at `internal/scaffold/assets/specify/memory/constitution.md` needs a dedicated pin test [scaffold-drift-20261220T002342-jay-flowers].
+An assertion that the removed bullet's anchor is absent does not check that the other bullets retain their exact wording and spacing or that no fragments of the removed bullet remain [scaffold-drift-20261220T002342-jay-flowers].
+Add positive substring assertions for each surviving bullet lead and the wording and spacing that must remain verbatim, plus negative assertions for fragments such as the removed bold lead, destination reference, and exemption sentence [scaffold-drift-20261220T002342-jay-flowers].
+Alternatively, compare the deployed copy byte for byte against the embedded asset, ignoring only the version-marker line [scaffold-drift-20261220T002342-jay-flowers].
+Manual verification recorded once per change does not provide lasting regression protection [scaffold-drift-20261220T002342-jay-flowers].
 
 When adding an activation-staged asset, update both the scaffold inventory and drift coverage (`expectedAssetPaths`, `task42CanonicalAssets`, `TestIsToolOwned`, and `TestIsDivisorAsset`) and the environment-dependent “N files processed” range in `cmd/unbound-force/main_test.go`'s `TestRunInit_FreshDir` [scaffold-assets-20261125T010401-jay-flowers].
 Update the comment above the CLI assertion too, so it explains the revised count and why activation makes it vary [scaffold-assets-20261125T010401-jay-flowers].
