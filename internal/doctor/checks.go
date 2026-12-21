@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/unbound-force/unbound-force/internal/scaffold"
+	"github.com/unbound-force/unbound-force/internal/schemas"
 )
 
 // defaultEmbeddingModel is the enterprise-grade embedding model
@@ -2986,4 +2988,240 @@ func parseSemverComponent(value string) (uint32, error) {
 		parsed = parsed*10 + digit
 	}
 	return parsed, nil
+}
+
+// reviewMatrixGroupName is the report group the review matrix check
+// populates (specs/038 User Story 3).
+const reviewMatrixGroupName = "Review Matrix"
+
+// reviewMatrixFileName names the deployed review matrix in result
+// entries, matching the file-centric naming checkDCPConfig uses for
+// per-file results (".opencode/dcp.jsonc").
+const reviewMatrixFileName = ".uf/review-matrix.yaml"
+
+// checkReviewMatrix builds the "Review Matrix" group: the doctor-side
+// missing-reviewer advisory (specs/038 FR-011), the disabled-security
+// warning (FR-017), and the superseding-pair suppression shared with the
+// uf init merge (FR-020).
+//
+// It returns nil — the group is skipped entirely — when the target has no
+// .uf/review-matrix.yaml. FR-011's advisory targets a STALE matrix: a
+// shipped reviewer missing relative to the enrollment the current release
+// ships. A repo without the file never scaffolded one, and the Scaffolded
+// Files group already fails unscaffolded repos, so emitting
+// every-reviewer-missing noise (six reviewers × four modes) for every
+// non-uf directory doctor runs against would bury the signal. This
+// mirrors checkReviewPlugins' nil-on-absent-manifest contract (SC-FR-005):
+// existing projects without the artifact are unaffected.
+//
+// The check performs no network I/O and writes nothing: it reads the
+// deployed matrix through the injected ReadFile seam (defaults() fills it
+// with os.ReadFile in production), validates against the embedded
+// canonical schema and capabilities via the narrow scaffold accessors,
+// and reads embedded assets only.
+func checkReviewMatrix(opts *Options) *CheckGroup {
+	// The nil fallback mirrors checkDCPConfig: defaults() already fills
+	// opts.ReadFile with os.ReadFile, so production behavior is
+	// unchanged, while direct check calls with a zero-value Options
+	// still read the real filesystem.
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+
+	matrixData, err := readFile(filepath.Join(opts.TargetDir, ".uf", "review-matrix.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+
+	group := &CheckGroup{
+		Name:    reviewMatrixGroupName,
+		Results: []CheckResult{},
+	}
+	if err != nil {
+		// Present but unreadable (permissions, dangling symlink): the
+		// check cannot run, and silently skipping would hide the very
+		// state it exists to surface. A Warn names the failure without
+		// failing doctor over an environment problem.
+		group.Results = append(group.Results, CheckResult{
+			Name:     reviewMatrixFileName,
+			Severity: Warn,
+			Message:  fmt.Sprintf("could not read the review matrix: %v", err),
+		})
+		return group
+	}
+
+	group.Results = append(group.Results, reviewMatrixResults(matrixData)...)
+	return group
+}
+
+// reviewMatrixResults evaluates the deployed review matrix bytes against
+// the shipped enrollment and returns the group's result set: one
+// validation advisory when the matrix fails validation (FR-011 second
+// sentence), the per-(reviewer, mode) advisories otherwise, or a single
+// Pass result when every shipped reviewer is listed, disabled, or
+// superseded everywhere. Reviewers are evaluated in sorted name order and
+// modes in ReviewModes order, so the result sequence is deterministic.
+func reviewMatrixResults(matrixData []byte) []CheckResult {
+	schemaData, err := scaffold.ReviewMatrixSchema()
+	if err != nil {
+		return reviewMatrixInternalError("read embedded review matrix schema", err)
+	}
+	capabilitiesData, err := scaffold.ReviewerCapabilities()
+	if err != nil {
+		return reviewMatrixInternalError("read embedded reviewer capabilities", err)
+	}
+
+	// Validation first, fail-closed (FR-002), exactly as the merge does:
+	// on failure one advisory carries the wrapped validation error and
+	// names the offending entry, standing in for the missing-reviewer
+	// check on this run — and the FR-017 security warning stays
+	// suspended too, because an invalid disabled entry cannot be
+	// trusted to say who is disabled. Both checks resume once the entry
+	// is fixed (FR-011 second sentence). Fail severity matches the
+	// models' "required item ... invalid" contract: an invalid matrix
+	// blocks the init merge and dispatch validation alike.
+	if err := schemas.ValidateReviewMatrix(schemaData, matrixData, capabilitiesData); err != nil {
+		return []CheckResult{{
+			Name:        reviewMatrixFileName,
+			Severity:    Fail,
+			Message:     fmt.Sprintf("invalid review matrix: %v — fix the invalid entry; missing-reviewer advisories resume once the matrix validates", err),
+			InstallHint: "Fix the disabled entry in .uf/review-matrix.yaml",
+		}}
+	}
+
+	shipped, err := schemas.ShippedReviewers(capabilitiesData)
+	if err != nil {
+		return reviewMatrixInternalError("derive shipped reviewers", err)
+	}
+	securityClass, err := schemas.SecurityClassReviewers(capabilitiesData)
+	if err != nil {
+		return reviewMatrixInternalError("derive security-class reviewers", err)
+	}
+
+	// Post-validation the matrix decodes cleanly; alias-referenced
+	// advisor lists resolve here (yaml.Unmarshal follows anchors), which
+	// is the correct read-only semantics — the advisory reports the
+	// effective matrix dispatch schedules, while the merge's Node pass
+	// skips aliases because it must write bytes back.
+	var matrix struct {
+		Advisor  map[string][]string `yaml:"advisor"`
+		Disabled any                 `yaml:"disabled"`
+	}
+	if err := yaml.Unmarshal(matrixData, &matrix); err != nil {
+		return reviewMatrixInternalError("parse review matrix advisor entries", err)
+	}
+
+	// A mode with no advisor list is vacuously missing every shipped
+	// reviewer — the doctor-side mirror of the T010 materialization
+	// decision: an absent list is never read as "nothing to check", or
+	// the advised `uf init` could never fulfill its half of the
+	// remediation (FR-005/FR-008).
+	listedByMode := make(map[string]map[string]bool, len(matrix.Advisor))
+	for mode, agents := range matrix.Advisor {
+		members := make(map[string]bool, len(agents))
+		for _, agent := range agents {
+			members[agent] = true
+		}
+		listedByMode[mode] = members
+	}
+	disabled := scaffold.NewDisabledSet(matrix.Disabled)
+
+	reviewerNames := make([]string, 0, len(shipped))
+	for name := range shipped {
+		reviewerNames = append(reviewerNames, name)
+	}
+	slices.Sort(reviewerNames)
+
+	var advisories []CheckResult
+	for _, reviewer := range reviewerNames {
+		superseders := scaffold.SupersedersOf(reviewer)
+		for _, mode := range scaffold.ReviewModes() {
+			switch {
+			case disabled.IsDisabled(reviewer, mode):
+				// FR-017: a disabled security-class reviewer always
+				// warns, even when listed in the mode's advisor (the
+				// disabled pair still suppresses its dispatch, FR-004),
+				// so disabling the security review layer is never
+				// invisible. Non-security suppression stays silent by
+				// design — disabled is the documented opt-out.
+				if securityClass[reviewer] {
+					advisories = append(advisories, CheckResult{
+						Name:     reviewer,
+						Severity: Warn,
+						Message: fmt.Sprintf("security-class reviewer '%s' is disabled for '%s' — security review coverage is off for that mode; remove '%s' from disabled[%s] to restore it",
+							reviewer, mode, reviewer, mode),
+						Detail: reviewMatrixAdvisoryDetail(reviewer, mode),
+					})
+				}
+			case listedByMode[mode][reviewer]:
+				// Listed: the healthy state, nothing to report.
+			case supersedersListed(superseders, listedByMode[mode]):
+				// FR-020: the mode lists a superseding reviewer, so the
+				// superseded reviewer is intentionally absent here.
+			default:
+				advisories = append(advisories, CheckResult{
+					Name:     reviewer,
+					Severity: Warn,
+					Message: fmt.Sprintf("shipped reviewer '%s' missing from '%s' advisor and not disabled — re-run 'uf init' or add to disabled[%s]",
+						reviewer, mode, mode),
+					Detail: reviewMatrixAdvisoryDetail(reviewer, mode),
+				})
+			}
+		}
+	}
+
+	if len(advisories) == 0 {
+		return []CheckResult{{
+			Name:     reviewMatrixFileName,
+			Severity: Pass,
+			Message:  "all shipped review-capable personas are listed or disabled in every dispatch mode",
+		}}
+	}
+	return advisories
+}
+
+// supersedersListed reports whether any of the superseding reviewers is
+// a member of the mode's advisor list. An empty superseder set or an
+// absent mode list never suppresses.
+func supersedersListed(superseders []string, members map[string]bool) bool {
+	for _, superseder := range superseders {
+		if members[superseder] {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewMatrixAdvisoryDetail renders the machine-parseable advisory
+// payload (specs/038 data-model "Doctor Advisory"): reviewer and mode as
+// a compact JSON object in CheckResult.Detail, the message template in
+// CheckResult.Message. Stable fields — not prose — are what FR-019 pins,
+// so prose-only governance cannot regress the payload silently.
+func reviewMatrixAdvisoryDetail(reviewer, mode string) string {
+	payload, err := json.Marshal(struct {
+		Reviewer string `json:"reviewer"`
+		Mode     string `json:"mode"`
+	}{reviewer, mode})
+	if err != nil {
+		// Unreachable: marshalling two plain strings cannot fail. An
+		// empty detail degrades the advisory to prose-only rather than
+		// failing the check over an impossible encoding error.
+		return ""
+	}
+	return string(payload)
+}
+
+// reviewMatrixInternalError renders the single Warn result the check
+// degrades to when an input it cannot proceed without — an embedded
+// asset, the enrollment derivation, or a post-validation decode — fails.
+// All of these are unreachable with the embedded canonical assets (the
+// same bytes the merge validates against); the branch exists so the
+// check fails visibly instead of silently vacating behind an empty set.
+func reviewMatrixInternalError(op string, err error) []CheckResult {
+	return []CheckResult{{
+		Name:     reviewMatrixFileName,
+		Severity: Warn,
+		Message:  fmt.Sprintf("review matrix check could not run: %s: %v", op, err),
+	}}
 }
