@@ -278,23 +278,35 @@ defaults.
 
 | File | Purpose |
 |------|---------|
-| `.uf/review-matrix.yaml` | Named model profiles and ordered per-mode, per-agent run arrays, plus `limits` (persona/run/timeout/cost). Project-owned: seeded once on first deploy, survives plain `uf init` re-runs, reset to canonical only by `--force`. |
+| `.uf/review-matrix.yaml` | Named model profiles and ordered per-mode, per-agent run arrays, plus `limits` (persona/run/timeout/cost) and the optional `disabled` opt-out (a flat agent list or a per-mode mapping). Project-owned: seeded once on first deploy, merged on plain `uf init` re-runs (missing shipped reviewers appended, everything else preserved), reset to canonical only by `--force`. |
 | `.uf/review-matrix.override.yaml` | Per-developer model/variant overrides for specific profile tiers. Only `profiles.<tier>.[model, variant]` paths are permitted (whitelist). Gitignored — each developer maintains their own; seeded once as a comment-only stub on first `uf init` (or `uf init --overrides`), never modified afterwards, not even by `--force`. |
 | `.uf/reviewer-capabilities.yaml` | Classifies each Divisor persona as review or content and declares its ordered review scopes. Project-owned: seeded once on first deploy, survives plain `uf init` re-runs, reset to canonical only by `--force`. |
 | `.uf/sibling-repos.yaml` | Declares the sibling repositories eligible for bounded evidence acquisition. |
 | `.uf/preflight.yaml` | Project-declared pre-flight checks (`name`, `run`, `args`, `requires`, `paths`, `gate: required\|advisory`, `timeout_seconds`) run by the `uf_preflight_declared_checks` tool (pre-flight Phase 2b) alongside the tools detected from config files. Each check runs with the repository root as its working directory — a merge-base worktree during `soft-gate` baseline re-runs — with `UF_PREFLIGHT_PROJECT_ROOT` always set to the primary checkout root for config discovery. Never mapped to a CI check, so every mode runs them; in `soft-gate` the tool classifies required failures against a merge-base worktree. Project-owned: seeded once as an empty template, survives plain `uf init` re-runs, reset only by `--force`. |
 
 `.uf/review-matrix.yaml` and `.uf/reviewer-capabilities.yaml` are the
-review-config files and share identical scaffold ownership semantics:
-each is a project-owned extension point, seeded once on first deploy
-from the embedded canonical asset, skipped on plain `uf init` re-runs
-(locally added `reviewers:` entries and matrix customizations survive
-byte-for-byte), and reset to the canonical asset only by
-`uf init --force` -- a destructive reset for both files that discards
-local entries. `.uf/review-matrix.override.yaml` is deliberately
-different: it is gitignored, per-developer, seeded once as a
-comment-only stub on first `uf init` (or `uf init --overrides`),
-and never modified afterwards -- not even by `--force`.
+review-config files: each is a project-owned extension point, seeded
+once on first deploy from the embedded canonical asset and reset to
+the canonical asset only by `uf init --force` -- a destructive reset
+for both files that discards local entries. Their plain `uf init`
+re-run behavior differs. `.uf/reviewer-capabilities.yaml` is skipped
+entirely (locally added `reviewers:` entries survive byte-for-byte),
+while `.uf/review-matrix.yaml` receives a non-destructive merge:
+every shipped review-capable persona missing from a mode's `advisor`
+list is appended, with profiles, defaults, `always`, `runs`,
+`limits`, custom agents, and inline comments preserved, and the file
+reported under `updated` naming each reviewer added. The merge never
+re-adds a reviewer listed under `disabled` -- a flat agent list
+applying to all modes, or a per-mode mapping such as
+`disabled: { code: [divisor-curator] }` -- and dispatch skips a
+disabled reviewer in normal and full mode, taking precedence over
+explicit `runs` targets. `uf doctor` warns when a shipped reviewer
+is neither listed nor disabled in a mode, and always warns when a
+security-class reviewer is disabled. `.uf/review-matrix.override.yaml`
+is deliberately different: it is gitignored, per-developer, seeded
+once as a comment-only stub on first `uf init` (or `uf init
+--overrides`), and never modified afterwards -- not even by
+`--force`.
 
 Each file has a corresponding JSON Schema under `schemas/` (and a
 scaffold mirror under `internal/scaffold/assets/uf/schemas/`), so invalid

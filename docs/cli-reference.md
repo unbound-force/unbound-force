@@ -26,6 +26,18 @@ replaced only by `--force`. Per-developer files
 `.uf/review-matrix.override.yaml`) are seeded once as comment-only
 stubs, never modified afterwards, and never reset by `--force`.
 
+On plain re-runs, one project-owned file is merged rather than
+skipped: `.uf/review-matrix.yaml` receives a non-destructive merge
+that appends each shipped review-capable persona missing from a
+mode's `advisor` list while preserving every existing profile,
+default, `always`/`runs` entry, limit, custom agent, and comment.
+The file is reported under `updated` with the merge detail:
+`added <agent> → [<modes>]`, `skipped superseded: <agent> -> [<modes>]`,
+and `skipped disabled: <agent> -> [<modes>]` clauses. A reviewer
+listed under `disabled` (a flat agent list or a per-mode mapping)
+is never re-added by the merge and is skipped by dispatch in
+normal and full mode.
+
 ```
 uf init [flags]
 ```
@@ -93,7 +105,7 @@ unbound-force v0.9.0 (commit abc1234, built 2026-05-01T12:00:00Z)
 Diagnose the Unbound Force development environment. Checks for
 required tools, version managers, scaffolded files, hero
 availability, Replicator status, MCP server configuration,
-and agent/skill integrity.
+agent/skill integrity, and review-matrix enrollment.
 
 When the `replicator` binary is present, its version is checked
 against a v0.7.0 floor: at or above the floor the check Passes
@@ -101,6 +113,17 @@ with the detected version, while a below-floor install Warns
 (never Fails) with a `brew upgrade unbound-force/tap/replicator`
 upgrade hint. Version-command failures fail open to a "version
 could not be verified" warning.
+
+The `Review Matrix` group evaluates the deployed
+`.uf/review-matrix.yaml` against the shipped reviewer enrollment.
+A shipped review-capable persona that is neither listed in a
+mode's `advisor` array nor covered by the `disabled` or
+superseding opt-outs warns with a suggestion to re-run `uf init`
+or add it to `disabled[<mode>]`. Disabling a security-class
+reviewer (`divisor-adversary`, `divisor-sre`) always warns, so
+security review coverage is never silently off. An invalid
+`disabled` entry fails the check with the offending entry named;
+missing-reviewer advisories resume once the matrix validates.
 
 Exit code 0 when all checks pass or only warnings exist.
 Exit code 1 when any check fails.
