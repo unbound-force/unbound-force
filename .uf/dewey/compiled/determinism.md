@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:18:04Z
+compiled_at: 2026-12-21T09:17:22Z
 compiled_by: dewey-distill-auto
 sources:
   - command-authoring-20261015T020325-jay-flowers
@@ -119,6 +119,7 @@ sources:
   - determinism-20261125T182604-jay-flowers
   - determinism-20261207T015446-jay-flowers
   - determinism-20261208T143617-jay-flowers
+  - determinism-20261219T225850-jay-flowers
 topic: determinism
 synthesis_model: gpt-6.2-sol
 ---
@@ -147,6 +148,7 @@ and MUST collapse into one intent-level tool.
 - Design-time judgment does not make runtime evaluation judgment-based: keep chosen thresholds and path sets in the tool under DE-006, and extract the fixed fetch, parse, compare, select, and render procedure in the same increment [determinism-20261108T171654-jay-flowers, determinism-20261108T180413-jay-flowers, determinism-20261108T180419-jay-flowers]. PR #993's light-versus-full re-review evaluator had feasible precedents in `fetch_pr_checks` and `fetch_pr_review_context`; extraction could validate untrusted response schemas, fail closed on compare-fetch as well as review-fetch failures, and pin the sensitive-path matcher [determinism-20261108T171654-jay-flowers, determinism-20261108T180413-jay-flowers].
 - The determinism review surface is path-gated to agent, command, skill, pack, and AGENTS.md instructions plus tool code in `.opencode/plugins` and `.opencode/lib`; human-facing runbooks in `docs/` and changelog prose are outside it, even when they contain copy-paste commands and conditional fallbacks [determinism-20261110T221605-jay-flowers, determinism-20261112T172754-jay-flowers]. Corroborate a docs-only diff with empty instruction-delta and seam lists, then approve without out-of-diff or cross-domain findings; runbook accuracy belongs to Scribe/Curator [determinism-20261110T221605-jay-flowers, determinism-20261112T172754-jay-flowers].
 - Passing the twice-test does not establish correctness: compare an extracted guard's truth table against the spec row by row, and test every producer-emitted input class, including empty and unknown values [determinism-20261207T015446-jay-flowers]. In PR #1402, both `isHumanThread` implementations routed an empty `authorType` from the parser into the automation branch around the RTH-FR-004 consent gate; comments and the tool description did not make the branches fail closed [determinism-20261207T015446-jay-flowers].
+- Apply the twice-test to the detector as a whole, not just to each poll: the same message history must yield the same result regardless of sampling phase [determinism-20261219T225850-jay-flowers]. A detector that reads only the latest message misses work completed between polls unless a sample lands before the next message, and can count one logical event multiple times when it spans messages such as a compaction trigger, summary, and continuation prompt [determinism-20261219T225850-jay-flowers]. Anchor each poll on the previously observed message ID and read every message since it, widening the window in a fixed sequence (1, 4, 16, 64) only while the anchor is out of reach and stopping at the full session history [determinism-20261219T225850-jay-flowers]. The uf#1576 compaction-storm replay pins identical counts across all 30 sampling phases; before the fix, counts ranged from 1 to 9 depending on phase [determinism-20261219T225850-jay-flowers].
 
 ### Mechanical-prose extraction and DE-001 concessions
 
