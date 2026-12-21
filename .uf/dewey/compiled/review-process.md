@@ -1,7 +1,7 @@
 ---
 topic: review-process
 tier: draft
-compiled_at: 2026-12-20T20:40:01Z
+compiled_at: 2026-12-21T09:31:33Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -30,6 +30,9 @@ sources:
   - review-tooling-20261030T010348-jay-flowers
   - review-verification-20261105T225119-jay-flowers
   - review-workflow-20261110T230604-jay-flowers
+  - review-dispatch-20261219T220218-jay-flowers
+  - review-dispatch-20261219T233605-jay-flowers
+  - review-dispatch-20261220T014727-jay-flowers
 ---
 
 # review-process
@@ -48,21 +51,29 @@ In a dispatched review, if the merge base equals HEAD and a known-changed file s
 
 An uncommitted-local diff omits artifacts already committed on the feature branch, but the working tree contains both HEAD and uncommitted changes. [review-process-20261027T182841-jay-flowers] Read the working-tree file before either flagging a required documentation artifact as missing or accepting a review-context assertion that it exists. [review-process-20261027T182841-jay-flowers] In the replicator-version-floor review, the required entry was committed in HEAD `4b3d0fe0` and absent from the uncommitted-local diff; reading `CHANGELOG.md` lines 9–32 confirmed it was present and prevented a false finding. [review-process-20261027T182841-jay-flowers]
 
+Uncommitted-local diff capture also excludes untracked files outside the feature directory; stage a new test file outside that directory with `git add` before recapturing the diff, then verify that the file appears in the diff manifest. [review-dispatch-20261220T014727-jay-flowers]
+
 ## Fix defects rather than just documenting them
 
 Treat a review-council advisory recorded in a Dewey learning as known but unresolved unless the PR also fixes the defect. [review-process-20261030T140016-jay-flowers] In PR #874, the `TMPDIR` restore and the extraction of a helper into the shared test harness created in that PR were recorded in `.uf/dewey/learnings` but shipped unfixed, so a follow-up review raised them again as MEDIUM findings. [review-process-20261030T140016-jay-flowers] When the fix is smaller than the learning that records it, apply the fix in the same PR and keep the learning focused on the transferable insight. [review-process-20261030T140016-jay-flowers]
 
 Before closing a council iteration, compare each newly harvested learning’s prescriptive clauses with the checks that actually shipped: a learning can preserve a finding that never made the consolidated list, since children cannot submit findings after consolidation. [review-verification-20261105T225119-jay-flowers] In PR #955, iteration 1 shipped the `HEAD_MERGE_REF` cross-check, but only the harvested learning called for verifying that `HEAD_REMOTE` resolved to the PR’s head repository; that missing check survived to iteration 3. [review-verification-20261105T225119-jay-flowers]
 
+Before reporting a fix to a re-review council, verify its observable effect: execute the action, capture the verification output, and only then mark the checklist item complete and claim the fix in the review context. [review-dispatch-20261220T014727-jay-flowers] In the second `review-matrix-source-of-truth` code-review iteration, the context claimed that tracking issue #1631 had received the docs label, but the labeling command had never run; the curator checked with `gh issue view`, found no labels, and raised the advisory again. [review-dispatch-20261220T014727-jay-flowers]
+
 ## Sweep all affected artifacts after a review fix
 
 When a review fix changes behavior, wording, or scope, grep the change directory for the superseded phrase or pattern and update every affected artifact in the same pass: implementation, spec deltas, regression tests, CHANGELOG, design decisions, proposal bullets, and tasks. [review-fix-sweep-20261102T230747-jay-flowers, review-tooling-20261030T010348-jay-flowers] On `opsx/fix-uf-finale-ci-poll-gh-schema`, the implementation, FCP-FR-002 spec delta, test, and CHANGELOG all reflected the tightened PR-not-found stderr match, but `design.md` D5 and `proposal.md` item 5 still described the loose match; all four second-round reviewers flagged the contradiction despite the regression test bounding the practical risk. [review-fix-sweep-20261102T230747-jay-flowers] In `extend-fetch-pr-review-context`, fixing the blog-decline wording in task 5.1 left the proposal’s Content pipeline bullet and task 5.3’s fixed file-list scope unchanged, so the follow-up review found the same defect again. [review-tooling-20261030T010348-jay-flowers]
+
+When a change reverses planner behavior, treat the planner’s instruction file as a behavior contract and diff it before the spec claims “no instruction or command prose changes.” [review-dispatch-20261219T220218-jay-flowers] In the `review-matrix-source-of-truth` spec review, a membership gate that skipped agents outside the matrix contradicted three decision points in `.opencode/skills/dispatch-advisor/SKILL.md`: Plan Contract promised one host-model run for agents absent from both explicit and advisor configuration, Full Panel included every discovered review-capable persona, and Fail Closed returned INCONCLUSIVE for an unknown discovered agent. [review-dispatch-20261219T220218-jay-flowers] Include the skill’s scaffold mirror under `internal/scaffold/assets/opencode/skills/` in the change’s mirror-sync task list. [review-dispatch-20261219T220218-jay-flowers]
 
 ## Split composite feedback by remedy and workflow tier
 
 Give each remedy its own disposition rather than forcing one verdict on a composite comment. [feedback-triage-20261107T170616-jay-flowers, feedback-triage-20261107T170618-jay-flowers, review-process-20261107T162513-jay-flowers] In PR #957 item 4, accept the drift guard for the Makefile `PLUGIN_TEST_NPM` pin and its `ci_security.yml` `osv_plugin_transitive` twin: a comment linking the two cannot fail on a one-sided bump, but a `findProjectRoot`-based parity test following `TestEmbeddedAssets_MatchSource` can, and single-sourcing the CI step through the Makefile variable avoids duplication altogether. [feedback-triage-20261107T170616-jay-flowers, feedback-triage-20261107T170618-jay-flowers] Leave recording `npm@11.6.2` `dist.integrity` to the author under accepted-risk class A7; if adopted, prefer an enforced record or include the resolution command and an explicit re-resolution requirement on bumps rather than leaving a bare hash that can silently go stale. [feedback-triage-20261107T170616-jay-flowers, feedback-triage-20261107T170618-jay-flowers]
 
 When feedback asks for both an in-PR content repair and a preventive CI gate, land the docs-only repair in the current PR and route the gate to a tracked, spec-governed follow-up that references the review; `AGENTS.md` requires a spec for CI changes, and commit scope rules keep them out of a docs chore branch. [review-process-20261107T162513-jay-flowers] The learning truncation recurred from PR #949 to PR #968 after `cd603598` repaired the sentences without shipping a gate. [review-process-20261107T162513-jay-flowers] Check that the literal remedy is feasible before planning it: re-exporting is not an option when the source sessions and dispatch artifacts are available only on the authoring machine. [review-process-20261107T162513-jay-flowers]
+
+When the `/uf.unleash` code-review council consolidates to CHANGES_REQUESTED, sort findings by the kind of work each fix requires before acting. [review-dispatch-20261219T233605-jay-flowers] For curation actions such as filing a docs-tracking issue, the parent must obtain explicit human approval through the question tool and perform the action itself, never delegating it to a child. [review-dispatch-20261219T233605-jay-flowers] Delegate code fixes to the implementer by prompt only, with no checkpoint or human decision. [review-dispatch-20261219T233605-jay-flowers] In the `uf-init-update-divisor-personas` run, the parent addressed the HIGH docs-tracking gap by filing `unbound-force/unbound-force#1623` after approval, while the implementer handled the two LOW fixes: subtest restructuring and a `--divisor-mode` coverage gap. [review-dispatch-20261219T233605-jay-flowers] Routing each finding to the appropriate owner brought the council to APPROVE WITH ADVISORIES after one fix-loop iteration. [review-dispatch-20261219T233605-jay-flowers]
 
 ## Validate harvested learnings before committing
 
