@@ -1,7 +1,7 @@
 ---
 topic: test-quality
 tier: draft
-compiled_at: 2026-12-20T20:52:24Z
+compiled_at: 2026-12-21T09:40:44Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -58,6 +58,13 @@ sources:
   - test-quality-20261130T193742-jay-flowers
   - test-quality-20261130T193744-jay-flowers
   - test-quality-20261214T003153-jay-flowers
+  - test-quality-20261218T213117-jay-flowers
+  - test-quality-20261218T215705-jay-flowers
+  - test-quality-20261219T233530-jay-flowers
+  - test-quality-20261219T233531-jay-flowers
+  - test-quality-20261219T235850-jay-flowers
+  - test-quality-20261220T000115-jay-flowers
+  - test-quality-20261220T002341-jay-flowers
 ---
 
 # test-quality
@@ -130,7 +137,11 @@ A hardcoded list of command consumers verifies the wording in known files but ca
 
 Derive prose pins from the full Given/When/Then scenarios in the spec delta, not just visible edits such as table rows: extract each bullet and AND-clause and check that each has a matching assertion [test-quality-20261108T231658-jay-flowers]. In PR #990, the obligation to retain advisories as inline comments whichever event is used landed without a pin, and the self-authored paragraph’s existing `TestCommandContracts_ReviewPrSelfAuthoredMapping` pin did not cover the new sentence clarifying that an advisory verdict can map to `APPROVE` [test-quality-20261108T231658-jay-flowers]. Assert that retired conflicting prose is absent when the normalized fragment cannot also match its replacement, as with the old `| APPROVE WITH ADVISORIES | `​`COMMENT`​` |` row after `normalizeCommandText` [test-quality-20261108T231658-jay-flowers].
 
+For removal scenarios, assert both that every specified fragment is gone and that every enumerated survivor remains; checking only the anchor that motivated the change covers neither the other removed fragments nor the surviving content [test-quality-20261219T235850-jay-flowers]. In `TestScaffoldOutput_NoWebsiteRuleReferences`, the anchor check covered embedded, deployed, and repository copies of the constitution, but SC-FR-001 also required eight surviving Development Workflow bullets and the absence of the removed bullet’s bold lead and exemption sentence [test-quality-20261219T235850-jay-flowers]. Drift detection skips `specify/` assets, and the doctor advisory scans only for the anchor, so neither covered the missing clauses [test-quality-20261219T235850-jay-flowers]. Pin each surviving bullet by its lead rather than freezing the entire document in a golden file, and assemble forbidden fragments by concatenation so the test source does not contain the literal text it bans [test-quality-20261219T235850-jay-flowers].
+
 For a multi-line workflow input, assert every command in the block; use exact-value assertions for single-value inputs [test-quality-20261126T163531-jay-flowers]. In `internal/homebrew/workflow_test.go`, checking only `test -L` in `tap_install_check` left the `--version` invocation unprotected, while `go_install_check` already had an exact-value pin [test-quality-20261126T163531-jay-flowers].
+
+When extracting a value from a command template, anchor to a marker unique to the target section, such as its “DELEGATE with” occurrence, or match the full distinguishing shape of the target sentence against whitespace-normalized text [test-quality-20261218T213117-jay-flowers, test-quality-20261218T215705-jay-flowers]. A first-occurrence slice can start in the Description list rather than the detail section, letting the first regex match capture a neighboring section’s budget [test-quality-20261218T213117-jay-flowers, test-quality-20261218T215705-jay-flowers]. In PR #1594 (issue #1577), `finale-delegation-budget.test.ts` read the preceding delegation’s 14400000 instead of the finale’s 1500000, so its wall-clock assertion still passed when the finale timeout was reverted to 600000 [test-quality-20261218T215705-jay-flowers]. Matching the sentence that specifies both a timeout in minutes and an `idle_timeout` distinguishes it from the preceding command-path ceiling [test-quality-20261218T213117-jay-flowers, test-quality-20261218T215705-jay-flowers]. Before landing a regression pin, temporarily revert the guarded value and confirm that the new test itself fails, rather than relying on an unrelated presence check that can catch a bare revert but miss a coordinated undersized retune [test-quality-20261218T213117-jay-flowers, test-quality-20261218T215705-jay-flowers].
 
 ## Verify wiring and downstream effects
 
@@ -142,9 +153,13 @@ For a clamped timeout, advance fake timers past the effective window but not the
 
 For a “MUST NOT report” requirement, put the excluded entity in the state that would trigger a report if it were included [test-quality-20261110T152125-jay-flowers]. A correctly installed user-added dependency cannot distinguish a shipped-only drift check from one that checks every dependency; use a mismatched or absent install and assert that the check still passes without naming it [test-quality-20261110T152125-jay-flowers].
 
+When narrowing a file scan, put an in-scope control of the same shape alongside the excluded fixture in the same repository; assert that the excluded name is absent and the control name appears with its exact value, so skipping every file cannot pass [test-quality-20261219T233530-jay-flowers, test-quality-20261220T000115-jay-flowers]. The shipped-persona exclusion tests use a user-owned agent with a stale model pin as that control [test-quality-20261219T233530-jay-flowers]. Move existing fixtures off newly excluded basenames and comment on which original behavior each new basename isolates, so sorting, fail-open, sanitization, and no-pin tests do not pass merely because their files were skipped [test-quality-20261219T233531-jay-flowers, test-quality-20261220T000115-jay-flowers]. The SC-FR-017/018 narrowing relocated nine fixtures in `agent_model_pins_test.go` and `doctor_test.go` [test-quality-20261219T233531-jay-flowers].
+
 Before asserting that every recorded command has a flag or argument, assert that the recorder is nonempty so a skipped command path cannot pass vacuously [test-quality-20261105T195340-jay-flowers]. Assert a success envelope explicitly before checking a false-valued field: a short-circuiting boolean can turn an error envelope into the expected false, and an unguarded conditional can skip its assertions entirely [test-quality-20261107T160210-jay-flowers]. Prefer comparison with the complete success envelope when the whole result is contractual [test-quality-20261107T160210-jay-flowers].
 
 When an injected dependency makes a finding disappear, prove the test actually exercises that dependency by showing that the same fixture produces the finding with real reads [test-quality-20261130T184223-jay-flowers, test-quality-20261130T193742-jay-flowers]. In `TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam`, the stale-pinned fixture yields Warn with real reads and Pass with “no stale pins” when the injected reader returns `os.ErrNotExist`; bypassing the seam would leave the result at Warn [test-quality-20261130T184223-jay-flowers]. Alternatively, add a control subtest that requires a finding from a fixture known to produce one, as in `TestFindStaleAgentModelPinsFS_TemplateStillPins` [test-quality-20261130T193742-jay-flowers].
+
+Use the same two-phase shape whenever a check is documented to fail open on a read error: `TestCheckStaleWebsiteRule_FailOpenThroughReadFileSeam` first asserts Warn with real reads, then makes `opts.ReadFile` fail and asserts Pass with the verbatim “not scanned (unreadable)” message in the same repository [test-quality-20261220T002341-jay-flowers].
 
 ## Exercise CLI scope and exit behavior at the boundary
 
