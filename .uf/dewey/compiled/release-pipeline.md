@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:37:24Z
+compiled_at: 2026-12-21T09:28:11Z
 compiled_by: dewey-distill-auto
 sources:
   - ci-1
@@ -39,6 +39,7 @@ sources:
   - uf-unleash-20261217T160611-jay-flowers
   - workflow-governance-20261024T160648-jay-flowers
   - workflow-resume-gates-20261105T214909-jay-flowers
+  - review-dispatch-20261220T012429-jay-flowers
 topic: release-pipeline
 synthesis_model: gpt-6.2-sol
 ---
@@ -180,6 +181,10 @@ Closing keywords no-op on already-closed issues; use `Refs #N` and note the prio
 Review `/uf.unleash` behavior changes for the workflow entry path separately from implementation quality: prior pipeline-behavior changes used OpenSpec, and quick-tier routing produces a `quick/<name>` branch. [workflow-governance-20261024T160648-jay-flowers]
 Check `openspec/changes/` and the branch prefix against the tier table; a bare branch with no tier decision or risk-floor check, a PR body as the only intent record, and a changelog without a Spec path indicate that no tier was entered. [workflow-governance-20261024T160648-jay-flowers]
 Faithful implementation, a changelog, a byte-identical scaffold mirror, and a pin test cap the entry-path finding at HIGH rather than CRITICAL; they do not cure it, and user-facing workflow changes still need the `AGENTS.md` documentation-issue gate checked separately. [workflow-governance-20261024T160648-jay-flowers]
+
+When a dispatch-policy change removes a silent fallback such as host-model runs and makes explicit configuration a hard gate, inventory every reviewer that reached the panel through the fallback, not just the personas named in the design's risk section, and record an operator decision for each. [review-dispatch-20261220T012429-jay-flowers]
+Use the removed test assertion for `source: "host"` to identify which reviewers the fallback actually ran. [review-dispatch-20261220T012429-jay-flowers]
+Add a plan-level regression test against the repo's own live policy files: fixture-based suites can stay green on synthetic matrices while live policy silently drops a review dimension with no CI signal. [review-dispatch-20261220T012429-jay-flowers]
 
 On quick-tier `/uf.unleash` resume, if `get_progress` returns null because the previous run exited before persisting checkpoints, re-verify the working tree against the work item and restore the tier-routing and implementation checkpoints with prior-completion evidence rather than re-delegating verified work. [uf-unleash-20261217T160611-jay-flowers]
 In the fork case, `resolve_base_ref` selected `upstream/main` over the stale origin; when the branch had no commits ahead and `capture_review_diff` found HEAD equal to base, review used `uncommitted: true` and `pr_number: null`, and the hard preflight and soft gate could share one execution because nothing changed between them. [uf-unleash-20261217T160611-jay-flowers]
