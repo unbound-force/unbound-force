@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:43:43Z
+compiled_at: 2026-12-21T09:33:58Z
 compiled_by: dewey-distill-auto
 sources:
   - golden-tests-20261020T165718-jay-flowers
@@ -98,6 +98,9 @@ sources:
   - seam-verification-20261215T142556-jay-flowers
   - seam-verification-20261217T160555-jay-flowers
   - test-infrastructure-20261109T202733-jay-flowers
+  - determinism-20261217T181718-jay-flowers
+  - determinism-20261217T194101-jay-flowers
+  - determinism-20261219T222046-jay-flowers
 topic: seam-verification
 synthesis_model: gpt-6.2-sol
 ---
@@ -120,6 +123,11 @@ For migrations and widened tool contracts, explicitly account for registration a
 Map each layer to what actually pins the changed contract: generic `registration-surface.test.ts` enumeration and `scratch-smoke.test.ts` name lists need not change for an output key or enum extension they do not pin, while parameter-specific locks, `summary-retrieval.test.ts` compact-result key order and `SUMMARY_LIMITS` literals, and `golden-output-shape.test.ts` documented call-site pins may need targeted updates. [determinism-20261115T162641-jay-flowers]
 Make completion falsifiable under Principle IV and MP-019 by naming test files, the unit/integration/e2e split, and applicable targets or floors such as the 94% plugin-suite statements floor; an omitted round-trip task is a MEDIUM auto-fix at spec review, whereas shipping an applicable unverified round-trip is a CRITICAL seam failure. [determinism-20261207T002446-jay-flowers, determinism-20261115T053020-jay-flowers]
 
+At spec review, fixing or extending an existing tool’s internal procedure is a tool→tool modification, not a prose→tool migration, so the three DE-007 layers are not triggered as a unit. [determinism-20261217T181718-jay-flowers]
+Task behavioral regression tests for the new procedure and update the golden test if it pins the changed command form or envelope, including a mock regex for a changed gh call shape; leave unchanged registration under the generic registration test and omit a round-trip task if the tool writes no state a later call reads back. [determinism-20261217T181718-jay-flowers]
+The fix-finale-fork-detection tasks 2.1/2.2 scoped verification to the touched seams of `uf_finale_pr_context`, whose registration at uf-finale/index.ts:1247 and return contract stayed unchanged. [determinism-20261217T181718-jay-flowers]
+Before implementation begins, an empty seam list is expected; the plan’s test tasks are the evidence of record at spec review. [determinism-20261217T181718-jay-flowers]
+
 Treat a checked task as a completion claim that resume detection, phase gates, and audits rely on; under MP-019, check it off only after mapping each layer the task names to a shipped test that can fail if the contract breaks. [seam-verification-20261207T043423-jay-flowers, seam-verification-20261207T043424-jay-flowers]
 
 For plugin-tool extraction, the governance-controlled 94% statements floor behind `make plugin-test` can be met by happy-path tests that leave the error status, retryable flag, and conditional output unverified, such as `generate_pr_body` emitting `Closes #N` only when `originating_issue` is provided. [issue-triage-20261102T031744-jay-flowers]
@@ -132,6 +140,11 @@ Pin documented mappings at the handler, not just in the library: a library test 
 For every new reader of a persisted artifact, drive the production writer into a scratch root, read back through the production reader, and assert the sections consumers depend on. [seam-verification-20261104T151636-jay-flowers, seam-verification-20261104T151639-jay-flowers, seam-verification-20261104T151642-jay-flowers]
 Hand-built reader fixtures and raw `JSON.parse` assertions on the writer side can both pass while the production seam is broken: raw parsing bypasses strict validation, and a shared payload schema does not pin the envelope keys, artifact type, or filename convention. [seam-verification-20261104T151636-jay-flowers, seam-verification-20261104T151639-jay-flowers, seam-verification-20261104T151642-jay-flowers]
 In PR #949, the existing finalize → `parseReviewDispatchArtifact` round-trip exercised the resume consumer’s lenient field subset, not the new `read_dispatch_artifact` tool’s strict validation and section reads over real writer output. [seam-verification-20261104T151639-jay-flowers]
+
+When a tool newly reads a field stamped by another tool, separate writer and reader assertions pin the seam only compositionally: the writer can rename the key and update its own tests while the reader’s hand-seeded fixtures still pass with the old key. [determinism-20261219T222046-jay-flowers]
+If the field discharges a pause, that mismatch can fail closed and repeatedly pause the workflow or re-ask the human without failing a test. [determinism-20261219T222046-jay-flowers]
+Close the gap with one continuous test that produces the field through the writer tool and asserts the reader’s behavior, reusing the writer setup from a sibling suite when available. [determinism-20261219T222046-jay-flowers]
+In PR #1619, `spec-review-advisory-discharge.test.ts` hand-seeded `data.human_decision_ref`, while `spec-review-escalated-advisory.test.ts` at lines 489-527 already wired `createCheckpointTool` to stamp it; a single checkpoint→relay test would pin the two sides to each other. [determinism-20261219T222046-jay-flowers]
 
 When a round-trip substitutes a fake for an external service, make the fake stateful: have the mutation update a thread-ID-to-resolved map and derive the subsequent count from that same map, rather than returning a canned count that would pass even if the mutation did nothing. [seam-verification-20261207T043423-jay-flowers, seam-verification-20261207T043424-jay-flowers]
 
@@ -216,6 +229,9 @@ A dedicated per-tool suite can verify output shape in substance through the plug
 In PR #1534, `uf-workflow.test.ts` asserted exactly `{scaffoldAssets, applyUFOnlyRules}` for both branches of the read-only `uf_workflow_project_context` probe; the missing output-shape flag was a discoverability gap filed as #1551, not a CRITICAL seam failure. [determinism-20261215T205559-jay-flowers, seam-verification-20261215T142556-jay-flowers]
 Use `golden-output-shape.test.ts` entries citing the instruction sites as the discoverable Layer 2 inventory, or extend the classifier to recognize documented-envelope assertions in dedicated suites. [seam-verification-20261215T142556-jay-flowers]
 Adjudicate the report at Step-2 rather than escalating mechanically: a read-only applicability probe does not owe a persistence round-trip, even if a filesystem test was added for it. [determinism-20261215T205559-jay-flowers]
+
+When `tool-inventory --seams` reports `missing: ["round-trip"]` for a read-only tool, explain why the layer is inapplicable by naming that tool’s write-free contract. [determinism-20261217T194101-jay-flowers]
+For example, `uf_finale_pr_context` reads files and git/gh state and returns context to the caller without writing durable state; its applicable layers are registration, satisfied when `genericRegistration` is true, and documented output shape, pinned in `golden-output-shape.test.ts`. [determinism-20261217T194101-jay-flowers]
 
 Check whether the changed behavior actually writes or reads persisted state before interpreting round-trip flags: response-only fields such as the all-failed `dispatch_review_runs` message introduce no new persistence seam, and read-only guards, relays, and resume probes can be verified against state written elsewhere. [determinism-20261115T095123-jay-flowers, determinism-20261115T060853-jay-flowers]
 In PR #1094, `spec-review-gate.test.ts` exercised the real dispatch guard against recorded state and pinned `iteration_already_recorded` before correlation minting, the consolidated record was read back through `get_progress`, checkpoint, and the relay, and `unleash-resume.test.ts` drove the real resume reader after writing gate state. [determinism-20261115T060853-jay-flowers, determinism-20261115T155303-jay-flowers]
