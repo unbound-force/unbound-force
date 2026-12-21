@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
 // --- Test helpers ---
@@ -6205,6 +6207,25 @@ const matrixAdvisorsMissingSecurityInCode = `advisor:
   feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
 `
 
+// matrixAdvisorsSeamMergeSeed is the stale-matrix seed the task T046
+// doctor seam test feeds to the real init merge before doctor reads
+// the result: four shipped reviewers listed in every mode, the
+// superseding reviewer divisor-gaze-testing closing the code list,
+// and divisor-curator disabled for triage. divisor-curator and
+// divisor-testing are missing everywhere, so the merge must adopt
+// each of them into the modes its suppression does not cover — and
+// doctor must then clear the merged file to a single Pass: curator
+// is listed where adopted and disabled in triage, testing is listed
+// where adopted and superseded in code (FR-020).
+const matrixAdvisorsSeamMergeSeed = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre, divisor-gaze-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+  triage: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+disabled:
+  triage: [divisor-curator]
+`
+
 // Disabled-key blocks appended to the advisor fixtures above.
 const (
 	// Flat disabled list: suppresses the listed agent in every mode.
@@ -6423,6 +6444,43 @@ func TestCheckReviewMatrix_SupersedingReviewerSuppressesAdvisory(t *testing.T) {
 		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
 			t.Errorf("advisory %d message = %q, want %q", i, r.Message, want)
 		}
+	}
+}
+
+// TestCheckReviewMatrix_InitMergedMatrixClearsToPass pins the doctor
+// seam of task T046(c): the bytes uf init's merge actually writes —
+// produced here through the same exported engine the init path calls
+// (scaffold.MergeReviewMatrix), so appends have landed and the
+// suppression block survived the re-encode — must satisfy
+// checkReviewMatrix with a single Pass result. The seed carries all
+// three suppression kinds at once: adoption (curator and testing
+// appended into the modes that lack them), disabled (curator
+// suppressed for triage), and superseding (testing suppressed for
+// code by the listed divisor-gaze-testing, FR-020). The unmerged
+// seed still warns, so the contrast leg proves the Pass comes from
+// what the merge wrote, not from a lax check.
+func TestCheckReviewMatrix_InitMergedMatrixClearsToPass(t *testing.T) {
+	seed := matrixBase + matrixAdvisorsSeamMergeSeed
+
+	if seedWarns := matrixWarnResults(matrixGroupOf(t, seed)); len(seedWarns) == 0 {
+		t.Fatal("unmerged seed must warn for the missing reviewers, or the merge leg below proves nothing")
+	}
+
+	mergeRes, err := scaffold.MergeReviewMatrix([]byte(seed))
+	if err != nil {
+		t.Fatalf("merge the stale seed: %v", err)
+	}
+	if !mergeRes.Changed {
+		t.Fatal("seed must produce a writing merge: divisor-curator and divisor-testing are adoptable in modes their suppressions do not cover")
+	}
+
+	group := matrixGroupOf(t, string(mergeRes.Merged))
+	if warns := matrixWarnResults(group); len(warns) != 0 {
+		t.Fatalf("init-merged matrix must clear the missing-reviewer advisories (disabled honored for curator in triage, superseding honored for testing in code), got %d: %v",
+			len(warns), warns)
+	}
+	if len(group.Results) != 1 || group.Results[0].Severity != Pass {
+		t.Fatalf("init-merged matrix must clear to one Pass result, got %v", group.Results)
 	}
 }
 
