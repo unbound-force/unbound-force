@@ -800,8 +800,11 @@ func isToolOwned(relPath string) bool {
 	if relPath == "uf/model-matrix.yaml" {
 		return false
 	}
-	// The matrix is a project-owned extension point: generated repositories
-	// may customize model selection without --force replacing their policy.
+	// The review matrix is user-owned, so no tool-owned refresh ever
+	// rewrites it: a plain init instead merges missing shipped reviewers
+	// into the user's matrix (subject to `disabled` and the superseding
+	// pairs), and --force replaces the file wholesale as the
+	// explicit-replace path.
 	if relPath == "uf/review-matrix.yaml" {
 		return false
 	}

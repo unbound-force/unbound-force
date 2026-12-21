@@ -1855,6 +1855,24 @@ Each entry follows the format: `- <change-name>: <summary>`.
   per Constitution III. Three-tier exit codes (0/1/2).
   Follows the `internal/doctor/` package pattern.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
+- merge-shipped-reviewers-into-matrix: plain `uf init` now merges
+  missing shipped reviewers into `.uf/review-matrix.yaml` instead of
+  leaving the user-owned file untouched. On the first init after
+  this ships, a missing shipped reviewer is treated as a candidate
+  to add rather than a deliberate removal, so removing a reviewer
+  from `advisor` no longer keeps it out — the next init re-adds it.
+  A reviewer intentionally excluded must be listed under the new
+  `disabled` key instead: flat (`disabled: [divisor-curator]`) for
+  all modes, or per-mode (`disabled: { code: [divisor-curator] }`).
+  A disabled reviewer never dispatches — normal or `--full`, even
+  over an explicit `runs` entry — and the plan reports the skip as
+  `reason: disabled`. The superseding-pair exception applies:
+  `divisor-testing` is not re-added to modes whose advisor lists
+  `divisor-gaze-testing`. `uf doctor` flags shipped reviewers that
+  are neither listed in a mode's advisor nor disabled for it, and
+  warns when a security-class reviewer is disabled. The scaffolded
+  template ships a commented `disabled` block showing both shapes.
+  (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
 - discharged-advisory-resume: a resumed `/uf.unleash` no longer

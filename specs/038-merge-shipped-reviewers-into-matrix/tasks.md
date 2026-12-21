@@ -117,11 +117,11 @@
 
 **Independent Test**: Inspect deployed template advisor comment, empty disabled block, `isToolOwned` branch comment in `scaffold.go` ~790, and schema README — all describe `disabled` and none claim force protection or removal-from-advisor sufficiency
 
-- [ ] T031 [US4] Revise advisor comment block in canonical template to direct users to `disabled` for opt-out, not removal from `advisor` in `internal/scaffold/assets/uf/review-matrix.yaml`
-- [ ] T032 [US4] Add empty `disabled` block (commented literal showing both shapes: `# disabled: []` and `# disabled: { code: [] }`) as discoverable control in `internal/scaffold/assets/uf/review-matrix.yaml`
-- [ ] T033 [US4] Correct misleading `isToolOwned` branch comment above `if relPath == "uf/review-matrix.yaml"` to state only user-owned preservation and merge-subject-to-disabled semantics (not force protection) in `internal/scaffold/scaffold.go`
-- [ ] T034 [US4] Update schema README to document `disabled` shapes, membership-gated dispatch, and `reason: disabled` in `schemas/review-matrix/README.md` and `.uf/schemas/review-matrix/README.md` (kept identical; no README ships in the embedded asset tree)
-- [ ] T035 [US4] Add CHANGELOG entry under Unreleased describing migration init behavior and stating intentionally excluded reviewers MUST be listed under `disabled`, and noting the superseding-pair exception (`divisor-testing` is not re-added to modes listing `divisor-gaze-testing`, FR-020) in `CHANGELOG.md`
+- [x] T031 [US4] Revise advisor comment block in canonical template to direct users to `disabled` for opt-out, not removal from `advisor` in `internal/scaffold/assets/uf/review-matrix.yaml`
+- [x] T032 [US4] Add empty `disabled` block (commented literal showing both shapes: `# disabled: []` and `# disabled: { code: [] }`) as discoverable control in `internal/scaffold/assets/uf/review-matrix.yaml`
+- [x] T033 [US4] Correct misleading `isToolOwned` branch comment above `if relPath == "uf/review-matrix.yaml"` to state only user-owned preservation and merge-subject-to-disabled semantics (not force protection) in `internal/scaffold/scaffold.go`
+- [x] T034 [US4] Update schema README to document `disabled` shapes, membership-gated dispatch, and `reason: disabled` in `schemas/review-matrix/README.md` and `.uf/schemas/review-matrix/README.md` (kept identical; no README ships in the embedded asset tree)
+- [x] T035 [US4] Add CHANGELOG entry under Unreleased describing migration init behavior and stating intentionally excluded reviewers MUST be listed under `disabled`, and noting the superseding-pair exception (`divisor-testing` is not re-added to modes listing `divisor-gaze-testing`, FR-020) in `CHANGELOG.md`
 
 **Checkpoint**: US4 independently verifiable by file inspection — docs and comments consistently describe `disabled`
 
