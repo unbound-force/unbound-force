@@ -1,7 +1,7 @@
 ---
 topic: instruction-clarity
 tier: draft
-compiled_at: 2026-12-20T20:27:03Z
+compiled_at: 2026-12-21T09:22:19Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -51,6 +51,11 @@ sources:
   - review-dispatch-20261124T221201-jay-flowers
   - review-dispatch-20261216T200332-jay-flowers
   - untrusted-input-20261115T052505-jay-flowers
+  - instruction-clarity-20261218T191752-jay-flowers
+  - instruction-clarity-20261218T191754-jay-flowers
+  - instruction-clarity-20261218T191755-jay-flowers
+  - instruction-quality-20261218T194847-jay-flowers
+  - instruction-quality-20261218T213115-jay-flowers
 ---
 
 # instruction-clarity
@@ -71,6 +76,10 @@ Write the complete positive invocation first, with its arguments and ordering re
 
 Give unconditional tool calls an explicit failure path as well as branches for successful outputs [instruction-clarity-20261115T170035-jay-flowers]. A direction to branch only on `gate_paused` does not say what to do when the tool errors, even if the tool never returns `gate_paused:false` on error [instruction-clarity-20261115T170035-jay-flowers]. Follow the surrounding command’s failure convention: emit the error and stop, or route to the blocked path [instruction-clarity-20261115T170035-jay-flowers].
 
+Match a failure-envelope branch against the emitting tool’s full code space: follow the command’s established grammar by naming the exact code and retryable flag, then state the fallback for every other code [instruction-clarity-20261218T191754-jay-flowers]. In PR #1594, `/uf.finale` step 7 let `CI_POLL_TIMEOUT` proceed to step 8, but a generic “failure envelope” label could extend that action to `GH_CLI_ERROR`, which is also retryable but leaves the check state unknown, not pending [instruction-clarity-20261218T191754-jay-flowers]. `uf_finale_ci_poll` also emits the non-retryable `INVALID_PR_NUMBER`, `PR_NOT_FOUND`, and `CI_POLL_ERROR` codes; any envelope other than the handled timeout follows the command guardrail: stop with context and options [instruction-clarity-20261218T191754-jay-flowers].
+
+When a new branch reaches prescribed output, check every downstream template for fields whose values the branch changes, and add the new rendering beside the existing variants [instruction-clarity-20261218T191755-jay-flowers]. In PR #1594, the `CI_POLL_TIMEOUT` path reached `/uf.finale` step 9 with checks still pending, but the summary hardcoded “**Checks:** passed” except for the Option-4 merge-conflict skip [instruction-clarity-20261218T191755-jay-flowers]. Without a pending-at-timeout variant, an agent could print a false “passed” directly above “Next: gh pr merge --rebase --delete-branch” or invent its own wording [instruction-clarity-20261218T191755-jay-flowers].
+
 Check refusal descriptions against the tool’s actual evaluation order, especially for mixed inputs [instruction-clarity-20261115T170037-jay-flowers]. Because `evaluateSpecReviewGate` checks pause before apply, a pause takes precedence in a set containing both; either state that precedence or describe only the single-kind outcomes the tool guarantees [instruction-clarity-20261115T170037-jay-flowers]. Routing on the refusal actually returned limits the damage, but inaccurate prose can still lead agents to plan for the wrong outcome or reshape the inputs [instruction-clarity-20261115T170037-jay-flowers].
 
 Check every response field named in prose against the registered tool and pin it in a golden output-shape test [determinism-20261116T190953-jay-flowers]. Prefer a self-contained result that echoes submitted judgment products when callers need to record them; `create_child_issue` did not echo `title`, so PR #1169 corrected the command to take it from the confirmed child-issue list instead [determinism-20261116T190953-jay-flowers].
@@ -84,6 +93,8 @@ For a `## User Input` block carrying `$ARGUMENTS`, define the parser’s behavio
 Check each mode-specific summary rule against the phase bodies it covers, and apply it only to the commands those phases actually direct [instruction-clarity-20261125T040023-jay-flowers]. A blanket rule to run every command from `root` conflicts with a baseline procedure that changes into `/tmp/preflight-baseline-*`; running the baseline from the wrong root can make it mirror the branch, misclassify branch-caused failures as pre-existing, and let the soft gate pass [instruction-clarity-20261125T040023-jay-flowers]. Where the procedure differs, narrow the summary rule and defer explicitly to the phase, for example with “see Phase 4a,” rather than restating it [instruction-clarity-20261125T040023-jay-flowers].
 
 When several sites depend on a mechanical applicability condition, have a context tool return a boolean and reference the same field at each site [instruction-clarity-20261214T211847-jay-flowers, determinism-20261214T205130-jay-flowers]. If the condition is still in prose, repeat it exactly or quote its defining label: PR #1534 used the presence of `internal/scaffold/assets/` in one place and “in the uf repository itself” in another, making it possible for a fork to skip the stray-file check and for `uf_finale_stage` to stage a forbidden file [instruction-quality-20261214T195647-jay-flowers, instruction-clarity-20261214T211847-jay-flowers]. Keep one decision-point example and add the DE-007 seam checks, including a negative case that proves applicability comes from the tool [determinism-20261214T205130-jay-flowers]. Give every result exactly one action: apply, skip, or stop and escalate; for unresolved applicability of a non-negotiable rule, saying that `PROBE_ERROR` means “the check did not run” is not enough to prevent a fail-open decision [instruction-quality-20261215T142558-jay-flowers].
+
+Treat operating mode as an applicability condition: when adding a second mode, grep the entire file for claims that assumed the original mode and qualify each one, including descriptions and doctrine that readers encounter before the procedure [instruction-clarity-20261218T191752-jay-flowers]. In unbound-force PR #1594, `/uf.run-pipeline-plan`’s Delegation 2 described an unattended run in which automatic answers let the child commit, push, open the PR, and return to `main`, while the Description still said the human completes the finale interactively and Direct Human Gate Surfacing still said the delegation wedges at the gate until timeout [instruction-clarity-20261218T191752-jay-flowers]. Define both mode labels at first use, repeat the same pair verbatim at every site, and replace or explicitly equate any pre-existing synonym [instruction-quality-20261218T213115-jay-flowers]. The same PR used “attended” in the Description, Direct Human Gate Surfacing, and the paused-exits clause but “interactive” in the expected outcome; only “unattended” was defined, leaving readers to guess whether the outcome also covered a human reachable through the orchestrator’s pause relay [instruction-quality-20261218T213115-jay-flowers].
 
 Describe a delegated human gate by its actual options, not as confirmation of a default: on a fork, `/uf.finale` asks the user to choose the upstream parent or fork origin, so an orchestrator must not describe the parent as mandatory [instruction-quality-20261214T195648-jay-flowers]. When removing the name of an actor that controls a fallback, re-key the fallback to an observable outcome; after PR #1563 replaced the dispatcher’s name with “automation,” the actionable condition was whether a learnings PR had appeared for the checkout, not whether anonymous automation was present [instruction-clarity-20261217T154437-jay-flowers].
 
@@ -110,6 +121,8 @@ Verify a DE-001 extraction on three surfaces: the CHANGELOG’s DE-004 delta mus
 ## Keep shared instructions and their consumers aligned
 
 Designate a canonical surface for duplicated guidance, and make every command, AGENTS.md block, and scaffolded copy either match it verbatim or point to it with clear scope [agent-guidance-20261030T212244-jay-flowers]. Grep for the canonical wording and flag partial paraphrases: the sibling-evidence commands each captured only part of the failure mode described by FA-005, and some copies were only pattern-linked, not drift-tested [agent-guidance-20261030T212244-jay-flowers].
+
+Treat a numeric default quoted in instruction prose as a synchronized copy of a code-owned constant: a test that pins the prose verifies its presence, not its accuracy [instruction-quality-20261218T194847-jay-flowers]. Before shipping the claim, verify that the owning suite pins the actual default and that invariant tests tie it to every budget the prose says can accommodate it [instruction-quality-20261218T194847-jay-flowers]. In PR #1594 for issue #1577, the 25-minute finale wall clock was justified by the 15-minute `uf_finale_ci_poll` default, but every poll test set `timeoutMinutes: 1`, leaving the `?? 15` fallback untested [instruction-quality-20261218T194847-jay-flowers]. The idle-abort horizon, `idle_timeout + IDLE_DEFERRAL_CAP_MS`, could still be tuned within the spec to 10 minutes, letting an idle abort interrupt the 15-minute watch despite the longer wall clock [instruction-quality-20261218T194847-jay-flowers].
 
 When changing a governance mandate in AGENTS.md, update the convention-pack rule that restates it and the deployed mirror in the same change; PR #1228 left MP-008 mandating specs for changes that the new tier rubric no longer assigned to a mandatory tier [instruction-quality-20261125T213702-jay-flowers]. Compare the repository’s section with the `uf.agent-brief` verbatim template and check dependent paragraphs: the old “Exempt” paragraph survived in AGENTS.md after its object was removed and could be read as exempting changes from CI and review [instruction-quality-20261125T213703-jay-flowers].
 
