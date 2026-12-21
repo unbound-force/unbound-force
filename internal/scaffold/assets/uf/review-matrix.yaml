@@ -23,14 +23,19 @@ always:
   divisor-adversary: heavy
   divisor-sre: lightweight
 
-# Membership decides which reviewers run:
-# an agent runs in a mode only when the
-# matrix lists it for that mode (in
-# `advisor[mode]` or with a `runs[mode]`
-# entry). Reviewer capabilities still
-# determine relevance within that set,
-# and `full` includes every matrix-listed
-# reviewer for the mode.
+# Membership decides which reviewers run: an agent runs in a mode
+# only when the matrix lists it for that mode (in `advisor[mode]`
+# or with a `runs[mode]` entry). Reviewer capabilities still
+# determine relevance within that set, and `full` includes every
+# matrix-listed reviewer for the mode.
+#
+# To keep a reviewer out of a mode, list it under `disabled` below;
+# do not remove it from `advisor`, because `uf init` re-adds missing
+# shipped reviewers on its next run. A `disabled` reviewer never
+# dispatches, in normal or `full` mode, and the plan reports the
+# skip with reason `disabled`. `uf doctor` flags shipped reviewers
+# that are neither listed in `advisor` nor under `disabled` for a
+# mode.
 advisor:
   code:
     - divisor-adversary
@@ -60,6 +65,12 @@ advisor:
     - divisor-guard
     - divisor-sre
     - divisor-testing
+
+# Reviewers suppressed from dispatch. A flat list applies to all
+# modes; a per-mode map scopes the suppression. Uncomment one shape
+# to opt out; an absent or empty key suppresses nothing:
+# disabled: []
+# disabled: { code: [] }
 
 # Explicit mode/agent arrays are authoritative and preserve
 # declaration order.
