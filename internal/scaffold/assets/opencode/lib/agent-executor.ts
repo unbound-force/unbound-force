@@ -29,7 +29,7 @@ export const MAX_ERROR_LENGTH = 4_096
  * preamble-plus-excerpt error message inside MAX_ERROR_LENGTH.
  */
 export const MAX_PRESERVED_FINAL_TEXT_LENGTH = 2_048
-export const CLEANUP_ABORT_TIMEOUT_MS = 5_000 // keep in sync with executor-watchdog.ts
+export { CLEANUP_ABORT_TIMEOUT_MS } from "./executor-watchdog.js"
 export const DEFAULT_TIMEOUT_MILLISECONDS = 600_000
 /**
  * Wall-clock timeout ceiling shared by invoke_agent and every
@@ -469,7 +469,7 @@ export function responseText(parts: readonly PromptPart[]): string {
 }
 
 /** Debugging name of the matched synthetic wrapper shape (design D3). */
-function syntheticTextName(kind: SyntheticTextKind): string {
+export function syntheticTextName(kind: SyntheticTextKind): string {
   return kind === "compaction-summary" ? "compaction-summary wrapper" : "synthetic continuation prompt"
 }
 
@@ -481,7 +481,7 @@ function syntheticTextName(kind: SyntheticTextKind): string {
  * threshold-meeting accounting always names a session; the null arm is a
  * defensive fallback for the nullable sample field, not a reachable state.
  */
-function stormSessionClause(sessionID: string | null): string {
+export function stormSessionClause(sessionID: string | null): string {
   return sessionID === null ? "in an unidentified session" : `in session ${sessionID}`
 }
 
@@ -682,6 +682,7 @@ export async function executeAgentSession(
     }
   }
 
+  watchdog.arm()
   const linkedAbort = watchdog.linkedAbort
   let childID: string | null = null
 
@@ -725,7 +726,7 @@ export async function executeAgentSession(
       body,
       signal: linkedAbort.signal,
     })
-    watchdog.settled = true
+    watchdog.markSettled()
     // Reclassify abort-driven empty responses as cancellation, not prompt failure.
     if (linkedAbort.signal.aborted) {
       throw linkedAbort.signal.reason

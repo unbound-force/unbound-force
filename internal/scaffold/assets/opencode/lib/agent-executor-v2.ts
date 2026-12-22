@@ -37,8 +37,11 @@ import { createExecutorWatchdog } from "./executor-watchdog.js"
 import {
   errorText,
   failedResult,
+  MAX_PRESERVED_FINAL_TEXT_LENGTH,
   reportedModel,
+  stormSessionClause,
   StructuralHostModelError,
+  syntheticTextName,
   type InvocationProvenance,
   type InvocationUsage,
   type InvokeAgentResult,
@@ -165,6 +168,9 @@ export function v2MessageToMessageLike(message: V2SessionMessageInfo): MappedMes
   }
 }
 
+/** Children-page size for the probe walk: one past the probe session cap. */
+const CHILDREN_PROBE_LIMIT = 33
+
 /** Structural v1-envelope adapter over the v2 session domain, for the probe machinery. */
 export function createV2ProbeClient(session: V2SessionDomain): ProbeClient {
   return {
@@ -178,7 +184,9 @@ export function createV2ProbeClient(session: V2SessionDomain): ProbeClient {
         return { data: messages.map(v2MessageToMessageLike) }
       },
       children: async ({ path }) => {
-        const response = await session.list({ parentID: path.id, limit: 33 })
+        // One past MAX_PROBE_SESSIONS (32) so the probe can detect the cap
+        // being hit; mirrors the adapter's page contract.
+        const response = await session.list({ parentID: path.id, limit: CHILDREN_PROBE_LIMIT })
         return {
           data: response.data.map((child) => ({ id: child.id, time: { created: child.time.created } })),
         }
@@ -277,14 +285,6 @@ export async function resolveHostModelV2(
 
 // ── v2 executor ─────────────────────────────────────────────
 
-function syntheticTextName(kind: SyntheticTextKind): string {
-  return kind === "compaction-summary" ? "compaction-summary wrapper" : "synthetic continuation prompt"
-}
-
-function stormSessionClause(sessionID: string | null): string {
-  return sessionID === null ? "in an unidentified session" : `in session ${sessionID}`
-}
-
 /**
  * Executes one child agent session against the v2 session domain.
  * Semantics mirror executeAgentSession (agent-executor.ts); see that
@@ -331,6 +331,7 @@ export async function executeAgentSessionV2(
     }
   }
 
+  watchdog.arm()
   const linkedAbort = watchdog.linkedAbort
   let childID: string | null = null
 
@@ -372,7 +373,7 @@ export async function executeAgentSessionV2(
     // v2 prompt() admits the inbox item and returns immediately; the
     // child is still running. The idle/storm watchdogs gate on
     // `settled`, so only wait() returning means the run finished.
-    watchdog.settled = true
+    watchdog.markSettled()
     const messages = await deps.session.context({ sessionID: childID }, { signal: linkedAbort.signal })
 
     const assistant = extractV2Assistant(messages)
@@ -432,7 +433,7 @@ export async function executeAgentSessionV2(
       const accounting = finalSample ?? registeredProbeCounters(childID)
       const compactions = accounting?.maxSessionCompactionsSinceProgress ?? 0
       const stormSession = accounting?.stormSessionID ?? null
-      const preserved = text.slice(0, 2_048)
+      const preserved = text.slice(0, MAX_PRESERVED_FINAL_TEXT_LENGTH)
       const structure = syntheticTextName(syntheticKind)
       if (compactions >= normalizeStormThreshold(deps.stormThreshold)) {
         return withChild({
