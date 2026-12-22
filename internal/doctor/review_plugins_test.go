@@ -10,13 +10,14 @@ import (
 )
 
 // reviewPluginManifestFixture mirrors the scaffolded .opencode/package.json
-// declared dependencies (design D13): two runtime deps, no dev deps.
+// declared dependencies (design D13): three runtime deps, no dev deps.
 const reviewPluginManifestFixture = `{
   "name": "unbound-force-opencode-plugins",
   "private": true,
   "type": "module",
   "dependencies": {
     "@opencode-ai/plugin": "1.19.0",
+    "@opencode/plugin": "2.6.6",
     "zod": "4.6.6"
   }
 }`
@@ -25,6 +26,7 @@ const reviewPluginManifestFixture = `{
 // node_modules; they match reviewPluginManifestFixture's pins.
 var reviewPluginInstalledVersions = map[string]string{
 	"@opencode-ai/plugin": "1.19.0",
+	"@opencode/plugin":    "2.6.6",
 	"zod":                 "4.6.6",
 }
 

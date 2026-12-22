@@ -2,7 +2,8 @@ import { Buffer } from "node:buffer"
 import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 
-import { tool, type PluginInput, type PluginModule, type ToolContext } from "@opencode-ai/plugin"
+import { tool, type PluginInput, type PluginModule } from "@opencode-ai/plugin"
+import { Plugin as V2Plugin } from "@opencode/plugin"
 import { z } from "zod"
 
 import {
@@ -23,6 +24,7 @@ import {
   type InvokeAgentResult,
   type ModelIdentity,
 } from "../../lib/agent-executor.js"
+import { executeAgentSessionV2, resolveHostModelV2, type V2SessionDomain } from "../../lib/agent-executor-v2.js"
 import {
   createBunYamlParser,
   parseReviewerManifest,
@@ -87,12 +89,29 @@ const InvokeAgentInputSchema = z
 
 type ValidatedInput = z.output<typeof InvokeAgentInputSchema>
 
+/** Structural calling-session context shared by the v1 and v2 tool boundaries. */
+export interface InvokeAgentHostContext {
+  readonly sessionID: string
+  readonly messageID: string
+  readonly directory: string
+  readonly abort: AbortSignal
+}
+
+/** v2 runtime binding: the session domain plus the directory captured at plugin setup. */
+export interface InvokeAgentV2Binding {
+  readonly session: V2SessionDomain
+  readonly directory: string
+  readonly signal: AbortSignal
+}
+
 /** Injectable I/O, client, parser, and timeout boundary used by invoke_agent. */
 export interface InvokeAgentDependencies {
-  readonly client: PluginInput["client"]
+  readonly client: PluginInput["client"] | undefined
   readonly readText: (relativePath: string) => Promise<string>
   readonly parseYaml: YamlParser
   readonly timeoutMilliseconds: number
+  /** When present, the v2 code path executes (invokeAgentV2 tool adapter). */
+  readonly v2?: InvokeAgentV2Binding
 }
 
 function initialProvenance(input: ValidatedInput): InvocationProvenance {
@@ -129,7 +148,7 @@ async function validateReviewAgent(input: ValidatedInput, dependencies: InvokeAg
  */
 export async function invokeAgent(
   rawInput: unknown,
-  context: ToolContext,
+  context: InvokeAgentHostContext,
   dependencies: InvokeAgentDependencies,
 ): Promise<InvokeAgentResult> {
   const parsed = InvokeAgentInputSchema.safeParse(rawInput)
@@ -181,10 +200,12 @@ export async function invokeAgent(
   if (input.model === undefined) {
     let host
     try {
-      host = await resolveHostModel(
-        { client: dependencies.client, sessionID: context.sessionID, messageID: context.messageID, directory: context.directory },
-        context.abort,
-      )
+      host = dependencies.v2 !== undefined
+        ? await resolveHostModelV2(dependencies.v2.session, context.sessionID, context.messageID)
+        : await resolveHostModel(
+            { client: dependencies.client as PluginInput["client"], sessionID: context.sessionID, messageID: context.messageID, directory: context.directory },
+            context.abort,
+          )
     } catch (error: unknown) {
       if (context.abort.aborted) {
         return failedResult(provenance, "cancelled", "invoke_agent run was cancelled", false, "cancelled")
@@ -203,7 +224,26 @@ export async function invokeAgent(
     selectedVariant = input.variant
   }
 
-  // Delegate session lifecycle to the shared executor.
+  if (dependencies.v2 !== undefined) {
+    return executeAgentSessionV2(
+      {
+        session: dependencies.v2.session,
+        sessionID: context.sessionID,
+        directory: context.directory,
+        parentAbort: dependencies.v2.signal,
+        timeoutMilliseconds,
+      },
+      input.agent,
+      promptText,
+      selectedModel,
+      selectedVariant,
+      input.read_only ?? true,
+      provenance,
+    )
+  }
+  if (dependencies.client === undefined) {
+    return failedResult(provenance, "invalid_invocation", "v1 invoke_agent requires a v1 client binding", false)
+  }
   return executeAgentSession(
     {
       client: dependencies.client,
@@ -256,9 +296,56 @@ export function createInvokeAgentTool(dependencies: InvokeAgentDependencies): Re
   })
 }
 
+const INVOKE_AGENT_DESCRIPTION =
+  "Execute one already-planned Divisor review-agent run in a parented child session with explicit model provenance."
+
+/** v2 JSON Schema form of the shared input schema (zod 4 `z.toJSONSchema`). */
+export const InvokeAgentInputJsonSchema = z.toJSONSchema(InvokeAgentInputSchema)
+
+function resultMetadata(result: InvokeAgentResult): Record<string, unknown> {
+  return { ...result }
+}
+
+function resultText(result: InvokeAgentResult): string {
+  return result.error === null ? result.text || "(no text produced)" : `invoke_agent error: ${result.error.message}`
+}
+
 /** Auto-discovered OpenCode plugin exposing the policy-free invoke_agent tool. */
+async function setupV2(context: V2Plugin.Context) {
+  const directory = context.location.directory
+  const registration = await context.tool.transform((editor) => {
+    editor.add({
+      name: "invoke_agent",
+      description: INVOKE_AGENT_DESCRIPTION,
+      input: InvokeAgentInputJsonSchema,
+      execute: async (rawInput, toolContext) => {
+        const signal = toolContext.signal
+        const dependencies: InvokeAgentDependencies = {
+          client: undefined,
+          readText: (relativePath: string): Promise<string> => readFile(resolve(directory, relativePath), "utf8"),
+          parseYaml: createBunYamlParser(),
+          timeoutMilliseconds: DEFAULT_TIMEOUT_MILLISECONDS,
+          v2: { session: context.session, directory, signal },
+        }
+        const result = await invokeAgent(
+          rawInput,
+          { sessionID: toolContext.sessionID, messageID: toolContext.messageID, directory, abort: signal },
+          dependencies,
+        )
+        return {
+          content: resultText(result),
+          metadata: resultMetadata(result),
+        }
+      },
+    })
+  })
+  return async () => {
+    await registration.dispose()
+  }
+}
+
 export const InvokeAgentPlugin = {
-  id: "invoke-agent",
+  ...V2Plugin.define({ id: "invoke-agent", setup: setupV2 }),
   server: async (input) => {
     const projectRoot = input.worktree || input.directory
     const dependencies: InvokeAgentDependencies = {
