@@ -2382,6 +2382,7 @@ const reviewPluginInstallRemediation = "run npm install --ignore-scripts --omit=
 // dependency presence checks.
 var reviewPluginPackages = []string{
 	"@opencode-ai/plugin",
+	"@opencode/plugin",
 	"zod",
 }
 

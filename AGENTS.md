@@ -234,11 +234,13 @@ imported externally.
 - **TypeScript plugins**: `.opencode/plugins/` review plugins
   (registered via the `opencode.json` `plugin` array) and the
   `.opencode/lib/` shared library use
-  `@opencode-ai/plugin` 1.19.0 and `zod` 4.6.6 (runtime), and
+  `@opencode-ai/plugin` 1.19.0 (v1 path) and `@opencode/plugin`
+  2.6.6 (v2 path, dual-entry plugins only) with `zod` 4.6.6, and
   `vitest` 5.0.3 + `@vitest/coverage-v8` 5.0.3 + `yaml` 2.9.1 (dev;
   yaml parses instruction-lint frontmatter), managed by exact pins in
   `.opencode/package.json` (no lock is tracked or shipped; installs
-  use `npm install --no-package-lock`).
+  use `npm install --no-package-lock`). The `effect` npm override is
+  `4.1.0`, required by `@opencode/plugin` exactly.
 - **Node runtime floor** (plugin suite): transitive `ini@7.0.0`
   requires ^22.22.2 || ^24.15.0 || >=26.0.0, declared in the
   `engines` field of `.opencode/package.json` and its scaffold

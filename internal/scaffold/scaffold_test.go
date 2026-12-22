@@ -1874,6 +1874,7 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 
 	expectedRuntime := map[string]string{
 		"@opencode-ai/plugin": "1.19.0",
+		"@opencode/plugin":    "2.6.6",
 		"zod":                 "4.6.6",
 	}
 	expectedDevelopment := map[string]string{
@@ -1883,7 +1884,7 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	}
 	expectedOverrides := map[string]string{
 		"cross-spawn": "7.1.2",
-		"effect":      "4.0.0-beta.103",
+		"effect":      "4.1.0",
 		"toml":        "5.0.1",
 		"uuid":        "13.0.1",
 		"zod":         "4.6.6",
@@ -1967,13 +1968,14 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 		license string
 	}{
 		"@opencode-ai/plugin": {version: "1.19.0", project: "OpenCode", license: "MIT"},
+		"@opencode/plugin":    {version: "2.6.6", project: "OpenCode", license: "MIT"},
 		"zod":                 {version: "4.6.6", project: "Zod", license: "MIT"},
 		"vitest":              {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"@vitest/coverage-v8": {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"yaml":                {version: "2.9.1", project: "yaml", license: "ISC"},
 	}
-	if provenance.VerifiedAt != "2026-12-04" {
-		t.Errorf("provenance verification date = %q, want 2026-12-04", provenance.VerifiedAt)
+	if provenance.VerifiedAt != "2026-12-22" {
+		t.Errorf("provenance verification date = %q, want 2026-12-22", provenance.VerifiedAt)
 	}
 	if len(provenance.Packages) != len(expectedPackages) {
 		t.Errorf("provenance has %d packages, want %d", len(provenance.Packages), len(expectedPackages))
@@ -2021,10 +2023,10 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 			ProjectURL:   "https://github.com/moxystudio/node-cross-spawn",
 		},
 		"effect": {
-			Version:      "4.0.0-beta.103",
+			Version:      "4.1.0",
 			License:      "MIT",
-			GitHead:      "dff25449dfc927f2cce912c329f343cfb5365f88",
-			Integrity:    "sha512-pE8TxF4m2tQzVI+77dIlm3s+81TACV1AiX1JEkvY+zVuxgQQ8aGSkqXNJF6b/ST+coCSk5cUdbULpQ7sm4oHyw==",
+			GitHead:      "9a91b1926a5fbfaffd302a7a41a94d4d53a1154e",
+			Integrity:    "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==",
 			MaintainedBy: "Effect",
 			ProjectURL:   "https://github.com/Effect-TS/effect",
 		},
@@ -2596,8 +2598,9 @@ var expectedAssetPaths = []string{
 	"opencode/lib/uf-workflow-types.ts",
 	// UF finale plugin (1)
 	"opencode/plugins/uf-finale/index.ts",
-	// Shared lib modules (18)
+	// Shared lib modules (19)
 	"opencode/lib/agent-executor.ts",
+	"opencode/lib/agent-executor-v2.ts",
 	"opencode/lib/branch-classification.ts",
 	"opencode/lib/delegation-budget.ts",
 	"opencode/lib/feedback-replies.ts",
@@ -2657,6 +2660,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/plugins/uf-finale/index.ts", source: ".opencode/plugins/uf-finale/index.ts"},
 	{asset: "opencode/lib/uf-workflow-types.ts", source: ".opencode/lib/uf-workflow-types.ts"},
 	{asset: "opencode/lib/agent-executor.ts", source: ".opencode/lib/agent-executor.ts"},
+	{asset: "opencode/lib/agent-executor-v2.ts", source: ".opencode/lib/agent-executor-v2.ts"},
 	{asset: "opencode/lib/branch-classification.ts", source: ".opencode/lib/branch-classification.ts"},
 	{asset: "opencode/lib/delegation-budget.ts", source: ".opencode/lib/delegation-budget.ts"},
 	{asset: "opencode/lib/feedback-replies.ts", source: ".opencode/lib/feedback-replies.ts"},
@@ -7074,6 +7078,7 @@ func TestIsToolOwned(t *testing.T) {
 		{ufWorkflowPluginAsset, true},
 		// Tool-owned: shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
+		{"opencode/lib/agent-executor-v2.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
@@ -7788,6 +7793,7 @@ func TestIsDivisorAsset(t *testing.T) {
 		{"opencode/package-lock.json", false},
 		// Shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
+		{"opencode/lib/agent-executor-v2.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
