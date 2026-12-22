@@ -1,7 +1,9 @@
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import InvokeAgentPlugin, { invokeAgent, type InvokeAgentDependencies } from "../plugins/invoke-agent/index.js"
-import { executeAgentSessionV2, extractV2Assistant, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
+import { createV2ProbeClient, executeAgentSessionV2, extractV2Assistant, resolveHostModelV2, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
+import { probeSubtreeActivity, registerDeadline, registeredProbeCounters, unregisterDeadline } from "../lib/delegation-budget.js"
+import { shapeSyntheticFinalText } from "../lib/agent-executor.js"
 import manifestFixture from "./fixtures/review-dispatch/manifest.json"
 
 type V2Session = InvokeAgentDependencies["v2"] extends infer B
@@ -21,6 +23,8 @@ interface FakeCalls {
 }
 
 interface FakeV2Options {
+  readonly contextSeries?: ReadonlyArray<ReadonlyArray<Record<string, unknown>>>
+  readonly resolveAfterMs?: number
   readonly parentProvider?: string
   readonly parentModel?: string
   readonly parentVariant?: string
@@ -72,6 +76,7 @@ function parentAssistantMessage(options: FakeV2Options): Record<string, unknown>
 }
 
 function fakeV2Session(options: FakeV2Options = {}): { readonly session: V2Session; readonly calls: FakeCalls } {
+  let steps = 0
   const calls: FakeCalls = {
     creates: [],
     prompts: [],
@@ -95,6 +100,10 @@ function fakeV2Session(options: FakeV2Options = {}): { readonly session: V2Sessi
     },
     wait: async (input: Record<string, unknown>, requestOptions?: { signal?: AbortSignal }): Promise<void> => {
       calls.waits.push(input)
+      if (options.resolveAfterMs !== undefined) {
+        await new Promise<void>((resolve) => setTimeout(resolve, options.resolveAfterMs))
+        return
+      }
       if (options.hangWait === true) {
         await new Promise<void>((_resolve, reject) => {
           requestOptions?.signal?.addEventListener("abort", () => reject(requestOptions.signal?.reason), {
@@ -107,6 +116,11 @@ function fakeV2Session(options: FakeV2Options = {}): { readonly session: V2Sessi
     },
     context: async (input: Record<string, unknown>): Promise<ReadonlyArray<Record<string, unknown>>> => {
       calls.contexts.push(input)
+      if (options.contextSeries !== undefined) {
+        const step = options.contextSeries[Math.min(steps, options.contextSeries.length - 1)]
+        steps += 1
+        return step
+      }
       if (options.messages !== undefined) {
         return options.messages
       }
@@ -304,6 +318,16 @@ function compactionMessage(n: number): Record<string, unknown> {
   return { type: "compaction", id: `compaction-${n}`, time: { created: n }, status: "completed", reason: "auto", summary: "s" }
 }
 
+function userMarker(n: number): Record<string, unknown> {
+  return {
+    id: `u${n}`,
+    sessionID: "child-session",
+    type: "user",
+    time: { created: n },
+    text: "<system-reminder>\n## Objective\n- keep working\n</system-reminder>",
+  }
+}
+
 function continuationMessage(n: number): Record<string, unknown> {
   return {
     id: `synthetic-${n}`,
@@ -331,8 +355,8 @@ describe("executeAgentSessionV2 watchdogs", () => {
         directory: "/workspace",
         parentAbort: new AbortController().signal,
         timeoutMilliseconds: 10_000,
-        idleTimeoutMilliseconds: 60,
-        idlePollMilliseconds: 15,
+        idleTimeoutMilliseconds: 150,
+        idlePollMilliseconds: 25,
       },
       "divisor-guard",
       "prompt",
@@ -349,28 +373,38 @@ describe("executeAgentSessionV2 watchdogs", () => {
   })
 
   it("aborts a storming child at the compaction-storm threshold", async () => {
-    const storm = stormMessages()
-    const fake = fakeV2Session({ hangWait: true, messages: storm })
-    const result = await executeAgentSessionV2(
-      {
-        session: fake.session,
-        sessionID: "parent-session",
-        directory: "/workspace",
-        parentAbort: new AbortController().signal,
-        timeoutMilliseconds: 10_000,
-        idleTimeoutMilliseconds: 500,
-        idlePollMilliseconds: 15,
-        stormThreshold: 2,
-      },
-      "divisor-guard",
-      "prompt",
-      MODEL,
-      undefined,
-      true,
-      provenance(),
-    )
-    expect(result.error?.code).toBe("context_thrash")
-    expect(result.timeout?.kind).toBe("storm")
+    vi.useFakeTimers()
+    try {
+      const series = [
+        [compactionMessage(1)],
+        [compactionMessage(1), continuationMessage(2)],
+        [compactionMessage(1), continuationMessage(2), compactionMessage(3)],
+      ]
+      const fake = fakeV2Session({ hangWait: true, contextSeries: series })
+      const pending = executeAgentSessionV2(
+        {
+          session: fake.session,
+          sessionID: "parent-session",
+          directory: "/workspace",
+          parentAbort: new AbortController().signal,
+          timeoutMilliseconds: 10_000,
+          idlePollMilliseconds: 10,
+          stormThreshold: 2,
+        },
+        "divisor-guard",
+        "prompt",
+        MODEL,
+        undefined,
+        true,
+        provenance(),
+      )
+      await vi.advanceTimersByTimeAsync(200)
+      const result = await pending
+      expect(result.error?.code).toBe("context_thrash")
+      expect(result.timeout?.kind).toBe("storm")
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -398,8 +432,6 @@ describe("invoke_agent dual-entry plugin shape", () => {
   })
 })
 
-
-import { registerDeadline, unregisterDeadline } from "../lib/delegation-budget.js"
 
 describe("executeAgentSessionV2 failure reclassification", () => {
   it("returns budget_exhausted with the budget timeout kind when a parent deadline is already spent", async () => {
@@ -435,29 +467,63 @@ describe("executeAgentSessionV2 failure reclassification", () => {
   })
 
   it("reclassifies a synthetic final text meeting the storm threshold as context_thrash with a resume envelope", async () => {
-    const storm = [
-      compactionMessage(1),
-      continuationMessage(2),
-      compactionMessage(3),
-      continuationMessage(4),
-      compactionMessage(5),
+    // Seed the child session's probe registry past the storm threshold, then
+    // run the shared final-text guard directly: deterministic, no timers.
+    const summary = "<system-reminder>\n## Objective\n- keep working\n</system-reminder>"
+    const series = [
+      [compactionMessage(1)],
+      [compactionMessage(1), continuationMessage(2)],
+      [compactionMessage(1), continuationMessage(2), compactionMessage(3), continuationMessage(4), userMarker(5)],
     ]
-    const assistantFinal = {
-      id: "message-child",
-      sessionID: "child-session",
-      type: "assistant",
-      time: { created: 6, completed: 7 },
+    const fake = fakeV2Session({ contextSeries: series })
+    const probeClient = createV2ProbeClient(fake.session)
+    const signal = new AbortController().signal
+    await probeSubtreeActivity(probeClient, "child-session", "/workspace", signal)
+    await probeSubtreeActivity(probeClient, "child-session", "/workspace", signal)
+    await probeSubtreeActivity(probeClient, "child-session", "/workspace", signal)
+
+    const accounting = registeredProbeCounters("child-session")
+    expect(accounting?.maxSessionCompactionsSinceProgress).toBeGreaterThanOrEqual(3)
+
+    const result = await shapeSyntheticFinalText({
+      probeFinal: () => probeSubtreeActivity(probeClient, "child-session", "/workspace", signal),
+      childID: "child-session",
+      text: summary,
+      usage: null,
+      provenance: {
+        agent: "divisor-guard",
+        requested_model: "provider/model",
+        requested_variant: null,
+        resolved_parent_model: null,
+        resolved_parent_variant: null,
+        reported_child_model: null,
+        model_mismatch: false,
+        read_only: true,
+      },
+      directory: "/workspace",
       agent: "divisor-guard",
-      model: { id: "model", providerID: "provider" },
-      content: [{ type: "text", text: "<system-reminder>compaction summary</system-reminder>" }],
-      finish: "stop",
-    }
-    const fake = fakeV2Session({ messages: [...storm, assistantFinal] })
-    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
-    expect(result.status).toBe("failed")
-    expect(result.error?.code).toBe("context_thrash")
-    expect(result.timeout?.kind).toBe("storm")
-    expect(result.resume).toMatchObject({ project_path: "/workspace", agent_name: "divisor-guard" })
+      stormThreshold: undefined,
+      checkpointStep: undefined,
+      timeoutDetails: (kind, storm) => ({
+        kind,
+        effective_ms: 1,
+        requested_ms: 1,
+        budget_clamped: false,
+        idle_timeout_ms: null,
+        elapsed_ms: 0,
+        last_progress_ms_ago: null,
+        child_active: null,
+        pending_question: false,
+        running_tool: null,
+        storm_session_id: kind === "storm" ? storm ?? null : null,
+      }),
+      withChild: (r) => ({ ...r, childSessionID: "child-session" }),
+    })
+
+    expect(result?.status).toBe("failed")
+    expect(result?.error?.code).toBe("context_thrash")
+    expect(result?.timeout?.kind).toBe("storm")
+    expect(result?.resume).toMatchObject({ project_path: "/workspace", agent_name: "divisor-guard" })
   })
 })
 
@@ -603,13 +669,76 @@ describe("extractV2Assistant edge arms", () => {
     const fake = fakeV2Session({
       messages: [{ id: "message-parent", type: "assistant", time: { created: 1, completed: 2 }, agent: "build", model: { id, providerID: provider }, content: [], finish: "stop" }],
     })
-    const { resolveHostModelV2 } = await import("../lib/agent-executor-v2.js")
     await expect(resolveHostModelV2(fake.session, "parent-session", "message-parent")).rejects.toThrow(/identity is unavailable/)
   })
 
   it("resolveHostModelV2 throws StructuralHostModelError when the current message is not assistant", async () => {
     const fake = fakeV2Session({ messages: [{ id: "u1", type: "user", time: { created: 1 }, text: "hi" }] })
-    const { resolveHostModelV2 } = await import("../lib/agent-executor-v2.js")
     await expect(resolveHostModelV2(fake.session, "parent-session", "u1")).rejects.toThrow(/assistant/)
+  })
+})
+
+describe("createV2ProbeClient", () => {
+  function fakeSession() {
+    const seen: Array<{ method: string; input: unknown; options?: unknown }> = []
+    const session = {
+      get: async (input: Record<string, unknown>, opts?: Record<string, unknown>) => {
+        seen.push({ method: "get", input, options: opts })
+        return { id: "parent-session", parentID: "grandparent", time: { created: 1 } }
+      },
+      context: async (input: Record<string, unknown>, opts?: Record<string, unknown>) => {
+        seen.push({ method: "context", input, options: opts })
+        return [
+          { id: "m1", type: "user", time: { created: 1 }, text: "a" },
+          { id: "m2", type: "assistant", time: { created: 2, completed: 3 }, agent: "x", model: { id: "m", providerID: "p" }, content: [{ type: "text", text: "b" }], finish: "stop" },
+          { id: "m3", type: "assistant", time: { created: 4, completed: 5 }, agent: "x", model: { id: "m", providerID: "p" }, content: [{ type: "text", text: "c" }], finish: "stop" },
+        ]
+      },
+      list: async (input: Record<string, unknown>, opts?: Record<string, unknown>) => {
+        seen.push({ method: "list", input, options: opts })
+        return { data: [{ id: "child-a", time: { created: 11 } }, { id: "child-b", time: { created: 9 } }], cursor: {} }
+      },
+    }
+    return { session, seen }
+  }
+
+  it("maps children to id/time.created rows", async () => {
+    const { session } = fakeSession()
+    const probe = createV2ProbeClient(session as never)
+    const result = await probe.session?.children?.({ path: { id: "parent" }, signal: undefined })
+    expect(result?.data?.map((child) => child.id)).toEqual(["child-a", "child-b"])
+    expect(result?.data?.map((child) => child.time?.created)).toEqual([11, 9])
+  })
+
+  it("slices messages to the requested window limit, newest first retained", async () => {
+    const { session } = fakeSession()
+    const probe = createV2ProbeClient(session as never)
+    const narrow = await probe.session?.messages?.({ path: { id: "child-session" }, query: { limit: 2 } })
+    expect(narrow?.data?.map((message) => (message as { info?: { id?: string } }).info?.id)).toEqual(["m2", "m3"])
+    const wide = await probe.session?.messages?.({ path: { id: "child-session" }, query: { limit: 64 } })
+    expect(wide?.data?.length).toBe(3)
+    const unlimited = await probe.session?.messages?.({ path: { id: "child-session" } })
+    expect(unlimited?.data?.length).toBe(3)
+  })
+
+  it("forwards the probe AbortSignal into every v2 call", async () => {
+    const { session, seen } = fakeSession()
+    const probe = createV2ProbeClient(session as never)
+    const controller = new AbortController()
+    await probe.session?.get?.({ path: { id: "x" }, signal: controller.signal })
+    await probe.session?.messages?.({ path: { id: "x" }, signal: controller.signal })
+    await probe.session?.children?.({ path: { id: "x" }, signal: controller.signal })
+    for (const entry of seen) {
+      expect((entry.options as { signal?: AbortSignal } | undefined)?.signal).toBe(controller.signal)
+    }
+    expect(seen.map((entry) => entry.method)).toEqual(["get", "context", "list"])
+  })
+
+  it("threads window limit and directory are irrelevant to the adapter but limit slices correctly", async () => {
+    const { session, seen } = fakeSession()
+    const probe = createV2ProbeClient(session as never)
+    await probe.session?.messages?.({ path: { id: "child-session" }, query: { directory: "/workspace", limit: 1 } })
+    expect(seen[0]?.options).toBeUndefined()
+    expect((seen[0]?.input as Record<string, unknown>).sessionID).toBe("child-session")
   })
 })

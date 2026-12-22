@@ -37,7 +37,82 @@ import {
 import type { ProbeClient } from "./delegation-budget.js"
 import { normalizeStormThreshold } from "./model-matrix.js"
 import type { BudgetClamp } from "./delegation-budget.js"
-import type { TimeoutDetails, TimeoutKind } from "./agent-executor.js"
+/**
+ * Which limit ended a run (delegation-timeout-budgets D4,
+ * compaction-storm D2): the wall clock, the idle (no-progress) window, an
+ * exhausted inherited budget that prevented the run from starting, or the
+ * compaction-storm threshold (one session's run of consecutive compactions
+ * with no substantive progress, DELEG-FR-002).
+ */
+export type TimeoutKind = "wall_clock" | "idle" | "budget" | "storm"
+
+/** Limit details attached to runs that ended by a limit (timeout, storm, or exhausted budget; design D4). */
+/**
+ * Advisory resume hint for a timed-out per-task delegation
+ * (per-task-delegation-budgets design D3, PTB-FR-003): the files the
+ * child touched and the tasks it marked complete since the delegation
+ * started, assembled by diffing already-observable state — the
+ * worktree diff or session file tracking and the tasks.md checkbox
+ * state — never by semantic analysis, and never carrying message
+ * content (Constitution V). The hint is advisory input to the
+ * executor-owned bounded retry (DE-005): the retry prompt relays it
+ * verbatim; no semantic merge is attempted.
+ */
+export interface PerTaskResumeHint {
+  /** Repository-relative paths modified since the delegation started. */
+  readonly files_modified: readonly string[]
+  /** Task identifiers marked complete since the delegation started. */
+  readonly tasks_completed: readonly string[]
+}
+
+export interface TimeoutDetails {
+  readonly kind: TimeoutKind
+  /** Wall clock actually applied, after any budget clamp. */
+  readonly effective_ms: number
+  /** Wall clock the caller requested. */
+  readonly requested_ms: number
+  /** True when the inherited parent budget reduced the wall clock. */
+  readonly budget_clamped: boolean
+  /** Idle window, or null when the idle watchdog was disabled. */
+  readonly idle_timeout_ms: number | null
+  /** Milliseconds from run start to the abort. */
+  readonly elapsed_ms: number
+  /** Milliseconds since the last observed activity change, or null when never probed. */
+  readonly last_progress_ms_ago: number | null
+  /** Progress observed within ACTIVE_WINDOW_MS of the abort; null when never probed. */
+  readonly child_active: boolean | null
+  /** A question tool call was pending in the subtree at the last probe. */
+  readonly pending_question: boolean
+  /**
+  /**
+   * Tool name of the running part with the lexicographically smallest
+   * partId at abort time (DT-FR-015), validated against
+   * RUNNING_TOOL_NAME_PATTERN; null when no part was running or the
+   * selected name failed validation (invalid names are never carried
+   * verbatim, Constitution V).
+   */
+  readonly running_tool: string | null
+  /**
+   * The storming session for `kind: "storm"` details — the counted session
+   * holding the highest per-session run of consecutive compactions
+   * (compaction-storm design D3, DELEG-FR-002) — or null for every
+   * non-storm kind. Both storm paths record it at abort: the normalized
+   * threshold is at least 2 and the fold pairs every positive maximum with
+   * its holding session, so the id is present whenever a storm fires.
+   */
+  readonly storm_session_id: string | null
+  /**
+   * Advisory per-task resume hint (per-task-delegation-budgets D3,
+   * PTB-FR-003): the files the child modified and the tasks it
+   * completed since the delegation started. Present only on per-task
+   * delegation results that ended by the wall clock, the idle
+   * watchdog, or an exhausted budget; null when the underlying state
+   * was unreadable (fail-closed, per D4 of #950). Absent for every
+   * non-per-task caller.
+   */
+  readonly resume?: PerTaskResumeHint | null
+}
+
 
 
 /**

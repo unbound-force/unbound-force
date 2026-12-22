@@ -210,9 +210,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
   `invoke-agent-boundaries.test.ts`). v2 verification: plugin loads
   under v2.6.6 (no load errors; `invoke_agent` visible to the model),
   all v1 tests pass unchanged. Instruction-text delta (instruction-
-  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6520 (+37).
-- storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`  replays three recorded delegated-child timelines (trimmed JSON
-  under `.opencode/test/fixtures/storm-replay/`) through the real
+  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6537 (+54).
+- storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
+  replays three recorded delegated-child timelines (trimmed JSON  under `.opencode/test/fixtures/storm-replay/`) through the real
   compaction-storm detector at every 30 s sampling phase and pins
   how many phases reach the storm threshold: a 4-compaction storm
   21/30 at threshold 3, a 2-compaction child 0/30, and an
