@@ -181,3 +181,91 @@ The macOS hub confirmation passed (R5) — but R5 also disproves
 #797's "hub runs opencode 1.19.0 from /opt/homebrew/bin" verified
 fact: Homebrew now ships v2.4.5 there. The wrapper's isolated XDG
 dirs, not PATH luck, are what keep this hub's v1 environment intact.
+
+## R6 — Surface audits (#798, 2026-12-22)
+
+### LSP
+No LSP usage anywhere in this repo: zero config matches for `lsp`
+(only prose mentions in docs and sibling clones — "heroes may include
+LSP", Gaze protocol "LSP-like transport"). v2's lack of LSP is a
+non-issue for us.
+
+### CLAUDE.md
+Root `CLAUDE.md` and `.cursorrules` were removed by
+`openspec/changes/remove-bridge-file-scaffolding`. No repo relies on
+the CLAUDE.md fallback — v2's AGENTS.md-only discovery breaks nothing
+here. Scaffold reference in `.specify/scripts/bash/update-agent-context.sh`
+(sets `CLAUDE_FILE`) is dead weight but harmless; noted, not changed.
+
+### Server-API usage outside plugins
+- `cmd/unbound-force/sandbox.go` — prose only (`opencode attach`,
+  containerized sessions); no direct server-API calls.
+- `specs/028-sandbox-command/contracts/sandbox-api.md` — spec for the
+  sandbox wire protocol, mentions `127.0.0.1:4096` as the default
+  serve address; spec text only. Action: sandbox docs/spec assume v1
+  defaults on both ports and CLI behavior — re-check at #1180.
+- No Go/TS code calls the opencode HTTP API (no `/session` HTTP
+  clients, no fixed-4096 consumers) found.
+
+### council-review-action (opencode CLI direct usage)
+`council-review-action/scripts/run-review.sh` invokes
+`timeout 300 opencode run --model … --format json --pure --file review_prompt.txt -- "<prompt>"`.
+Against v2.6.6:
+
+- `--model`, `--format json`, `--file` all exist in v2 `run` (verified
+  via `--help`); `--format` still accepts `json`.
+- **`--pure` does NOT exist in v2.** Passing it makes v2 print usage
+  instead of running. The permission-bypass isolation the action
+  relies on is gone — this is a hard break, not a warning. The v2
+  replacement surface is `--auto` (auto-approve, inverse semantics —
+  not equivalent) or `--standalone`/`--server`; the action needs a
+  v2-native isolation story before it can run on v2.
+- Model format default `google-vertex-anthropic/claude-sonnet-4-6`
+  (provider/model) — v2 wants `provider/model#variant` for variants;
+  plain provider/model still accepted per help text.
+- `ci_eval*.yml` install a pinned opencode and serve it on a fixed
+  port for eval fixtures — same fixed-port concern as R3; pin lives
+  in `.eval/lib/pins.sh` (not re-resolved here).
+
+### Bun call sites (verify-first widened per triage)
+Production code (excluding tests/helpers):
+
+| Site | Count | Note |
+|---|---|---|
+| `Bun.spawn` | 13 | `.opencode/plugins/review-dispatch/index.ts` — every gh-CLI subprocess |
+| `Bun.spawn` | 2 | `.opencode/plugins/uf-finale/index.ts` |
+| `createBunYamlParser` (`Bun.YAML`) | shared | `.opencode/lib/reviewer-manifest.ts`, consumed by plugins |
+| `Bun.stdin` | 0 | tests/helpers only |
+| invoke-agent | 0 | no Bun APIs — confirms its choice as the proof-of-pattern port |
+
+15 `Bun.spawn` sites across 2 plugins plus the shared YAML parser are
+the full Bun surface. v2's plugin runtime must provide all three
+(v2.6.6 container loaded plugins far enough to hit schema validation,
+not runtime — Bun availability unverified; treat Bun.spawn as the
+riskiest item after the default-export break).
+
+### `experimental.todo: true` (risk register)
+A/B in container (v2.6.6, minimal config):
+
+- Without the flag: model reports no todo/todowrite tool ("no").
+- With `"experimental": { "todo": true }`: model reports the tool
+  exists ("yes"); `debug config` shows the document accepted.
+- v1.17-shaped reader (local-v1 image): parses the same config with
+  no error; `experimental` normalizes to `{}` (silently dropped, no
+  warning observed). v1 tolerates the field during the dual period.
+
+Conclusion: set `experimental.todo: true` in any v2 config; safe to
+leave in shared v1-shaped config.
+
+### Org repos (file-level audit, default branches, 2026-12-22)
+
+| Repo | opencode surface |
+|---|---|
+| intake-kit | full v1-shaped: `opencode.json`, 4 plugins + `.opencode/package.json`, agents, `AGENTS.md`, **`CLAUDE.md` still present** (bridge not removed there), `module/AGENTS.md` |
+| .github | `opencode.json` + `AGENTS.md` + agents only — no plugins, no package.json |
+| containerfile | full v1-shaped: `opencode.json`, 4 plugins + `.opencode/package.json`, agents, `AGENTS.md` |
+| homebrew-tap | none (casks/formulas only) |
+
+Both full-shape repos (intake-kit, containerfile) track the same four
+plugins and will need the dual-entry port too; intake-kit's lingering
+`CLAUDE.md` bridge is independent of v2.
