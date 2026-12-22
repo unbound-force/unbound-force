@@ -49,9 +49,15 @@ const MANIFEST_PATH = ".uf/reviewer-capabilities.yaml"
  * caller-controlled: an absolute path or a `../` escape would otherwise
  * let a model or injected parent read any process-readable file into
  * the child-session prompt. Both the v1 and v2 bindings share this.
- * Reads through a single file descriptor opened with O_NOFOLLOW and
- * size-bounded before allocation, so a swapped symlink mid-check or an
- * oversized in-project file cannot escape confinement or exhaust memory.
+ *
+ * Confinement pipeline: root realpath, lexical target check, target
+ * realpath check, then a single fd opened with O_RDONLY | O_NOFOLLOW
+ * with isFile/size checks before allocation. Residual (documented, not
+ * mitigated — threat model is a local agent session): O_NOFOLLOW covers
+ * only the final path component; an intermediate directory swapped for a
+ * symlink between the realpath check and open() can still redirect the
+ * read. Closing that fully needs openat2(RESOLVE_BENEATH) (Linux-only)
+ * or a per-component fd chain; tracked as a limitation.
  */
 export async function readProjectFile(root: string, relativePath: string, maxBytes = MAX_PROMPT_FILE_BYTES): Promise<string> {
   const resolvedRoot = await realpath(root)
@@ -241,7 +247,7 @@ export async function invokeAgent(
     let host
     try {
       if (dependencies.v2 !== undefined) {
-        host = await resolveHostModelV2(dependencies.v2.session, context.sessionID, context.messageID)
+        host = await resolveHostModelV2(dependencies.v2.session, context.sessionID, context.messageID, context.abort)
       } else {
         const v1Client = dependencies.client
         if (v1Client === undefined) {

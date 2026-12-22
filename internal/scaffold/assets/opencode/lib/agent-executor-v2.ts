@@ -30,18 +30,17 @@
 
 import type { Plugin as V2Plugin } from "@opencode/plugin"
 
-import { classifySyntheticText, probeSubtreeActivity, registerDeadline, registeredProbeCounters, type SyntheticTextKind } from "./delegation-budget.js"
+import { probeSubtreeActivity, registerDeadline, type SyntheticTextKind } from "./delegation-budget.js"
 import type { ProbeClient } from "./delegation-budget.js"
-import { normalizeStormThreshold } from "./model-matrix.js"
 import { createExecutorWatchdog } from "./executor-watchdog.js"
 import {
+  budgetExhaustedResult,
   errorText,
   failedResult,
-  MAX_PRESERVED_FINAL_TEXT_LENGTH,
   reportedModel,
-  stormSessionClause,
+  shapeAbortCauseResult,
+  shapeSyntheticFinalText,
   StructuralHostModelError,
-  syntheticTextName,
   type InvocationProvenance,
   type InvocationUsage,
   type InvokeAgentResult,
@@ -172,21 +171,33 @@ export function v2MessageToMessageLike(message: V2SessionMessageInfo): MappedMes
 const CHILDREN_PROBE_LIMIT = 33
 
 /** Structural v1-envelope adapter over the v2 session domain, for the probe machinery. */
+/**
+ * Structural v1-envelope adapter over the v2 session domain, for the probe
+ * machinery. Threads each probe call's AbortSignal through to the v2
+ * request (a wall-clock/idle/storm/parent-cancel abort rejects the
+ * in-flight read) and honors the window limit by slicing the mapped
+ * messages to the requested size. Note: the v2 context endpoint has no
+ * server-side window, so every poll still fetches the full transcript —
+ * the slice bounds only the mapping work, and each poll is O(transcript).
+ */
 export function createV2ProbeClient(session: V2SessionDomain): ProbeClient {
+  const opts = (signal?: AbortSignal) => (signal === undefined ? undefined : { signal })
   return {
     session: {
-      get: async ({ path }) => {
-        const info = await session.get({ sessionID: path.id })
+      get: async ({ path, signal }) => {
+        const info = await session.get({ sessionID: path.id }, opts(signal))
         return { data: { parentID: info.parentID } }
       },
-      messages: async ({ path }) => {
-        const messages = await session.context({ sessionID: path.id })
-        return { data: messages.map(v2MessageToMessageLike) }
+      messages: async ({ path, signal, query }) => {
+        const messages = await session.context({ sessionID: path.id }, opts(signal))
+        const mapped = messages.map(v2MessageToMessageLike)
+        const limit = query?.limit
+        return { data: limit === undefined ? mapped : mapped.slice(-limit) }
       },
-      children: async ({ path }) => {
+      children: async ({ path, signal }) => {
         // One past MAX_PROBE_SESSIONS (32) so the probe can detect the cap
         // being hit; mirrors the adapter's page contract.
-        const response = await session.list({ parentID: path.id, limit: CHILDREN_PROBE_LIMIT })
+        const response = await session.list({ parentID: path.id, limit: CHILDREN_PROBE_LIMIT }, opts(signal))
         return {
           data: response.data.map((child) => ({ id: child.id, time: { created: child.time.created } })),
         }
@@ -260,8 +271,9 @@ export async function resolveHostModelV2(
   session: V2SessionDomain,
   sessionID: string,
   messageID: string,
+  signal?: AbortSignal,
 ): Promise<{ readonly identity: ModelIdentity; readonly variant: string | undefined }> {
-  const messages = await session.context({ sessionID })
+  const messages = await session.context({ sessionID }, signal === undefined ? undefined : { signal })
   const message = messages.find((candidate) => candidate.id === messageID)
   if (message === undefined || message.type !== "assistant") {
     throw new StructuralHostModelError(
@@ -319,16 +331,7 @@ export async function executeAgentSessionV2(
   })
 
   if (watchdog.budget.exhausted) {
-    return {
-      ...failedResult(
-        provenance,
-        "budget_exhausted",
-        `parent delegation budget exhausted (${watchdog.budget.effectiveMs} ms left after the reserve); ` +
-          "return to the caller so it can resume from durable state",
-        false,
-      ),
-      timeout: watchdog.timeoutDetails("budget"),
-    }
+    return budgetExhaustedResult(provenance, watchdog.budget, watchdog.timeoutDetails)
   }
 
   watchdog.arm()
@@ -350,9 +353,15 @@ export async function executeAgentSessionV2(
       },
       { signal: linkedAbort.signal },
     )
-    childID = created.id
-    if (childID === null || typeof childID !== "string") {
-      return failedResult(provenance, "child_create_failed", "create child session returned no id", true)
+    childID = typeof (created as { id?: unknown } | null) === "object" ? (created as { id?: unknown }).id : undefined
+    if (typeof childID !== "string" || childID.length === 0) {
+      const detail = (created as { error?: unknown } | null)?.error
+      return failedResult(
+        provenance,
+        "child_create_failed",
+        detail === undefined ? "create child session returned no id" : `create child session failed: ${errorText(detail)}`,
+        true,
+      )
     }
     watchdog.childID = childID
     registerDeadline(childID, watchdog.startedAt + watchdog.effectiveMilliseconds, deps.idleTimeoutMilliseconds)
@@ -373,8 +382,11 @@ export async function executeAgentSessionV2(
     // v2 prompt() admits the inbox item and returns immediately; the
     // child is still running. The idle/storm watchdogs gate on
     // `settled`, so only wait() returning means the run finished —
-    // disarm the wall clock only after the final context read lands,
-    // so a stalled read can never surface as a completed result.
+    // disarm after the final context read lands, never before: a
+    // settled run whose wait() unblocks on anything but true
+    // completion can be mislabeled as idle_timeout by the watchdog if
+    // it disarms earlier; keeping the wall clock armed through the
+    // read is the documented trade-off.
     const messages = await deps.session.context({ sessionID: childID }, { signal: linkedAbort.signal })
     watchdog.markSettled()
 
@@ -429,91 +441,39 @@ export async function executeAgentSessionV2(
       )
     }
 
-    const syntheticKind = classifySyntheticText(text)
-    if (syntheticKind !== null) {
-      const finalSample = await probeSubtreeActivity(probeClient, childID, deps.directory, linkedAbort.signal)
-      const accounting = finalSample ?? registeredProbeCounters(childID)
-      const compactions = accounting?.maxSessionCompactionsSinceProgress ?? 0
-      const stormSession = accounting?.stormSessionID ?? null
-      const preserved = text.slice(0, MAX_PRESERVED_FINAL_TEXT_LENGTH)
-      const structure = syntheticTextName(syntheticKind)
-      if (compactions >= normalizeStormThreshold(deps.stormThreshold)) {
-        return withChild({
-          ...failedResult(
-            provenance,
-            "context_thrash",
-            `invoke_agent final text structurally matches a ${structure} and the storm threshold was met ` +
-              `(${compactions} consecutive compaction events with no substantive progress ` +
-              `${stormSessionClause(stormSession)}, storm threshold ${normalizeStormThreshold(deps.stormThreshold)}); reclassified from ` +
-              `success so the caller can resume from durable state. Preserved final text: ${preserved}`,
-            true,
-            "failed",
-            "",
-            usage,
-          ),
-          timeout: watchdog.timeoutDetails("storm", stormSession),
-          resume: {
-            project_path: deps.directory,
-            agent_name: agent,
-            pending_checkpoint_step: deps.checkpointStep ?? null,
-          },
-        })
-      }
-      return withChild(
-        failedResult(
-          provenance,
-          "synthetic_final_text",
-          `invoke_agent final text structurally matches a ${structure}, not a real completion; ` +
-            `reclassified from success as retryable. Preserved final text: ${preserved}`,
-          true,
-          "failed",
-          "",
-          usage,
-        ),
-      )
+    const syntheticResult = await shapeSyntheticFinalText({
+      probeFinal: () => probeSubtreeActivity(probeClient, childID as string, deps.directory, linkedAbort.signal),
+      childID,
+      text,
+      usage,
+      provenance,
+      directory: deps.directory,
+      agent,
+      stormThreshold: deps.stormThreshold,
+      checkpointStep: deps.checkpointStep,
+      timeoutDetails: watchdog.timeoutDetails,
+      withChild,
+    })
+    if (syntheticResult !== null) {
+      return syntheticResult
     }
 
     return withChild({ status: "success", text, usage, error: null, provenance, finish_reason: finishReason })
   } catch (error: unknown) {
-    if (watchdog.abortCause === "timeout") {
-      return withChild({
-        ...failedResult(provenance, "timeout", "invoke_agent run timed out", true),
-        timeout: watchdog.timeoutDetails("wall_clock"),
-      })
-    }
-    if (watchdog.abortCause === "idle") {
-      return withChild({
-        ...failedResult(
-          provenance,
-          "idle_timeout",
-          `invoke_agent run made no progress for ${deps.idleTimeoutMilliseconds} ms`,
-          true,
-        ),
-        timeout: watchdog.timeoutDetails("idle"),
-      })
-    }
-    if (watchdog.abortCause === "storm") {
-      return withChild({
-        ...failedResult(
-          provenance,
-          "context_thrash",
-          `invoke_agent run recorded ${watchdog.stormCompactions} consecutive compaction events ` +
-            `with no substantive progress ${stormSessionClause(watchdog.stormSessionID)} ` +
-            `(storm threshold ${normalizeStormThreshold(deps.stormThreshold)}); aborting so the caller can resume from durable state`,
-          true,
-        ),
-        timeout: watchdog.timeoutDetails("storm", watchdog.stormSessionID),
-        resume: {
-          project_path: deps.directory,
-          agent_name: agent,
-          pending_checkpoint_step: deps.checkpointStep ?? null,
-        },
-      })
-    }
-    if (watchdog.abortCause === "cancelled") {
-      return withChild(failedResult(provenance, "cancelled", "invoke_agent run was cancelled", false, "cancelled"))
-    }
-    return withChild(failedResult(provenance, "invocation_failed", errorText(error), true))
+    return shapeAbortCauseResult({
+      abortCause: watchdog.abortCause,
+      idleTimeoutMilliseconds: deps.idleTimeoutMilliseconds,
+      stormCompactions: watchdog.stormCompactions,
+      stormSessionID: watchdog.stormSessionID,
+      stormThreshold: deps.stormThreshold,
+      provenance,
+      directory: deps.directory,
+      agent,
+      checkpointStep: deps.checkpointStep,
+      timeoutDetails: watchdog.timeoutDetails,
+      withChild,
+      error,
+    })
   } finally {
     // Tear the watchdog down: stops the probe and the wall clock,
     // unregisters the child deadline and drops its probe accounting.

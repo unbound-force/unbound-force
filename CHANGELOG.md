@@ -41,7 +41,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
   `invoke-agent-boundaries.test.ts`). v2 verification: plugin loads
   under v2.6.6 (no load errors; `invoke_agent` visible to the model),
   all v1 tests pass unchanged. Instruction-text delta (instruction-
-  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6520 (+37).
+  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6537 (+54).
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON
   under `.opencode/test/fixtures/storm-replay/`) through the real

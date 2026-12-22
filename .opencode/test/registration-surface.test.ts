@@ -1,6 +1,8 @@
 import type { PluginInput, PluginModule } from "@opencode-ai/plugin"
-import { beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { z } from "zod"
+import { rm } from "node:fs/promises"
+import manifestFixture from "./fixtures/review-dispatch/manifest.json"
 
 import InvokeAgentPlugin from "../plugins/invoke-agent/index.js"
 import ReviewDispatchPlugin from "../plugins/review-dispatch/index.js"
@@ -543,6 +545,102 @@ describe("registration surface: review-thread-handoff tools (RTH seam, issue #13
 // an `tool.transform` that captures `editor.add(...)` calls, and a returned
 // dispose function. This pins the v2 seam the v1 suite cannot see.
 // -------------------------------------------------------------------------------
+
+describe("v2 registered tool executes end to end (fake session + temp project root)", () => {
+  const tempDirs: string[] = []
+  afterAll(async () => {
+    await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })))
+  })
+
+  it("runs invoke_agent with the captured binding and returns content + metadata", async () => {
+    await withBun(async () => {
+    const { mkdtemp, writeFile, mkdir } = await import("node:fs/promises")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const root = await mkdtemp(join(tmpdir(), "invoke-agent-e2e-"))
+    tempDirs.push(root)
+    await mkdir(join(root, ".uf"), { recursive: true })
+    await writeFile(join(root, ".uf", "reviewer-capabilities.yaml"), JSON.stringify(manifestFixture))
+
+    const childId = "child-session"
+    const inboxId = "inbox-1"
+    const messageId = "message-child"
+    const modelId = "model"
+    const calls = { creates: [] as unknown[], prompts: [] as unknown[], waits: [] as unknown[] }
+    const session = {
+      create: async (input: Record<string, unknown>) => {
+        calls.creates.push(input)
+        return { id: childId }
+      },
+      prompt: async (input: Record<string, unknown>) => {
+        calls.prompts.push(input)
+        return { id: inboxId }
+      },
+      wait: async (input: Record<string, unknown>) => {
+        calls.waits.push(input)
+      },
+      context: async () => [
+        {
+          id: messageId,
+          sessionID: childId,
+          type: "assistant",
+          time: { created: 1, completed: 2 },
+          agent: "divisor-guard",
+          model: { id: modelId, providerID: "provider" },
+          content: [{ type: "text", text: "review output" }],
+          finish: "stop",
+          cost: 0.001,
+          tokens: { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } },
+        },
+      ],
+      interrupt: async () => ({}),
+      get: async () => ({ id: childId }),
+      list: async () => ({ data: [], cursor: {} }),
+    }
+
+    const added: Array<Record<string, unknown>> = []
+    const context = {
+      location: { directory: root },
+      session,
+      tool: {
+        transform: async (callback: (editor: unknown) => void) => {
+          callback({ add: (info: Record<string, unknown>) => added.push(info) })
+          return { dispose: async () => {} }
+        },
+        reload: async () => {},
+        list: async () => [],
+        hook: () => {
+          throw new Error("hooks are not used by invoke-agent")
+        },
+      },
+      app: { name: "test", version: "0", channel: "test" },
+      options: {},
+    }
+    const plugin = InvokeAgentPlugin as unknown as {
+      setup: (ctx: unknown) => Promise<() => Promise<void>>
+    }
+    await plugin.setup(context)
+    const [tool] = added as Array<{ name: string; execute: (input: unknown, ctx: unknown) => Promise<Record<string, unknown>> }>
+    expect(tool.name).toBe("invoke_agent")
+
+    const result = await tool.execute(
+      { agent: "divisor-guard", prompt: "Review this change.", model: "provider/model" },
+      {
+        sessionID: "parent-session",
+        agent: "build",
+        messageID: "message-parent",
+        id: "call-1",
+        signal: new AbortController().signal,
+        progress: async () => {},
+      },
+    )
+    expect(result.content).toBe("review output")
+    expect(result.metadata).toMatchObject({ status: "success", childSessionID: childId })
+    expect(calls.creates[0]).toMatchObject({ parentID: "parent-session", agent: "divisor-guard" })
+      expect(calls.prompts[0]).toMatchObject({ sessionID: childId, text: "Review this change." })
+    })
+  })
+})
 
 describe("v2 registration surface", () => {
   it("registers invoke_agent through setup() with a JSON Schema input and a callable execute", async () => {
