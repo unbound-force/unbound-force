@@ -168,7 +168,14 @@ version `@opencode/plugin` 2.6.6 declares, which the dual v1+v2
 plugin port requires. The direct runtime dependency
 `@opencode/plugin` 2.6.6 (with its own recorded integrity hash) is
 the artifact of that migration; the override now exists to satisfy
-it exactly, not merely to force a patched transitive.
+it exactly, not merely to force a patched transitive. 4.1.0 is a
+later release on the same effect line and carries the
+GHSA-chp3-j5qr-2vfr remediation (cookie attribute injection,
+fixed in the 4.0.0-beta.103 line); `npm audit` on the installed
+plugin tree reports no `effect` advisories as of 2026-12-22 (the
+remaining transitive findings ride via `@opencode/util`'s npmcli
+tree — `tar`, `glob`, `minimatch` — and have no upstream fix at the
+pin).
 
 Two Windows advisories in `cross-spawn` 7.0.6 followed:
 GHSA-ghv9-86vm-4v8m (Critical — command injection when spawning

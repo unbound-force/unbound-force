@@ -534,3 +534,55 @@ describe("registration surface: review-thread-handoff tools (RTH seam, issue #13
     ).toEqual(["pr_number", "repo", "thread_candidates"])
   })
 })
+
+// -------------------------------------------------------------------------------
+// v2 registration surface — dual-entry load (issue #714)
+//
+// The dual-entry plugin registers `invoke_agent` through `setup()` with a
+// fake v2 Context: `location.directory`, `session` (unused at registration),
+// an `tool.transform` that captures `editor.add(...)` calls, and a returned
+// dispose function. This pins the v2 seam the v1 suite cannot see.
+// -------------------------------------------------------------------------------
+
+describe("v2 registration surface", () => {
+  it("registers invoke_agent through setup() with a JSON Schema input and a callable execute", async () => {
+    const added: Array<Record<string, unknown>> = []
+    let disposed = false
+    const context = {
+      location: { directory: "/tmp/fake" },
+      session: {},
+      tool: {
+        transform: async (callback: (editor: unknown) => void) => {
+          callback({ add: (info: Record<string, unknown>) => added.push(info) })
+          return {
+            dispose: async () => {
+              disposed = true
+            },
+          }
+        },
+        reload: async () => {},
+        list: async () => [],
+        hook: () => {
+          throw new Error("hooks are not used by invoke-agent")
+        },
+      },
+      app: { name: "test", version: "0", channel: "test" },
+      options: {},
+    }
+    const plugin = InvokeAgentPlugin as unknown as {
+      id: string
+      setup: (ctx: unknown) => Promise<() => Promise<void>>
+    }
+    expect(plugin.id).toBe("invoke-agent")
+    const cleanup = await plugin.setup(context)
+    expect(added).toHaveLength(1)
+    const [tool] = added as Array<Record<string, unknown>>
+    expect(tool.name).toBe("invoke_agent")
+    expect(typeof tool.description).toBe("string")
+    const input = tool.input as Record<string, unknown>
+    expect(typeof input).toBe("object")
+    expect(typeof tool.execute).toBe("function")
+    await cleanup?.()
+    expect(disposed).toBe(true)
+  })
+})

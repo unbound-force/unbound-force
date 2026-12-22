@@ -1,5 +1,5 @@
 import { Buffer } from "node:buffer"
-import { readFile, realpath } from "node:fs/promises"
+import { constants, open, realpath } from "node:fs/promises"
 import { resolve, sep } from "node:path"
 
 import { tool, type PluginInput, type PluginModule } from "@opencode-ai/plugin"
@@ -49,8 +49,11 @@ const MANIFEST_PATH = ".uf/reviewer-capabilities.yaml"
  * caller-controlled: an absolute path or a `../` escape would otherwise
  * let a model or injected parent read any process-readable file into
  * the child-session prompt. Both the v1 and v2 bindings share this.
+ * Reads through a single file descriptor opened with O_NOFOLLOW and
+ * size-bounded before allocation, so a swapped symlink mid-check or an
+ * oversized in-project file cannot escape confinement or exhaust memory.
  */
-export async function readProjectFile(root: string, relativePath: string): Promise<string> {
+export async function readProjectFile(root: string, relativePath: string, maxBytes = MAX_PROMPT_FILE_BYTES): Promise<string> {
   const resolvedRoot = await realpath(root)
   const target = resolve(resolvedRoot, relativePath)
   if (target !== resolvedRoot && !target.startsWith(resolvedRoot + sep)) {
@@ -60,7 +63,19 @@ export async function readProjectFile(root: string, relativePath: string): Promi
   if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + sep)) {
     throw new Error("promptFile escapes the project directory")
   }
-  return readFile(resolvedTarget, "utf8")
+  const handle = await open(resolvedTarget, constants.O_RDONLY | constants.O_NOFOLLOW)
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile()) {
+      throw new Error("promptFile is not a regular file")
+    }
+    if (stat.size > maxBytes) {
+      throw new Error("promptFile content exceeds 4 MiB UTF-8")
+    }
+    return await handle.readFile("utf8")
+  } finally {
+    await handle.close()
+  }
 }
 
 const AgentSchema = z.string().max(128).regex(/^divisor-[a-z0-9-]{1,63}$/)
