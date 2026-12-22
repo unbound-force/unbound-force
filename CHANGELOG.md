@@ -1327,6 +1327,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- eval-council-timeout: council eval runs that loop through three or
+  four review rounds no longer hit the 90-minute limit. Each
+  `.eval/council/*/task.yaml` now sets `timeout_seconds: 9000`
+  (150 minutes), and the `ci_eval_council.yml` run job's
+  `timeout-minutes` rises from 120 to 180. Worst-case full-run wall
+  time grows to about 7.5 hours, within SC-006's 12 hours. (Spec:
+  openspec/changes/eval-council-timeout)
 - uf-init-update-divisor-personas: shipped Divisor personas
   (`.opencode/agents/divisor-*.md`) are tool-owned: `uf init`
   rewrites an outdated persona and reports it under "updated"
