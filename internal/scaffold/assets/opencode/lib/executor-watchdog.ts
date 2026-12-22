@@ -76,10 +76,14 @@ export interface ExecutorWatchdog {
   abortCause: "cancelled" | "timeout" | "idle" | "storm" | null
   readonly stormCompactions: number
   readonly stormSessionID: string | null
-  /** Flips true when the child run ends (v1: prompt settled; v2: wait returned). */
+  /** True when the child run ended (v1: prompt settled; v2: wait returned). */
   settled: boolean
   /** The created child session id, or null before creation / after teardown. */
   childID: string | null
+  /** Arm the wall clock, the activity probe, and the parent-abort listener. */
+  arm(): void
+  /** Mark the run as ended: settled = true and disarm the wall clock. */
+  markSettled(): void
   /** Best-effort interrupt of the child with a 5s cleanup bound; chain-safe for repeat calls. */
   abortChild(): void
   /** Record a parent-initiated stop. */
@@ -143,6 +147,10 @@ export async function createExecutorWatchdog(deps: ExecutorWatchdogDeps): Promis
     },
     settled: false,
     childID: null,
+    // arm/markSettled are attached at the end of createExecutorWatchdog,
+    // after their disarming internals exist.
+    arm: () => {},
+    markSettled: () => {},
     abortChild,
     cancelFromParent,
     timeoutDetails,
@@ -219,7 +227,7 @@ export async function createExecutorWatchdog(deps: ExecutorWatchdogDeps): Promis
     watchdog.linkedAbort.abort(new Error("invoke_agent run timed out"))
     abortChild()
   }
-  let wallClockTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(onWallClockExpired, effectiveMilliseconds)
+  let wallClockTimer: ReturnType<typeof setTimeout> | undefined
 
   // Activity probe (design D2): a changed subtree fingerprint is progress
   // for the idle watchdog, and the same probe folds the compaction
@@ -293,20 +301,40 @@ export async function createExecutorWatchdog(deps: ExecutorWatchdogDeps): Promis
       sampling = false
     }
   }
-  const probePoll = setInterval(() => void sample(), deps.idlePollMilliseconds ?? DEFAULT_IDLE_POLL_MS)
+  let probePoll: ReturnType<typeof setInterval> | undefined
+  let armed = false
 
-  if (deps.parentAbort.aborted) {
-    cancelFromParent()
-  } else {
-    deps.parentAbort.addEventListener("abort", cancelFromParent, { once: true })
+  function arm(): void {
+    if (armed) {
+      return
+    }
+    armed = true
+    wallClockTimer = setTimeout(onWallClockExpired, effectiveMilliseconds)
+    probePoll = setInterval(() => void sample(), deps.idlePollMilliseconds ?? DEFAULT_IDLE_POLL_MS)
+    if (deps.parentAbort.aborted) {
+      cancelFromParent()
+    } else {
+      deps.parentAbort.addEventListener("abort", cancelFromParent, { once: true })
+    }
+  }
+
+  function markSettled(): void {
+    watchdog.settled = true
+    if (wallClockTimer !== undefined) {
+      clearTimeout(wallClockTimer)
+      wallClockTimer = undefined
+    }
   }
 
   async function dispose(): Promise<void> {
     watchdog.settled = true
-    clearInterval(probePoll)
     if (wallClockTimer !== undefined) {
       clearTimeout(wallClockTimer)
       wallClockTimer = undefined
+    }
+    if (probePoll !== undefined) {
+      clearInterval(probePoll)
+      probePoll = undefined
     }
     deps.parentAbort.removeEventListener("abort", cancelFromParent)
     const id = watchdog.childID
@@ -317,6 +345,9 @@ export async function createExecutorWatchdog(deps: ExecutorWatchdogDeps): Promis
     watchdog.childID = null
     await cleanupAbort
   }
+
+  watchdog.arm = arm
+  watchdog.markSettled = markSettled
 
   return watchdog
 }

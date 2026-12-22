@@ -20,7 +20,12 @@ Each entry follows the format: `- <change-name>: <summary>`.
   compaction-storm contracts as v1 via the new
   `.opencode/lib/agent-executor-v2.ts` (probe/ancestry adapted through
   a structural v1-envelope client so `delegation-budget.ts` runs
-  unchanged). `promptFile` reads are confined to the project root in
+  unchanged). The v1 and v2 executors share one child-session watchdog
+  (`.opencode/lib/executor-watchdog.ts`): budget resolution, the wall
+  clock, the idle watchdog, the compaction-storm detector, best-effort
+  interrupt, and probe teardown have a single implementation. Behavior
+  delta versus v1: a parent abort landing after an idle/storm/wall-clock
+  abort no longer overwrites the recorded cause (first cause wins). `promptFile` reads are confined to the project root in
   both paths (absolute paths, `../` escapes, and escaping symlinks are
   rejected). `.opencode/package.json` adds `@opencode/plugin` pinned
   at `2.6.6` (verified against the registry: MIT, maintainer thdxr,

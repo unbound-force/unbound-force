@@ -153,3 +153,18 @@ describe("readProjectFile prompt confinement", () => {
     await expect(readProjectFile(dir, "link.txt")).rejects.toThrow("escapes the project directory")
   })
 })
+
+describe("readProjectFile size bound and fd confinement", () => {
+  it("rejects an oversized in-project promptFile", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    await writeFile(join(dir, "big.txt"), Buffer.alloc(4 * 1024 * 1024 + 1, 65))
+    const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
+    await expect(readProjectFile(dir, "big.txt")).rejects.toThrow("exceeds 4 MiB")
+  })
+
+  it("rejects a non-regular file (directory)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
+    await expect(readProjectFile(dir, ".")).rejects.toThrow()
+  })
+})

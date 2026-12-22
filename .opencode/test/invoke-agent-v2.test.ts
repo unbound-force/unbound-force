@@ -195,6 +195,7 @@ describe("invoke_agent v2 execution", () => {
     expect(fake.calls.prompts[0]).toMatchObject({ sessionID: "child-session", text: "Review this change.", delivery: "queue" })
     expect(fake.calls.waits[0]).toMatchObject({ sessionID: "child-session" })
     expect(fake.calls.interrupts).toHaveLength(0)
+    expect(result.finish_reason).toBe("stop")
   })
 
   it("resolves the host model from the v2 context for a host run", async () => {
@@ -236,6 +237,7 @@ describe("invoke_agent v2 execution", () => {
     expect(result.status).toBe("failed")
     expect(result.error?.code).toBe("child_message_error")
     expect(result.error?.retryable).toBe(false)
+    expect(result.message_error_name).toBe("MessageAbortedError")
   })
 
   it("fails closed on an empty final assistant text", async () => {
@@ -386,5 +388,98 @@ describe("invoke_agent dual-entry plugin shape", () => {
     expect(InvokeAgentPlugin.id).toBe("invoke-agent")
     expect(typeof (InvokeAgentPlugin as { server?: unknown }).server).toBe("function")
     expect(typeof (InvokeAgentPlugin as { setup?: unknown }).setup).toBe("function")
+  })
+})
+
+describe("v2MessageToMessageLike arms", () => {
+  const base = {
+    id: "m1",
+    sessionID: "child-session",
+    time: { created: 1, completed: 2 },
+    model: { id: "model", providerID: "provider" },
+    agent: "divisor-guard",
+    finish: "stop",
+  }
+  const call = (message: Record<string, unknown>) =>
+    v2MessageToMessageLike(message as unknown as Parameters<typeof v2MessageToMessageLike>[0])
+
+  it("projects assistant text and reasoning parts", () => {
+    const mapped = call({
+      ...base,
+      type: "assistant",
+      content: [
+        { type: "reasoning", text: "thinking" },
+        { type: "text", text: "hello" },
+      ],
+    })
+    expect(mapped.parts?.[0]).toMatchObject({ type: "reasoning", text: "thinking" })
+    expect(mapped.parts?.[1]).toMatchObject({ type: "text", text: "hello" })
+    expect(mapped.info?.role).toBe("assistant")
+  })
+
+  it("projects a completed tool part with extracted text output", () => {
+    const mapped = call({
+      ...base,
+      type: "assistant",
+      content: [
+        {
+          type: "tool",
+          id: "t1",
+          name: "bash",
+          state: {
+            status: "completed",
+            content: [
+              { type: "text", text: "line 1" },
+              { type: "text", text: "line 2" },
+            ],
+            metadata: { title: "run" },
+          },
+        },
+      ],
+    })
+    expect(mapped.parts?.[0]?.tool).toBe("bash")
+    expect(mapped.parts?.[0]?.state?.status).toBe("completed")
+    expect(mapped.parts?.[0]?.state?.output).toBe("line 1\nline 2")
+    expect(mapped.parts?.[0]?.state?.metadata).toEqual({ title: "run" })
+  })
+
+  it("projects a shell/error tool part without output", () => {
+    const mapped = call({
+      ...base,
+      type: "assistant",
+      content: [
+        {
+          type: "tool",
+          id: "t2",
+          name: "edit",
+          state: { status: "error", error: { type: "unknown", message: "boom" } },
+        },
+      ],
+    })
+    expect(mapped.parts?.[0]?.state?.status).toBe("error")
+    expect(mapped.parts?.[0]?.state?.output).toBeUndefined()
+  })
+
+  it("projects a compaction message as a compaction marker", () => {
+    const mapped = call({ type: "compaction", id: "c1", time: { created: 1 }, status: "completed", reason: "auto", summary: "s" })
+    expect(mapped.info?.mode).toBe("compaction")
+  })
+
+  it("projects user, synthetic, system and shell messages", () => {
+    const user = call({ id: "u1", sessionID: "child-session", type: "user", time: { created: 1 }, text: "hi" })
+    expect(user.info?.role).toBe("user")
+    expect(user.parts?.[0]?.text).toBe("hi")
+    const synthetic = call({ id: "s1", sessionID: "child-session", type: "synthetic", time: { created: 1 }, text: "continue" })
+    expect(synthetic.info?.role).toBe("user")
+    const system = call({ id: "sys1", sessionID: "child-session", type: "system", time: { created: 1 }, text: "sys" })
+    expect(system.info?.role).toBe("system")
+    const shell = call({ id: "sh1", sessionID: "child-session", type: "shell", time: { created: 1 } })
+    expect(shell.info?.role).toBe("user")
+  })
+
+  it("falls back to an empty assistant-shaped message for unknown types", () => {
+    const mapped = call({ ...base, type: "idle" })
+    expect(mapped.info?.role).toBe("assistant")
+    expect(mapped.parts).toEqual([])
   })
 })
