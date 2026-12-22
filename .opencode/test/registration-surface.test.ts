@@ -580,7 +580,13 @@ describe("v2 registration surface", () => {
     expect(tool.name).toBe("invoke_agent")
     expect(typeof tool.description).toBe("string")
     const input = tool.input as Record<string, unknown>
-    expect(typeof input).toBe("object")
+    expect(input.type).toBe("object")
+    expect(input.properties).toBeTruthy()
+    const properties = input.properties as Record<string, unknown>
+    expect(Object.keys(properties)).toEqual(expect.arrayContaining(["agent", "prompt", "promptFile", "model", "variant", "read_only", "timeout"]))
+    const required = input.required as unknown[]
+    expect(Array.isArray(required)).toBe(true)
+    expect(new Set([...required.map(String)])).toEqual(new Set(["agent"]))
     expect(typeof tool.execute).toBe("function")
     await cleanup?.()
     expect(disposed).toBe(true)

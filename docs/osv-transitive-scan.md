@@ -142,7 +142,7 @@ The meta repo also repeats this transitive job on the daily schedule
 a push; hero repos copying the recipe should wire their copy into
 their own scheduled workflow the same way.
 
-## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect, cross-spawn)
+## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect 4.1.0, @opencode/plugin 2.6.6, cross-spawn)
 
 The throwaway-lock scan surfaced five HIGH advisories in the review
 plugin's dependencies. PR #957 fixed them in the scaffolded
@@ -202,12 +202,12 @@ as drift. It does not read `overrides`, so confirm the nested copies
 with:
 
 ```bash
-(cd .opencode && npm ls zod toml effect cross-spawn)
+(cd .opencode && npm ls zod toml effect cross-spawn @opencode/plugin)
 ```
 
 Every `zod` entry should read 4.6.6, every `toml` entry 5.0.1,
-every `effect` entry 4.1.0, and every `cross-spawn` entry
-7.1.2.
+every `effect` entry 4.1.0, every `@opencode/plugin` entry 2.6.6,
+and every `cross-spawn` entry 7.1.2.
 
 **Provenance.** This repository records the verification trail in
 `internal/scaffold/testdata/plugin-package-provenance.json`: for each
