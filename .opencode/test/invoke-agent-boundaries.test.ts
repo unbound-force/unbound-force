@@ -1,8 +1,8 @@
-import { mkdtemp, symlink, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { PluginInput, ToolContext } from "@opencode-ai/plugin"
-import { describe, expect, it } from "vitest"
+import { afterAll, describe, expect, it } from "vitest"
 
 import { invokeAgent, type InvokeAgentDependencies } from "../plugins/invoke-agent/index.js"
 import manifestFixture from "./fixtures/review-dispatch/manifest.json"
@@ -126,28 +126,39 @@ describe("invoke_agent error boundaries", () => {
   })
 })
 
+const tempDirs: string[] = []
+async function trackedMkdtemp(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+  tempDirs.push(dir)
+  return dir
+}
+
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })))
+})
+
 describe("readProjectFile prompt confinement", () => {
   it("reads a file inside the project root", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     await writeFile(join(dir, "ok.txt"), "hello")
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     expect(await readProjectFile(dir, "ok.txt")).toBe("hello")
   })
 
   it("rejects a ../ escape", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     await expect(readProjectFile(dir, "../../etc/passwd")).rejects.toThrow("escapes the project directory")
   })
 
   it("rejects an absolute path outside the root", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     await expect(readProjectFile(dir, "/etc/passwd")).rejects.toThrow("escapes the project directory")
   })
 
   it("rejects a symlink whose target escapes the root", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     await symlink("/etc/passwd", join(dir, "link.txt"))
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     await expect(readProjectFile(dir, "link.txt")).rejects.toThrow("escapes the project directory")
@@ -156,14 +167,14 @@ describe("readProjectFile prompt confinement", () => {
 
 describe("readProjectFile size bound and fd confinement", () => {
   it("rejects an oversized in-project promptFile", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     await writeFile(join(dir, "big.txt"), Buffer.alloc(4 * 1024 * 1024 + 1, 65))
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     await expect(readProjectFile(dir, "big.txt")).rejects.toThrow("exceeds 4 MiB")
   })
 
   it("rejects a non-regular file (directory)", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "invoke-agent-"))
+    const dir = await trackedMkdtemp()
     const { readProjectFile } = await import("../plugins/invoke-agent/index.js")
     await expect(readProjectFile(dir, ".")).rejects.toThrow()
   })

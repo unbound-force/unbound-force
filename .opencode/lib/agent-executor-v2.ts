@@ -372,9 +372,11 @@ export async function executeAgentSessionV2(
     await deps.session.wait({ sessionID: childID }, { signal: linkedAbort.signal })
     // v2 prompt() admits the inbox item and returns immediately; the
     // child is still running. The idle/storm watchdogs gate on
-    // `settled`, so only wait() returning means the run finished.
-    watchdog.markSettled()
+    // `settled`, so only wait() returning means the run finished —
+    // disarm the wall clock only after the final context read lands,
+    // so a stalled read can never surface as a completed result.
     const messages = await deps.session.context({ sessionID: childID }, { signal: linkedAbort.signal })
+    watchdog.markSettled()
 
     const assistant = extractV2Assistant(messages)
     const childModel = assistant.model

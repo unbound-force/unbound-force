@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import InvokeAgentPlugin, { invokeAgent, type InvokeAgentDependencies } from "../plugins/invoke-agent/index.js"
-import { executeAgentSessionV2, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
+import { executeAgentSessionV2, extractV2Assistant, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
 import manifestFixture from "./fixtures/review-dispatch/manifest.json"
 
 type V2Session = InvokeAgentDependencies["v2"] extends infer B
@@ -196,6 +196,7 @@ describe("invoke_agent v2 execution", () => {
     expect(fake.calls.waits[0]).toMatchObject({ sessionID: "child-session" })
     expect(fake.calls.interrupts).toHaveLength(0)
     expect(result.finish_reason).toBe("stop")
+    expect(result.childSessionID).toBe("child-session")
   })
 
   it("resolves the host model from the v2 context for a host run", async () => {
@@ -258,6 +259,10 @@ describe("invoke_agent v2 execution", () => {
 
     expect(result.status).toBe("failed")
     expect(result.error?.code).toBe("timeout")
+    expect(result.childSessionID).toBe("child-session")
+    expect(result.timeout?.kind).toBe("wall_clock")
+    expect(result.timeout?.budget_clamped).toBe(false)
+    expect(result.timeout?.idle_timeout_ms).toBeNull()
     expect(fake.calls.interrupts[0]).toMatchObject({ sessionID: "child-session", resume: false })
   })
 
@@ -338,6 +343,8 @@ describe("executeAgentSessionV2 watchdogs", () => {
     )
     expect(result.status).toBe("failed")
     expect(result.error?.code).toBe("idle_timeout")
+    expect(result.timeout?.kind).toBe("idle")
+    expect(result.childSessionID).toBe("child-session")
     expect(fake.calls.interrupts.length).toBeGreaterThan(0)
   })
 
@@ -388,6 +395,69 @@ describe("invoke_agent dual-entry plugin shape", () => {
     expect(InvokeAgentPlugin.id).toBe("invoke-agent")
     expect(typeof (InvokeAgentPlugin as { server?: unknown }).server).toBe("function")
     expect(typeof (InvokeAgentPlugin as { setup?: unknown }).setup).toBe("function")
+  })
+})
+
+
+import { registerDeadline, unregisterDeadline } from "../lib/delegation-budget.js"
+
+describe("executeAgentSessionV2 failure reclassification", () => {
+  it("returns budget_exhausted with the budget timeout kind when a parent deadline is already spent", async () => {
+    registerDeadline("parent-session", Date.now() - 1_000, undefined)
+    try {
+      const fake = fakeV2Session()
+      const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+      expect(result.status).toBe("failed")
+      expect(result.error?.code).toBe("budget_exhausted")
+      expect(result.timeout?.kind).toBe("budget")
+      expect(fake.calls.creates).toHaveLength(0)
+    } finally {
+      unregisterDeadline("parent-session")
+    }
+  })
+
+  it("returns child_create_failed when session creation returns no id", async () => {
+    const fake = fakeV2Session()
+    ;(fake.session as unknown as { create: (input: unknown) => Promise<Record<string, unknown>> }).create = async () => ({})
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("child_create_failed")
+  })
+
+  it("reclassifies a synthetic continuation-prompt final text as synthetic_final_text", async () => {
+    const fake = fakeV2Session({
+      childText: "<system-reminder>summary of the compaction</system-reminder>",
+    })
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("synthetic_final_text")
+    expect(result.error?.retryable).toBe(true)
+  })
+
+  it("reclassifies a synthetic final text meeting the storm threshold as context_thrash with a resume envelope", async () => {
+    const storm = [
+      compactionMessage(1),
+      continuationMessage(2),
+      compactionMessage(3),
+      continuationMessage(4),
+      compactionMessage(5),
+    ]
+    const assistantFinal = {
+      id: "message-child",
+      sessionID: "child-session",
+      type: "assistant",
+      time: { created: 6, completed: 7 },
+      agent: "divisor-guard",
+      model: { id: "model", providerID: "provider" },
+      content: [{ type: "text", text: "<system-reminder>compaction summary</system-reminder>" }],
+      finish: "stop",
+    }
+    const fake = fakeV2Session({ messages: [...storm, assistantFinal] })
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("context_thrash")
+    expect(result.timeout?.kind).toBe("storm")
+    expect(result.resume).toMatchObject({ project_path: "/workspace", agent_name: "divisor-guard" })
   })
 })
 
@@ -481,5 +551,65 @@ describe("v2MessageToMessageLike arms", () => {
     const mapped = call({ ...base, type: "idle" })
     expect(mapped.info?.role).toBe("assistant")
     expect(mapped.parts).toEqual([])
+  })
+})
+
+describe("extractV2Assistant edge arms", () => {
+  const base = {
+    id: "m1",
+    sessionID: "child-session",
+    time: { created: 1, completed: 2 },
+    agent: "divisor-guard",
+    model: { id: "model", providerID: "provider" },
+    finish: "stop",
+  }
+  const callExtract = (messages: ReadonlyArray<Record<string, unknown>>) =>
+    extractV2Assistant(messages as unknown as Parameters<typeof extractV2Assistant>[0])
+
+  it("returns null usage when the assistant carries neither cost nor tokens", () => {
+    const outcome = callExtract([{ ...base, type: "assistant", content: [{ type: "text", text: "hi" }] }])
+    expect(outcome.usage).toBeNull()
+  })
+
+  it("maps tokens-absent cost-present assistants to usage with null tokens", () => {
+    const outcome = callExtract([{ ...base, type: "assistant", content: [{ type: "text", text: "hi" }], cost: 0.5 }])
+    expect(outcome.usage).toEqual({ cost_usd: 0.5, tokens: null })
+  })
+
+  it("excludes ignored text parts from the joined text", () => {
+    const outcome = callExtract([
+      {
+        ...base,
+        type: "assistant",
+        content: [
+          { type: "text", text: "shown" },
+          { type: "text", text: "hidden", ignored: true },
+        ],
+      },
+    ])
+    expect(outcome.text).toBe("shown")
+  })
+
+  it("maps a non-string finish to a null finishReason", () => {
+    const outcome = callExtract([
+      { ...base, type: "assistant", content: [{ type: "text", text: "hi" }], finish: undefined },
+    ])
+    expect(outcome.finishReason).toBeNull()
+  })
+
+  it("resolveHostModelV2 throws StructuralHostModelError when the host identity exceeds 256 chars", async () => {
+    const provider = "p".repeat(130)
+    const id = "m".repeat(130)
+    const fake = fakeV2Session({
+      messages: [{ id: "message-parent", type: "assistant", time: { created: 1, completed: 2 }, agent: "build", model: { id, providerID: provider }, content: [], finish: "stop" }],
+    })
+    const { resolveHostModelV2 } = await import("../lib/agent-executor-v2.js")
+    await expect(resolveHostModelV2(fake.session, "parent-session", "message-parent")).rejects.toThrow(/identity is unavailable/)
+  })
+
+  it("resolveHostModelV2 throws StructuralHostModelError when the current message is not assistant", async () => {
+    const fake = fakeV2Session({ messages: [{ id: "u1", type: "user", time: { created: 1 }, text: "hi" }] })
+    const { resolveHostModelV2 } = await import("../lib/agent-executor-v2.js")
+    await expect(resolveHostModelV2(fake.session, "parent-session", "u1")).rejects.toThrow(/assistant/)
   })
 })

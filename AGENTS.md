@@ -99,7 +99,7 @@ unbound-force/
 │   ├── agents/                       # Hero persona agents (21 active, model-matrix-classifier hidden)
 │   ├── commands/                     # Slash commands (33 files)
 │   ├── plugins/                      # Plugins registered in opencode.json (invoke-agent, review-dispatch, uf-workflow, uf-finale)
-│   ├── lib/                          # Shared TS plugin library (model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
+│   ├── lib/                          # Shared TS plugin library (agent executors + shared executor-watchdog.ts, delegation-budget.ts, model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
 │   ├── test/                         # TypeScript plugin unit/integration/smoke tests
 │   ├── skills/                       # Skills packages (uf init migrates legacy skill/)
 │   ├── package.json                  # Plugin npm manifest (exact pins; no lock tracked)

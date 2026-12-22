@@ -95,10 +95,11 @@ export interface ExecutorWatchdog {
 }
 
 /**
- * Create and arm a watchdog for one child session run. Resolves the
- * inherited deadline first (a nested run never outlives its parent
- * child session), then arms the wall clock, the activity probe, and
- * the parent-abort listener.
+ * Create a watchdog for one child session run and resolve its budget.
+ * Resolves the inherited deadline first (a nested run never outlives
+ * its parent child session). Arming is deferred to `arm()`: call it
+ * after the `budget.exhausted` early return, or the run executes
+ * unwatched.
  */
 export async function createExecutorWatchdog(deps: ExecutorWatchdogDeps): Promise<ExecutorWatchdog> {
   const now = deps.now ?? Date.now
