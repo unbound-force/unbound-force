@@ -222,6 +222,7 @@ func stageReviewPluginSources(opts *Options, stageRoot string) error {
 		ufFinalePluginAsset,
 		"opencode/lib/agent-executor.ts",
 		"opencode/lib/agent-executor-v2.ts",
+		"opencode/lib/executor-watchdog.ts",
 		"opencode/lib/branch-classification.ts",
 		"opencode/lib/delegation-budget.ts",
 		"opencode/lib/feedback-replies.ts",

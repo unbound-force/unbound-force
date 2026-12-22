@@ -62,7 +62,9 @@
       "project_url": "https://opencode.ai",
       "registry_maintainers": [
         "thdxr"
-      ]
+      ],
+      "git_head": "bd15a6c20e7fc1af357e209f5627f184e644c40c",
+      "integrity": "sha512-rjt2nYj3C1dBZGPTzgrdYE4gcaJGRgYeIQo8G2mZGhOXnGHkiC1JB1XhQRzCfiKXR0THM0cvLBnLU1zzx6ejfA=="
     }
   },
   "security_overrides": {

@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer"
-import { readFile } from "node:fs/promises"
-import { resolve } from "node:path"
+import { readFile, realpath } from "node:fs/promises"
+import { resolve, sep } from "node:path"
 
 import { tool, type PluginInput, type PluginModule } from "@opencode-ai/plugin"
 import { Plugin as V2Plugin } from "@opencode/plugin"
@@ -43,6 +43,25 @@ export {
 } from "../../lib/agent-executor.js"
 
 const MANIFEST_PATH = ".uf/reviewer-capabilities.yaml"
+
+/**
+ * Read a file confined to the project root. The promptFile argument is
+ * caller-controlled: an absolute path or a `../` escape would otherwise
+ * let a model or injected parent read any process-readable file into
+ * the child-session prompt. Both the v1 and v2 bindings share this.
+ */
+export async function readProjectFile(root: string, relativePath: string): Promise<string> {
+  const resolvedRoot = await realpath(root)
+  const target = resolve(resolvedRoot, relativePath)
+  if (target !== resolvedRoot && !target.startsWith(resolvedRoot + sep)) {
+    throw new Error("promptFile escapes the project directory")
+  }
+  const resolvedTarget = await realpath(target)
+  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + sep)) {
+    throw new Error("promptFile escapes the project directory")
+  }
+  return readFile(resolvedTarget, "utf8")
+}
 
 const AgentSchema = z.string().max(128).regex(/^divisor-[a-z0-9-]{1,63}$/)
 const ModelSchema = z
@@ -194,18 +213,30 @@ export async function invokeAgent(
     return failedResult(provenance, "invalid_invocation", errorText(error), false)
   }
 
+  // The v1 path always carries a client; fail closed before any model
+  // resolution work when a caller supplies neither binding.
+  if (dependencies.v2 === undefined && dependencies.client === undefined) {
+    return failedResult(provenance, "invalid_invocation", "v1 invoke_agent requires a v1 client binding", false)
+  }
+
   // Resolve model: host introspection or direct model identity.
   let selectedModel: ModelIdentity
   let selectedVariant: string | undefined
   if (input.model === undefined) {
     let host
     try {
-      host = dependencies.v2 !== undefined
-        ? await resolveHostModelV2(dependencies.v2.session, context.sessionID, context.messageID)
-        : await resolveHostModel(
-            { client: dependencies.client as PluginInput["client"], sessionID: context.sessionID, messageID: context.messageID, directory: context.directory },
-            context.abort,
-          )
+      if (dependencies.v2 !== undefined) {
+        host = await resolveHostModelV2(dependencies.v2.session, context.sessionID, context.messageID)
+      } else {
+        const v1Client = dependencies.client
+        if (v1Client === undefined) {
+          return failedResult(provenance, "invalid_invocation", "v1 invoke_agent requires a v1 client binding", false)
+        }
+        host = await resolveHostModel(
+          { client: v1Client, sessionID: context.sessionID, messageID: context.messageID, directory: context.directory },
+          context.abort,
+        )
+      }
     } catch (error: unknown) {
       if (context.abort.aborted) {
         return failedResult(provenance, "cancelled", "invoke_agent run was cancelled", false, "cancelled")
@@ -240,9 +271,6 @@ export async function invokeAgent(
       input.read_only ?? true,
       provenance,
     )
-  }
-  if (dependencies.client === undefined) {
-    return failedResult(provenance, "invalid_invocation", "v1 invoke_agent requires a v1 client binding", false)
   }
   return executeAgentSession(
     {
@@ -322,7 +350,7 @@ async function setupV2(context: V2Plugin.Context) {
         const signal = toolContext.signal
         const dependencies: InvokeAgentDependencies = {
           client: undefined,
-          readText: (relativePath: string): Promise<string> => readFile(resolve(directory, relativePath), "utf8"),
+          readText: (relativePath: string): Promise<string> => readProjectFile(directory, relativePath),
           parseYaml: createBunYamlParser(),
           timeoutMilliseconds: DEFAULT_TIMEOUT_MILLISECONDS,
           v2: { session: context.session, directory, signal },
@@ -350,8 +378,7 @@ export const InvokeAgentPlugin = {
     const projectRoot = input.worktree || input.directory
     const dependencies: InvokeAgentDependencies = {
       client: input.client,
-      readText: async (relativePath: string): Promise<string> =>
-        readFile(resolve(projectRoot, relativePath), "utf8"),
+      readText: async (relativePath: string): Promise<string> => readProjectFile(projectRoot, relativePath),
       parseYaml: createBunYamlParser(),
       timeoutMilliseconds: DEFAULT_TIMEOUT_MILLISECONDS,
     }

@@ -19,34 +19,22 @@
  * - probes/ancestry: served through a structural adapter mirroring the
  *   v1 `{ data?: … }` envelope, so delegation-budget.ts runs unchanged
  *
- * The v2 client methods accept `{ signal }` as the second argument;
- * every call below threads the linked abort so a timeout or parent
- * cancel rejects the in-flight request instead of leaking the child
- * run.
+ * Everything around the child session's lifetime — the hierarchical
+ * budget, wall clock, idle watchdog, compaction-storm detector, and
+ * best-effort interrupt — lives in executor-watchdog.ts and is shared
+ * with the v1 path. The v2 client methods accept `{ signal }` as the
+ * second argument; every call below threads the linked abort so a
+ * timeout or parent cancel rejects the in-flight request instead of
+ * leaking the child run.
  */
 
 import type { Plugin as V2Plugin } from "@opencode/plugin"
 
-import {
-  ACTIVE_WINDOW_MS,
-  DEFAULT_IDLE_POLL_MS,
-  type SyntheticTextKind,
-  clampToBudget,
-  classifySyntheticText,
-  idleDeferralExpired,
-  probeSubtreeActivity,
-  registerDeadline,
-  registeredProbeCounters,
-  resolveInheritedDeadline,
-  selectRunningTool,
-  unregisterDeadline,
-  unregisterProbeState,
-  type RunningToolPart,
-  type ProbeClient,
-} from "./delegation-budget.js"
+import { classifySyntheticText, probeSubtreeActivity, registerDeadline, registeredProbeCounters, type SyntheticTextKind } from "./delegation-budget.js"
+import type { ProbeClient } from "./delegation-budget.js"
 import { normalizeStormThreshold } from "./model-matrix.js"
+import { createExecutorWatchdog } from "./executor-watchdog.js"
 import {
-  CLEANUP_ABORT_TIMEOUT_MS,
   errorText,
   failedResult,
   reportedModel,
@@ -55,8 +43,6 @@ import {
   type InvocationUsage,
   type InvokeAgentResult,
   type ModelIdentity,
-  type TimeoutDetails,
-  type TimeoutKind,
 } from "./agent-executor.js"
 
 // ── Types ───────────────────────────────────────────────────
@@ -128,15 +114,23 @@ export function v2MessageToMessageLike(message: V2SessionMessageInfo): MappedMes
         if (part.type === "reasoning") {
           return { type: "reasoning", text: part.text }
         }
-        const state = part.state
-        const metadata = "metadata" in state ? (state as { metadata?: unknown }).metadata : undefined
+        const state: Record<string, unknown> | null | undefined =
+          typeof part === "object" && part !== null && "state" in part
+            ? (part as { state?: Record<string, unknown> | null }).state
+            : undefined
+        const metadata =
+          state !== null && typeof state === "object" && "metadata" in state
+            ? (state as { metadata?: unknown }).metadata
+            : undefined
+        const status =
+          state !== null && typeof state === "object" && typeof state.status === "string" ? state.status : "running"
         return {
           id: part.id,
           type: "tool",
           tool: part.name,
           state: {
-            status: state.status,
-            output: state.status === "completed" ? toolOutputText(state.content) : undefined,
+            status,
+            output: status === "completed" ? toolOutputText((state as { content?: ReadonlyArray<{ readonly type: string; readonly text?: string }> }).content) : undefined,
             title: undefined,
             metadata,
           },
@@ -306,155 +300,41 @@ export async function executeAgentSessionV2(
   read_only: boolean,
   provenance: InvocationProvenance,
 ): Promise<InvokeAgentResult> {
-  const now = deps.now ?? Date.now
-  const startedAt = now()
-  const idleMilliseconds = deps.idleTimeoutMilliseconds
-  const deferWallClock = deps.deferWallClockWhileActive === true
-  const stormThreshold = normalizeStormThreshold(deps.stormThreshold)
-  let stormCompactions = 0
-  let stormSessionID: string | null = null
-
   const probeClient = createV2ProbeClient(deps.session)
-  const inheritedDeadline = await resolveInheritedDeadline(
+  const watchdog = await createExecutorWatchdog({
     probeClient,
-    deps.sessionID,
-    deps.directory,
-    deps.parentAbort,
-  )
-  const budget = clampToBudget(deps.timeoutMilliseconds, inheritedDeadline, startedAt)
-  const effectiveMilliseconds = budget.effectiveMs
+    sessionID: deps.sessionID,
+    directory: deps.directory,
+    parentAbort: deps.parentAbort,
+    timeoutMilliseconds: deps.timeoutMilliseconds,
+    idleTimeoutMilliseconds: deps.idleTimeoutMilliseconds,
+    idlePollMilliseconds: deps.idlePollMilliseconds,
+    deferWallClockWhileActive: deps.deferWallClockWhileActive,
+    stormThreshold: deps.stormThreshold,
+    now: deps.now,
+    interruptChild: async (id, signal) => {
+      // v2 has no `continue` flag on interrupt; `resume: false` closes the session.
+      await deps.session.interrupt({ sessionID: id, resume: false }, { signal })
+    },
+  })
 
-  let lastProgressAt = startedAt
-  let lastFingerprintChangeAt = startedAt
-  let lastFingerprint: string | null = null
-  let probed = false
-  let pendingQuestion = false
-  let runningTools: readonly RunningToolPart[] = []
-  const timeoutDetails = (kind: TimeoutKind, stormSession: string | null = null): TimeoutDetails => {
-    const at = now()
-    return {
-      kind,
-      effective_ms: effectiveMilliseconds,
-      requested_ms: deps.timeoutMilliseconds,
-      budget_clamped: budget.clamped,
-      idle_timeout_ms: idleMilliseconds ?? null,
-      elapsed_ms: at - startedAt,
-      last_progress_ms_ago: probed ? at - lastProgressAt : null,
-      child_active: !probed ? null : kind !== "idle" && at - lastProgressAt <= ACTIVE_WINDOW_MS,
-      pending_question: pendingQuestion,
-      running_tool: selectRunningTool(runningTools),
-      storm_session_id: kind === "storm" ? stormSession : null,
-    }
-  }
-
-  if (budget.exhausted) {
+  if (watchdog.budget.exhausted) {
     return {
       ...failedResult(
         provenance,
         "budget_exhausted",
-        `parent delegation budget exhausted (${budget.effectiveMs} ms left after the reserve); ` +
+        `parent delegation budget exhausted (${watchdog.budget.effectiveMs} ms left after the reserve); ` +
           "return to the caller so it can resume from durable state",
         false,
       ),
-      timeout: timeoutDetails("budget"),
+      timeout: watchdog.timeoutDetails("budget"),
     }
   }
 
-  const linkedAbort = new AbortController()
-  let abortCause: "cancelled" | "timeout" | "idle" | "storm" | null = null
+  const linkedAbort = watchdog.linkedAbort
   let childID: string | null = null
-  let cleanupAbort = Promise.resolve()
 
-  const abortChild = (): void => {
-    if (childID === null) {
-      return
-    }
-    const id = childID
-    cleanupAbort = cleanupAbort.then(async () => {
-      const cleanupController = new AbortController()
-      const cleanupTimeout = setTimeout(() => cleanupController.abort(), CLEANUP_ABORT_TIMEOUT_MS)
-      try {
-        // v2 has no `continue` flag on interrupt; `resume: false` closes the session.
-        await deps.session.interrupt({ sessionID: id, resume: false }, { signal: cleanupController.signal })
-      } catch {
-        // Cleanup is best-effort because the primary cancellation result remains authoritative.
-      } finally {
-        clearTimeout(cleanupTimeout)
-      }
-    })
-  }
-  const cancelFromParent = (): void => {
-    if (abortCause !== null) {
-      return
-    }
-    abortCause = "cancelled"
-    linkedAbort.abort(deps.parentAbort.reason)
-    abortChild()
-  }
-  const onWallClockExpired = (): void => {
-    if (deferWallClock && probed && now() - lastProgressAt <= ACTIVE_WINDOW_MS) {
-      wallClockTimer = setTimeout(onWallClockExpired, ACTIVE_WINDOW_MS)
-      return
-    }
-    if (abortCause === null) {
-      abortCause = "timeout"
-    }
-    linkedAbort.abort(new Error("invoke_agent run timed out"))
-    abortChild()
-  }
-  let wallClockTimer: ReturnType<typeof setTimeout> | undefined = setTimeout(onWallClockExpired, effectiveMilliseconds)
-
-  let sampling = false
-  let settled = false
-  const sample = async (): Promise<void> => {
-    if (settled || sampling || childID === null || abortCause !== null) {
-      return
-    }
-    sampling = true
-    try {
-      const activity = await probeSubtreeActivity(probeClient, childID, deps.directory, linkedAbort.signal)
-      if (activity === null || settled || abortCause !== null) {
-        return
-      }
-      probed = true
-      pendingQuestion = activity.pendingQuestion
-      runningTools = activity.runningTools
-      if (activity.maxSessionCompactionsSinceProgress >= stormThreshold) {
-        stormCompactions = activity.maxSessionCompactionsSinceProgress
-        stormSessionID = activity.stormSessionID
-        abortCause = "storm"
-        linkedAbort.abort(new Error("invoke_agent run hit the compaction-storm threshold"))
-        abortChild()
-        return
-      }
-      const at = now()
-      if (activity.fingerprint !== lastFingerprint) {
-        lastFingerprint = activity.fingerprint
-        lastProgressAt = at
-        lastFingerprintChangeAt = at
-        return
-      }
-      const deferralExpired = idleDeferralExpired(activity.runningTools, idleMilliseconds, lastFingerprintChangeAt, at)
-      if (!deferralExpired) {
-        lastProgressAt = at
-      }
-      if (idleMilliseconds !== undefined && at - lastFingerprintChangeAt >= idleMilliseconds && deferralExpired) {
-        abortCause = "idle"
-        linkedAbort.abort(new Error("invoke_agent run made no progress"))
-        abortChild()
-      }
-    } finally {
-      sampling = false
-    }
-  }
-  const probePoll = setInterval(() => void sample(), deps.idlePollMilliseconds ?? DEFAULT_IDLE_POLL_MS)
-
-  if (deps.parentAbort.aborted) {
-    cancelFromParent()
-  } else {
-    deps.parentAbort.addEventListener("abort", cancelFromParent, { once: true })
-  }
-
+  /** Attach childSessionID to any result returned after session creation. */
   const withChild = (result: InvokeAgentResult): InvokeAgentResult =>
     childID !== null ? { ...result, childSessionID: childID } : result
 
@@ -473,9 +353,10 @@ export async function executeAgentSessionV2(
     if (childID === null || typeof childID !== "string") {
       return failedResult(provenance, "child_create_failed", "create child session returned no id", true)
     }
-    registerDeadline(childID, startedAt + effectiveMilliseconds, idleMilliseconds)
+    watchdog.childID = childID
+    registerDeadline(childID, watchdog.startedAt + watchdog.effectiveMilliseconds, deps.idleTimeoutMilliseconds)
     if (linkedAbort.signal.aborted) {
-      abortChild()
+      watchdog.abortChild()
       throw linkedAbort.signal.reason
     }
 
@@ -491,7 +372,7 @@ export async function executeAgentSessionV2(
     // v2 prompt() admits the inbox item and returns immediately; the
     // child is still running. The idle/storm watchdogs gate on
     // `settled`, so only wait() returning means the run finished.
-    settled = true
+    watchdog.settled = true
     const messages = await deps.session.context({ sessionID: childID }, { signal: linkedAbort.signal })
 
     const assistant = extractV2Assistant(messages)
@@ -553,21 +434,21 @@ export async function executeAgentSessionV2(
       const stormSession = accounting?.stormSessionID ?? null
       const preserved = text.slice(0, 2_048)
       const structure = syntheticTextName(syntheticKind)
-      if (compactions >= stormThreshold) {
+      if (compactions >= normalizeStormThreshold(deps.stormThreshold)) {
         return withChild({
           ...failedResult(
             provenance,
             "context_thrash",
             `invoke_agent final text structurally matches a ${structure} and the storm threshold was met ` +
               `(${compactions} consecutive compaction events with no substantive progress ` +
-              `${stormSessionClause(stormSession)}, storm threshold ${stormThreshold}); reclassified from ` +
+              `${stormSessionClause(stormSession)}, storm threshold ${normalizeStormThreshold(deps.stormThreshold)}); reclassified from ` +
               `success so the caller can resume from durable state. Preserved final text: ${preserved}`,
             true,
             "failed",
             "",
             usage,
           ),
-          timeout: timeoutDetails("storm", stormSession),
+          timeout: watchdog.timeoutDetails("storm", stormSession),
           resume: {
             project_path: deps.directory,
             agent_name: agent,
@@ -591,34 +472,34 @@ export async function executeAgentSessionV2(
 
     return withChild({ status: "success", text, usage, error: null, provenance, finish_reason: finishReason })
   } catch (error: unknown) {
-    if (abortCause === "timeout") {
+    if (watchdog.abortCause === "timeout") {
       return withChild({
         ...failedResult(provenance, "timeout", "invoke_agent run timed out", true),
-        timeout: timeoutDetails("wall_clock"),
+        timeout: watchdog.timeoutDetails("wall_clock"),
       })
     }
-    if (abortCause === "idle") {
+    if (watchdog.abortCause === "idle") {
       return withChild({
         ...failedResult(
           provenance,
           "idle_timeout",
-          `invoke_agent run made no progress for ${idleMilliseconds} ms`,
+          `invoke_agent run made no progress for ${deps.idleTimeoutMilliseconds} ms`,
           true,
         ),
-        timeout: timeoutDetails("idle"),
+        timeout: watchdog.timeoutDetails("idle"),
       })
     }
-    if (abortCause === "storm") {
+    if (watchdog.abortCause === "storm") {
       return withChild({
         ...failedResult(
           provenance,
           "context_thrash",
-          `invoke_agent run recorded ${stormCompactions} consecutive compaction events ` +
-            `with no substantive progress ${stormSessionClause(stormSessionID)} ` +
-            `(storm threshold ${stormThreshold}); aborting so the caller can resume from durable state`,
+          `invoke_agent run recorded ${watchdog.stormCompactions} consecutive compaction events ` +
+            `with no substantive progress ${stormSessionClause(watchdog.stormSessionID)} ` +
+            `(storm threshold ${normalizeStormThreshold(deps.stormThreshold)}); aborting so the caller can resume from durable state`,
           true,
         ),
-        timeout: timeoutDetails("storm", stormSessionID),
+        timeout: watchdog.timeoutDetails("storm", watchdog.stormSessionID),
         resume: {
           project_path: deps.directory,
           agent_name: agent,
@@ -626,21 +507,13 @@ export async function executeAgentSessionV2(
         },
       })
     }
-    if (abortCause === "cancelled") {
+    if (watchdog.abortCause === "cancelled") {
       return withChild(failedResult(provenance, "cancelled", "invoke_agent run was cancelled", false, "cancelled"))
     }
     return withChild(failedResult(provenance, "invocation_failed", errorText(error), true))
   } finally {
-    settled = true
-    if (wallClockTimer !== undefined) {
-      clearTimeout(wallClockTimer)
-    }
-    clearInterval(probePoll)
-    if (childID !== null) {
-      unregisterDeadline(childID)
-      unregisterProbeState(childID)
-    }
-    deps.parentAbort.removeEventListener("abort", cancelFromParent)
-    await cleanupAbort
+    // Tear the watchdog down: stops the probe and the wall clock,
+    // unregisters the child deadline and drops its probe accounting.
+    await watchdog.dispose()
   }
 }

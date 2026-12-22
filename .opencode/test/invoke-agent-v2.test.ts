@@ -1,7 +1,7 @@
-import { readFile } from "node:fs/promises"
 import { describe, expect, it } from "vitest"
 
 import InvokeAgentPlugin, { invokeAgent, type InvokeAgentDependencies } from "../plugins/invoke-agent/index.js"
+import { executeAgentSessionV2, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
 import manifestFixture from "./fixtures/review-dispatch/manifest.json"
 
 type V2Session = InvokeAgentDependencies["v2"] extends infer B
@@ -280,9 +280,6 @@ describe("invoke_agent v2 execution", () => {
   })
 })
 
-
-import { executeAgentSessionV2 } from "../lib/agent-executor-v2.js"
-
 function provenance() {
   return {
     agent: "divisor-guard",
@@ -365,6 +362,22 @@ describe("executeAgentSessionV2 watchdogs", () => {
     )
     expect(result.error?.code).toBe("context_thrash")
     expect(result.timeout?.kind).toBe("storm")
+  })
+})
+
+describe("v2MessageToMessageLike robustness", () => {
+  it("maps a tool part carrying no state without throwing", () => {
+    const mapped = v2MessageToMessageLike({
+      id: "m1",
+      sessionID: "child-session",
+      type: "assistant",
+      time: { created: 1, completed: 2 },
+      agent: "divisor-guard",
+      model: { id: "model", providerID: "provider" },
+      content: [{ type: "tool", id: "t1", name: "bash" } as unknown as Record<string, unknown>],
+      finish: "stop",
+    } as unknown as Parameters<typeof v2MessageToMessageLike>[0])
+    expect(mapped.parts?.[0]?.state?.status).toBe("running")
   })
 })
 

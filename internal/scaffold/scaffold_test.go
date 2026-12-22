@@ -2598,9 +2598,10 @@ var expectedAssetPaths = []string{
 	"opencode/lib/uf-workflow-types.ts",
 	// UF finale plugin (1)
 	"opencode/plugins/uf-finale/index.ts",
-	// Shared lib modules (19)
+	// Shared lib modules (20)
 	"opencode/lib/agent-executor.ts",
 	"opencode/lib/agent-executor-v2.ts",
+	"opencode/lib/executor-watchdog.ts",
 	"opencode/lib/branch-classification.ts",
 	"opencode/lib/delegation-budget.ts",
 	"opencode/lib/feedback-replies.ts",
@@ -2661,6 +2662,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/lib/uf-workflow-types.ts", source: ".opencode/lib/uf-workflow-types.ts"},
 	{asset: "opencode/lib/agent-executor.ts", source: ".opencode/lib/agent-executor.ts"},
 	{asset: "opencode/lib/agent-executor-v2.ts", source: ".opencode/lib/agent-executor-v2.ts"},
+	{asset: "opencode/lib/executor-watchdog.ts", source: ".opencode/lib/executor-watchdog.ts"},
 	{asset: "opencode/lib/branch-classification.ts", source: ".opencode/lib/branch-classification.ts"},
 	{asset: "opencode/lib/delegation-budget.ts", source: ".opencode/lib/delegation-budget.ts"},
 	{asset: "opencode/lib/feedback-replies.ts", source: ".opencode/lib/feedback-replies.ts"},
@@ -7079,6 +7081,7 @@ func TestIsToolOwned(t *testing.T) {
 		// Tool-owned: shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
 		{"opencode/lib/agent-executor-v2.ts", true},
+		{"opencode/lib/executor-watchdog.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
@@ -7794,6 +7797,7 @@ func TestIsDivisorAsset(t *testing.T) {
 		// Shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
 		{"opencode/lib/agent-executor-v2.ts", true},
+		{"opencode/lib/executor-watchdog.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
