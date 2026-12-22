@@ -1,40 +1,68 @@
 {
-  "verified_at": "2026-12-04",
+  "verified_at": "2026-12-22",
   "packages": {
     "@opencode-ai/plugin": {
       "version": "1.19.0",
       "license": "MIT",
       "maintained_by": "OpenCode",
       "project_url": "https://opencode.ai",
-      "registry_maintainers": ["adamelmore", "thdxr"]
+      "registry_maintainers": [
+        "adamelmore",
+        "thdxr"
+      ]
     },
     "zod": {
       "version": "4.6.6",
       "license": "MIT",
       "maintained_by": "Zod",
       "project_url": "https://github.com/colinhacks/zod",
-      "registry_maintainers": ["colinhacks"]
+      "registry_maintainers": [
+        "colinhacks"
+      ]
     },
     "vitest": {
       "version": "5.0.3",
       "license": "MIT",
       "maintained_by": "Vitest",
       "project_url": "https://github.com/vitest-dev/vitest",
-      "registry_maintainers": ["antfu", "ariperkkio", "hiogawa", "oreanno", "yyx990803"]
+      "registry_maintainers": [
+        "antfu",
+        "ariperkkio",
+        "hiogawa",
+        "oreanno",
+        "yyx990803"
+      ]
     },
     "@vitest/coverage-v8": {
       "version": "5.0.3",
       "license": "MIT",
       "maintained_by": "Vitest",
       "project_url": "https://github.com/vitest-dev/vitest",
-      "registry_maintainers": ["antfu", "ariperkkio", "hiogawa", "oreanno", "yyx990803"]
+      "registry_maintainers": [
+        "antfu",
+        "ariperkkio",
+        "hiogawa",
+        "oreanno",
+        "yyx990803"
+      ]
     },
     "yaml": {
       "version": "2.9.1",
       "license": "ISC",
       "maintained_by": "yaml",
       "project_url": "https://github.com/eemeli/yaml",
-      "registry_maintainers": ["eemeli"]
+      "registry_maintainers": [
+        "eemeli"
+      ]
+    },
+    "@opencode/plugin": {
+      "version": "2.6.6",
+      "license": "MIT",
+      "maintained_by": "OpenCode",
+      "project_url": "https://opencode.ai",
+      "registry_maintainers": [
+        "thdxr"
+      ]
     }
   },
   "security_overrides": {
@@ -47,10 +75,10 @@
       "project_url": "https://github.com/moxystudio/node-cross-spawn"
     },
     "effect": {
-      "version": "4.0.0-beta.103",
+      "version": "4.1.0",
       "license": "MIT",
-      "git_head": "dff25449dfc927f2cce912c329f343cfb5365f88",
-      "integrity": "sha512-pE8TxF4m2tQzVI+77dIlm3s+81TACV1AiX1JEkvY+zVuxgQQ8aGSkqXNJF6b/ST+coCSk5cUdbULpQ7sm4oHyw==",
+      "git_head": "9a91b1926a5fbfaffd302a7a41a94d4d53a1154e",
+      "integrity": "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==",
       "maintained_by": "Effect",
       "project_url": "https://github.com/Effect-TS/effect"
     },
