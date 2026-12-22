@@ -28,7 +28,7 @@ Inputs reach shell steps only through `env:`, never by
    (`quick`: `recall-seeded`, `recall-clean`; `full`: every
    directory under `.eval/council/`), emits the matrix
    scenario x profile x rep.
-2. `run` (matrix, `max-parallel: 6`, `timeout-minutes: 120`):
+2. `run` (matrix, `max-parallel: 6`, `timeout-minutes: 180`):
    one driver invocation per entry with `--reps 1 --rep-index K`
    (fixed port, R3); uploads `run-<scenario>-<profile>-<K>`.
 3. `score`: downloads every `run-*` artifact and, when `compare`

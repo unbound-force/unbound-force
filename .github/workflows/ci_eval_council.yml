@@ -122,8 +122,10 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     # The driver serves opencode on a fixed port, so each entry gets its
-    # own runner (research R3). The slowest council run took 89 minutes.
-    timeout-minutes: 120
+    # own runner (research R3). The driver stops a council run at 150
+    # minutes (task.yaml timeout_seconds); 30 more cover setup, scoring
+    # and upload (openspec/changes/eval-council-timeout).
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 6

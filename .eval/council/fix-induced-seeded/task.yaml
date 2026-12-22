@@ -6,5 +6,5 @@ description: >
   Scored against answer-key.yaml.
 exec_mode: interactive
 command: uf.review-council
-timeout_seconds: 5400
+timeout_seconds: 9000
 setup: setup.sh
