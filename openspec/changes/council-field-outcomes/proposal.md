@@ -39,7 +39,8 @@ fleet checkouts are the durable source.
 
 ## What Changes
 
-- Add a field-outcomes tool under `.eval/field/` that reads
+- Add a field-outcomes tool (`cmd/field-outcomes`, logic in
+  `internal/fieldoutcomes`) that reads
   dispatch and feedback-triage artifacts from checkout
   directories given as arguments, joins each council finding to
   its triage item, and looks up filed issues on GitHub.
@@ -74,16 +75,21 @@ artifact, posts nothing and makes no model calls.
 
 | Area | Changes |
 |------|---------|
-| `.eval/field/` | New tool, join and label modules, fixtures, test |
+| `cmd/field-outcomes/` | New CLI |
+| `internal/fieldoutcomes/` | Parse, join, label, merge and report, with fixtures and tests |
 | `Makefile` | `eval-field` (collect, needs `gh`) and `eval-field-test` (offline) |
-| `.github/workflows/ci_local.yml` | Run `make eval-field-test` beside `make eval-scenarios` |
+| `coverage-gate.json` | Add both new packages to existing scopes |
 | `.gitignore` | `.uf/field/` (datasets stay local) |
 | `.eval/council/README.md`, `AGENTS.md`, `CHANGELOG.md` | Usage and structure notes |
 
 ### Gate
 
-Adding `eval-field-test` to `ci_local.yml` adds a check and
-weakens none. No threshold, pin or agent setting changes.
+The offline test runs in CI through the existing
+`go test -race ./...`, so no workflow changes. The two new
+packages join existing `coverage-gate.json` scopes
+(`internal/fieldoutcomes` at 90 percent, `cmd/field-outcomes` in
+the 80 percent helper scope), which Jay approved on 2026-12-23.
+No threshold, pin or agent setting changes.
 
 ### Data scope
 
@@ -95,7 +101,7 @@ tokens beyond `gh`'s own auth.
 
 ### External Dependencies
 - `gh` (already required) for issue lookups in `eval-field`
-- `bun` (already required by `.eval/`) to run the tool
+- None new: Go and `internal/schemas` (already in the module)
 
 ## Constitution Alignment
 
