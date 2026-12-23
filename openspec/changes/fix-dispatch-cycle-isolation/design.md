@@ -57,6 +57,22 @@ fails on runs it does not recognize.
   discriminator is validated at the same point the timeout is
   validated; no file is created for an invalid discriminator.
 
+## Verification note (2026-12-23)
+
+All command-file call sites were checked at HEAD: `/uf.unleash`
+(spec-review and code-review gates) and `/uf.address-feedback` (§2.3
+per Tier 2 item) both dispatch exclusively through `dispatch_review_runs`,
+which mints a FRESH correlation id per invocation (design D1,
+fix-dispatch-correlation-release, issue #794, closed). The
+per-conversation sharing lamented in #760/#746 therefore only bites
+for direct `dispatch_agent_run` callers — none of which exist in the
+in-repo command files today. Those issues are superseded at HEAD; this
+change hardens the remaining direct path by accepting an optional
+caller-supplied discriminator (DCI-FR-001). No command-file edits are
+made or needed; DCI-FR-003 (mandatory call-site discriminators) is
+superseded by #794's fresh-mint semantics, and is recorded here with
+the evidence rather than implemented as prose in command files.
+
 ## Rejected alternatives
 
 - **Auto-generate a fresh ID per dispatch_agent_run call** — breaks

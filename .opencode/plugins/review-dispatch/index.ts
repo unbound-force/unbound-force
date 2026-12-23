@@ -856,6 +856,9 @@ interface DispatchAgentRunResult extends InvokeAgentResult {
 
 /** Compute filesystem path for a dispatch session directory. */
 function dispatchSessionDir(correlationId: string): string {
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$/.test(correlationId)) {
+    throw new Error(`invalid dispatch session key: ${correlationId}`)
+  }
   return join(tmpdir(), "opencode", `dispatch-${correlationId}`)
 }
 
@@ -3634,6 +3637,24 @@ const SessionMetadataSchema = z
 
 const SESSION_METADATA_FILE = "session-metadata.json"
 
+/**
+ * Caller-supplied cycle discriminator for dispatch isolation
+ * (fix-dispatch-cycle-isolation, issues #760 and #746): a printable
+ * identifier naming the dispatch cycle (`spec-review`, `code-review`,
+ * `address-feedback-3`). Validated before use as a directory-name
+ * component: kebab-safe, no path separators, no dot-only segments, no
+ * leading hyphen, 8-128 chars total. When omitted, dispatch sessions
+ * keep the previous session-scoped behavior.
+ */
+const CorrelationIdSchema = z
+  .string()
+  .regex(
+    /^[A-Za-z0-9][A-Za-z0-9_-]*(\.[A-Za-z0-9_-]+)*$/,
+    "correlation_id must be 1-128 chars of [A-Za-z0-9_-] with dots allowed between segments and no leading hyphen; e.g. spec-review, code-review, address-feedback-3",
+  )
+  .min(8)
+  .max(128)
+
 const DispatchAgentRunInputSchema = z
   .object({
     agent: AgentNameSchema,
@@ -3647,6 +3668,7 @@ const DispatchAgentRunInputSchema = z
     source: z.enum(SOURCE_VALUES).optional(),
     sequence: z.number().int().positive().optional(),
     session_metadata: SessionMetadataSchema.optional(),
+    correlation_id: CorrelationIdSchema.optional(),
   })
   .strict()
   .superRefine((input, context) => {
@@ -3711,6 +3733,14 @@ export function createDispatchAgentRunTool(deps: DispatchAgentRunDependencies): 
       timeout: TimeoutSchema.optional().describe("Optional run timeout in milliseconds (bounded to 1_800_000)."),
       source: z.enum(SOURCE_VALUES).optional().describe('Run source from the dispatch plan (explicit, advisor, host). Defaults to "explicit".'),
       sequence: z.number().int().positive().optional().describe("Run sequence number from the dispatch plan. Defaults to 1."),
+      correlation_id: z
+        .string()
+        .min(8)
+        .max(128)
+        .describe(
+          'Caller-supplied cycle discriminator naming the dispatch cycle (e.g. "spec-review", "code-review", "address-feedback-3"); used as the dispatch directory key and passed to consolidate_dispatch. 8-128 chars of [A-Za-z0-9_-] with dots allowed between segments. Omit to keep session-scoped behavior.',
+        )
+        .optional(),
       session_metadata: SessionMetadataSchema.optional().describe(
         "Session metadata (command, mode, full, input_context, change_profile, plan, coverage) to persist " +
           "for consolidate_dispatch. Written whenever supplied, replacing any earlier file — supply the " +
@@ -4399,13 +4429,21 @@ export async function dispatchAgentRun(
   const readOnly = input.read_only ?? true
   const timeoutMilliseconds = input.timeout ?? DEFAULT_TIMEOUT_MILLISECONDS
 
-  // Resolve or auto-generate the correlation_id for this parent session.
-  // All dispatch_agent_run calls from the same parent session share one ID.
-  let correlationId = sessionCorrelationMap.get(context.sessionID)
-  const isFirstCall = correlationId === undefined
-  if (isFirstCall) {
-    correlationId = randomUUID()
-    sessionCorrelationMap.set(context.sessionID, correlationId)
+  // Resolve the correlation id: an explicit caller-supplied cycle
+  // discriminator (DCI-FR-001) wins — it names a specific dispatch cycle
+  // (e.g. spec-review vs code-review in one /uf.unleash session, or one
+  // Tier 2 item per address-feedback item) and makes the cycle isolated.
+  // When omitted, fall back to the session-scoped auto-generated id so
+  // existing callers behave exactly as before.
+  let correlationId = input.correlation_id
+  const callerSupplied = correlationId !== undefined
+  if (!callerSupplied) {
+    correlationId = sessionCorrelationMap.get(context.sessionID)
+    const isFirstCall = correlationId === undefined
+    if (isFirstCall) {
+      correlationId = randomUUID()
+      sessionCorrelationMap.set(context.sessionID, correlationId)
+    }
   }
 
   // Persist session metadata whenever it is supplied (design D5 of
