@@ -27,6 +27,10 @@ coverage, native workflow result, generic verdict, and seven terminal
 run counts.
 
 JSON Schema owns structure, types, enums, bounds, and nullability.
+The schema's model grammar and run provenance branches (host,
+host-resolved advisor, requested model) mirror the plugin's
+runtime validation; `TestReviewDispatchSchema_ModelPatternsMatchPlugin`
+and `TestReviewDispatchSchema_RunProvenanceMatchesPlugin` pin them.
 `finalize_review_dispatch` owns cross-field semantics, including run
 count arithmetic, final-only states, timestamp ordering, model identity
 agreement, native-result projection, and persistence.
@@ -36,6 +40,10 @@ agreement, native-result projection, and persistence.
 - `samples/sample-review-dispatch.json` is a successful PR review.
 - `samples/valid-local-review-dispatch.json` is a local no-success run.
 - `samples/valid-issue-review-dispatch.json` is issue triage.
+- `samples/valid-at-model-review-dispatch.json` is a run on a model
+  whose id contains `@`.
+- `samples/valid-advisor-host-model-review-dispatch.json` is an
+  advisor run whose tier model resolved to the host model.
 - `../samples/sample-review-dispatch-envelope.json` is the complete
   Hero Interface Contract envelope.
 
@@ -47,3 +55,4 @@ nullability, bounds, discriminators, and unknown properties.
 | Version | Date | Changes |
 | --- | --- | --- |
 | 1.0.0 | 2026-10-01 | Initial observability contract |
+| 1.0.0 | 2026-12-23 | Correction: accept `@` in model segments and `model_id`, and host-resolved advisor runs, as the plugin already wrote and validated (#1713) |
