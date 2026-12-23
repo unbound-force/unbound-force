@@ -51,6 +51,10 @@ make lint-instructions
 # Offline check of the council eval scenarios (no model calls)
 make eval-scenarios
 
+# Council finding outcomes from fleet checkouts (needs gh; read-only)
+make eval-field FIELD_DIRS="<checkouts or folders holding them>"
+make eval-field-test   # offline tests of that tool
+
 # Lint (vet + golangci-lint)
 make lint
 # or: go vet ./... && golangci-lint run
@@ -118,11 +122,13 @@ unbound-force/
 │   └── docs/                         # Architecture, decisions, security, testing
 ├── cmd/unbound-force/                # Cobra CLI entry point
 ├── cmd/coverage-gate/                # Scope-based Go coverage gate CLI
+├── cmd/field-outcomes/               # Council finding outcomes from fleet artifacts
 ├── internal/
 │   ├── artifacts/                    # Artifact envelope I/O
 │   ├── config/                       # Unified config loading
 │   ├── coveragegate/                 # Scope-based Go coverage gate
 │   ├── doctor/                       # Environment health checks
+│   ├── fieldoutcomes/                # Join, label and report council finding outcomes
 │   ├── gate/                         # Constitution compliance gate checks
 │   ├── gateway/                      # LLM reverse proxy (Vertex/Bedrock/Anthropic)
 │   ├── homebrew/                     # Homebrew Cask release-publishing helpers
@@ -217,6 +223,14 @@ imported externally.
   `ci_eval_council.yml` runs them by hand and weekly on `main`
   (the comparison baseline); `.eval/lib/plan-council-test.sh`
   tests its input validation offline
+- **Field outcomes**: `make eval-field` reads the council dispatch
+  and feedback-triage artifacts under `FIELD_DIRS`, labels each
+  finding's real-world outcome (fixed in the PR, fixed later,
+  declined, open, acknowledged, untriaged, unmatched) and writes
+  `.uf/field/dataset.jsonl` and `report.md` (gitignored). It keeps
+  dispatch artifacts whose only schema errors are in run model
+  fields (#1713). `make eval-field-test` runs offline against
+  fixtures built from the schema samples
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack

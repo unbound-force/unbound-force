@@ -5,6 +5,7 @@
       "threshold": 80,
       "packages": [
         "cmd/coverage-gate",
+        "cmd/field-outcomes",
         "cmd/unbound-force",
         "internal/scaffold",
         "internal/doctor",
@@ -35,6 +36,7 @@
     "mapping": {
       "threshold": 90,
       "packages": [
+        "internal/fieldoutcomes",
         "internal/textutil"
       ]
     },
