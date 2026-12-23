@@ -82,12 +82,30 @@ severity, file, line and description. Running the tool twice, or
 on two machines that hold copies of one checkout's artifacts,
 yields the same keys, and `--merge` keeps one row per key.
 
-### D5: Bun script with a pure core
+### D5: Go, with a pure core
 
-The tool is a Bun script (as `.eval/lib/catalog.ts`) split into a
-pure join-and-label module and a thin collector. The collector
-alone calls `gh`. The offline test feeds the pure module recorded
-artifacts and recorded issue lookups.
+The tool is a Go command (`cmd/field-outcomes`, as
+`cmd/coverage-gate`) over a package `internal/fieldoutcomes`.
+The package validates artifacts with `internal/schemas`
+(santhosh-tekuri/jsonschema) against the published schemas in
+`schemas/`; the review-dispatch schema uses `$ref`, `oneOf` and
+`if`/`then`, which only a full validator checks faithfully. Issue
+lookups go through an interface: the command's implementation
+calls `gh`, and the tests pass recorded lookups. The tests run in
+CI through the existing `go test -race ./...`.
+
+Amended 2026-12-23 from a Bun script: Bun has no JSON Schema
+validator offline, and Go reuses the repo's own.
+
+### D6: Repo and scope of a dispatch artifact
+
+A dispatch artifact records its PR number but not its repo, so
+the tool reads the repo from the checkout's `upstream` remote,
+falling back to `origin`. Only `review-council` dispatches with
+`input_context.kind: pr` yield findings; local, issue and
+address-feedback dispatches are skipped and counted. A triage
+item that carries the dispatch `correlation_id` joins on it
+directly, before the PR, file and line rule of D2.
 
 ## Risks / Trade-offs
 

@@ -83,8 +83,8 @@ the data may have been made by an agent.
 
 The join and labelling MUST run against recorded artifacts and
 recorded issue lookups with no network access, and
-`make eval-field-test` MUST run that test. CI MUST run
-`make eval-field-test`.
+`make eval-field-test` MUST run that test. CI MUST run the
+offline test.
 
 #### Scenario: Test runs without GitHub
 
