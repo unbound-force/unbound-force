@@ -142,7 +142,7 @@ The meta repo also repeats this transitive job on the daily schedule
 a push; hero repos copying the recipe should wire their copy into
 their own scheduled workflow the same way.
 
-## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect, cross-spawn)
+## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect 4.1.0, @opencode/plugin 2.6.6, cross-spawn)
 
 The throwaway-lock scan surfaced five HIGH advisories in the review
 plugin's dependencies. PR #957 fixed them in the scaffolded
@@ -162,8 +162,20 @@ copy onto 4.6.6 too.
 A later Medium advisory (GHSA-chp3-j5qr-2vfr, CVSS 6.3 — cookie
 attribute injection in `@effect/platform`'s `makeCookie()`) hit
 `effect` 4.0.0-beta.83, an exact transitive of
-`@opencode-ai/plugin` 1.19.0. It is pinned the same way: the
-`overrides` entry forces the nested copy onto 4.0.0-beta.103.
+`@opencode-ai/plugin` 1.19.0. It was pinned the same way, but as of
+2026-12-22 the `overrides` entry moves to `4.1.0` — the exact
+version `@opencode/plugin` 2.6.6 declares, which the dual v1+v2
+plugin port requires. The direct runtime dependency
+`@opencode/plugin` 2.6.6 (with its own recorded integrity hash) is
+the artifact of that migration; the override now exists to satisfy
+it exactly, not merely to force a patched transitive. 4.1.0 is a
+later release on the same effect line and carries the
+GHSA-chp3-j5qr-2vfr remediation (cookie attribute injection,
+fixed in the 4.0.0-beta.103 line); `npm audit` on the installed
+plugin tree reports no `effect` advisories as of 2026-12-22 (the
+remaining transitive findings ride via `@opencode/util`'s npmcli
+tree — `tar`, `glob`, `minimatch` — and have no upstream fix at the
+pin).
 
 Two Windows advisories in `cross-spawn` 7.0.6 followed:
 GHSA-ghv9-86vm-4v8m (Critical — command injection when spawning
@@ -190,20 +202,24 @@ as drift. It does not read `overrides`, so confirm the nested copies
 with:
 
 ```bash
-(cd .opencode && npm ls zod toml effect cross-spawn)
+(cd .opencode && npm ls zod toml effect cross-spawn @opencode/plugin)
 ```
 
 Every `zod` entry should read 4.6.6, every `toml` entry 5.0.1,
-every `effect` entry 4.0.0-beta.103, and every `cross-spawn` entry
-7.1.2.
+every `effect` entry 4.1.0, every `@opencode/plugin` entry 2.6.6,
+and every `cross-spawn` entry 7.1.2.
 
 **Provenance.** This repository records the verification trail in
 `internal/scaffold/testdata/plugin-package-provenance.json`: for each
-direct pin its version, license, and registry maintainers, and for
+direct pin its version, license, and registry maintainers (with the
+`@opencode/plugin` pin additionally carrying its upstream git head and
+npm integrity hash), and for
 each security override (`cross-spawn`, `effect`, `toml`, `uuid`, `zod`) its version, upstream
 git head, and npm integrity hash, with the date they were verified
 (`verified_at`). A scaffold test fails if the shipped pins and that
 record drift apart. Rollback is a revert of the pin commit: PR
 #957's restores zod 4.1.8 and toml 4.2.0; reverting the effect
-override restores effect 4.0.0-beta.83; reverting the cross-spawn
+override restores effect 4.0.0-beta.103 (its value before the
+2.6.6 migration — the pre-migration beta-83 note no longer
+applies); reverting the cross-spawn
 override restores cross-spawn 7.0.6.

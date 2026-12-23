@@ -99,7 +99,7 @@ unbound-force/
 │   ├── agents/                       # Hero persona agents (21 active, model-matrix-classifier hidden)
 │   ├── commands/                     # Slash commands (33 files)
 │   ├── plugins/                      # Plugins registered in opencode.json (invoke-agent, review-dispatch, uf-workflow, uf-finale)
-│   ├── lib/                          # Shared TS plugin library (model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
+│   ├── lib/                          # Shared TS plugin library (agent executors + shared executor-watchdog.ts, delegation-budget.ts, model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
 │   ├── test/                         # TypeScript plugin unit/integration/smoke tests
 │   ├── skills/                       # Skills packages (uf init migrates legacy skill/)
 │   ├── package.json                  # Plugin npm manifest (exact pins; no lock tracked)
@@ -234,11 +234,13 @@ imported externally.
 - **TypeScript plugins**: `.opencode/plugins/` review plugins
   (registered via the `opencode.json` `plugin` array) and the
   `.opencode/lib/` shared library use
-  `@opencode-ai/plugin` 1.19.0 and `zod` 4.6.6 (runtime), and
+  `@opencode-ai/plugin` 1.19.0 (v1 path) and `@opencode/plugin`
+  2.6.6 (v2 path, dual-entry plugins only) with `zod` 4.6.6, and
   `vitest` 5.0.3 + `@vitest/coverage-v8` 5.0.3 + `yaml` 2.9.1 (dev;
   yaml parses instruction-lint frontmatter), managed by exact pins in
   `.opencode/package.json` (no lock is tracked or shipped; installs
-  use `npm install --no-package-lock`).
+  use `npm install --no-package-lock`). The `effect` npm override is
+  `4.1.0`, required by `@opencode/plugin` exactly.
 - **Node runtime floor** (plugin suite): transitive `ini@7.0.0`
   requires ^22.22.2 || ^24.15.0 || >=26.0.0, declared in the
   `engines` field of `.opencode/package.json` and its scaffold

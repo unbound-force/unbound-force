@@ -6,6 +6,42 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- opencode-v2-invoke-agent-poc: the `invoke-agent` plugin exports a
+  dual v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so
+  the same source loads under OpenCode v1 and OpenCode v2 (#714,
+  Phase 1 proof-of-pattern). The v2 path registers `invoke_agent`
+  through `ctx.tool.transform` with a JSON Schema input derived from
+  the shared zod schema, executes against the v2 session domain
+  (`session.create` with parent/agent/model/location, blocking-free
+  `session.prompt` + `session.wait`, final assistant message read via
+  `session.context`, usage/cost from the assistant message,
+  `session.interrupt({resume: false})` on abort), and enforces the
+  same provenance, model-mismatch, empty-response, idle-watchdog and
+  compaction-storm contracts as v1 via the new
+  `.opencode/lib/agent-executor-v2.ts` (probe/ancestry adapted through
+  a structural v1-envelope client so `delegation-budget.ts` runs
+  unchanged). The v1 and v2 executors share one child-session watchdog
+  (`.opencode/lib/executor-watchdog.ts`): budget resolution, the wall
+  clock, the idle watchdog, the compaction-storm detector, best-effort
+  interrupt, and probe teardown have a single implementation. Behavior
+  delta versus v1: a parent abort landing after an idle/storm/wall-clock
+  abort no longer overwrites the recorded cause (first cause wins). `promptFile` reads are confined to the project root in
+  both paths (absolute paths, `../` escapes, and escaping symlinks are
+  rejected). `.opencode/package.json` adds `@opencode/plugin` pinned
+  at `2.6.6` (verified against the registry: MIT, maintainer thdxr,
+  `dist.integrity` and git head recorded in the provenance file;
+  rollback is reverting this entry and the scaffold mirror to
+  v1-only) and bumps the `effect` override to `4.1.0` as required
+  exactly by `@opencode/plugin` 2.6.6 — a dependency-requirement
+  migration, not a Gatekeeping security exception; rollback is
+  reverting both together. Scaffold mirror, activation
+  staging, doctor dependency checks and package-provenance fixtures
+  updated in lockstep; `.opencode/` vitest suite covers the v2 path
+  (`invoke-agent-v2.test.ts`, plus prompt-file confinement cases in
+  `invoke-agent-boundaries.test.ts`). v2 verification: plugin loads
+  under v2.6.6 (no load errors; `invoke_agent` visible to the model),
+  all v1 tests pass unchanged. Instruction-text delta (instruction-
+  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6537 (+54).
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON
   under `.opencode/test/fixtures/storm-replay/`) through the real

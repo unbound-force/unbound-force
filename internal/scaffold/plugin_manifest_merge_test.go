@@ -49,22 +49,23 @@ func TestPreservePluginRuntimeDependencies_Cases(t *testing.T) {
 		{name: "non-string dependency value", existing: `{"dependencies": {"left-pad": 1}}`, unchanged: true},
 		{name: "no dependencies", existing: `{"name": "x"}`, unchanged: true},
 		{name: "empty dependencies", existing: `{"dependencies": {}}`, unchanged: true},
-		{name: "only shipped pins", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0"}}`, unchanged: true},
+		{name: "only shipped pins", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0", "@opencode/plugin": "2.6.6"}}`, unchanged: true},
+		{name: "v2 pin added for v1-only installs", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0"}}`, want: map[string]string{"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0", "@opencode/plugin": pins.Dependencies["@opencode/plugin"]}},
 		{name: "drifted shipped pin only", existing: `{"dependencies": {"zod": "4.2.0"}}`, unchanged: true},
 		{
 			name:     "user package kept and shipped pins restored",
 			existing: `{"dependencies": {"left-pad": "1.3.0"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "left-pad": "1.3.0", "zod": pins.Dependencies["zod"]},
+			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "@opencode/plugin": pins.Dependencies["@opencode/plugin"], "left-pad": "1.3.0", "zod": pins.Dependencies["zod"]},
 		},
 		{
 			name:     "drifted pin bumped beside user package",
 			existing: `{"dependencies": {"zod": "4.2.0", "@opencode-ai/plugin": "0.1.0", "my-plugin": "^2.0.0"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "my-plugin": "^2.0.0", "zod": pins.Dependencies["zod"]},
+			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "@opencode/plugin": pins.Dependencies["@opencode/plugin"], "my-plugin": "^2.0.0", "zod": pins.Dependencies["zod"]},
 		},
 		{
 			name:     "range characters stay literal",
 			existing: `{"dependencies": {"a-tool": ">=1.0.0 <2"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "a-tool": ">=1.0.0 <2", "zod": pins.Dependencies["zod"]},
+			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "@opencode/plugin": pins.Dependencies["@opencode/plugin"], "a-tool": ">=1.0.0 <2", "zod": pins.Dependencies["zod"]},
 		},
 	}
 	for _, tt := range tests {

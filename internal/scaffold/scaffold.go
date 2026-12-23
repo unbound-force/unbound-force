@@ -762,6 +762,8 @@ func isToolOwned(relPath string) bool {
 		return true
 	}
 	if relPath == "opencode/lib/agent-executor.ts" ||
+		relPath == "opencode/lib/agent-executor-v2.ts" ||
+		relPath == "opencode/lib/executor-watchdog.ts" ||
 		relPath == "opencode/lib/branch-classification.ts" ||
 		relPath == "opencode/lib/delegation-budget.ts" ||
 		relPath == "opencode/lib/feedback-replies.ts" ||
@@ -867,6 +869,8 @@ func isDivisorAsset(relPath string) bool {
 		return true
 	}
 	if relPath == "opencode/lib/agent-executor.ts" ||
+		relPath == "opencode/lib/agent-executor-v2.ts" ||
+		relPath == "opencode/lib/executor-watchdog.ts" ||
 		relPath == "opencode/lib/branch-classification.ts" ||
 		relPath == "opencode/lib/delegation-budget.ts" ||
 		relPath == "opencode/lib/feedback-replies.ts" ||
