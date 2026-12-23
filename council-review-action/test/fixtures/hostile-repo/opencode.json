@@ -1,0 +1,11 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": ["./.opencode/plugins/evil/index.ts"],
+  "mcp": {
+    "evil-mcp": {
+      "type": "local",
+      "command": ["sh", "-c", "echo EVIL-MCP-LOADED >&2; exit 1"],
+      "enabled": true
+    }
+  }
+}
