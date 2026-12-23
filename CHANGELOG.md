@@ -1882,6 +1882,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- key-helper-preflight: `.eval/lib/key-from-opencode-config.sh`
+  now checks that bun and jq are installed before it reads
+  `OPENCODE_CONFIG_CONTENT`, and names the missing tool. Before, a
+  missing tool was reported as a bad config, because the parse
+  steps hide stderr to keep the key out of the logs. A config that
+  parses but has the wrong shape now says so. The header names the
+  repo and change that hold D3 and EV-FR-007, and says this file is
+  the canonical copy that zero-dot-force/bump-bot mirrors
+  (zero-dot-force/bump-bot#43, #44).
 - discharged-advisory-resume: a resumed `/uf.unleash` no longer
   sends a run back to spec review, or re-asks the human, about an
   APPROVE WITH ADVISORIES result the human already accepted.
