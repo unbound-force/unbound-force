@@ -1882,6 +1882,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- key-helper-tool-probe: `.eval/lib/key-from-opencode-config.sh`
+  now also runs `bun --version` and `jq --version` before it reads
+  `OPENCODE_CONFIG_CONTENT`, so a tool that is on PATH but can't run
+  (a corrupt or wrong-architecture binary) is named, not blamed on
+  the config. A tool that isn't found is reported as "not on PATH"
+  rather than "not installed", since PATH is what was checked
+  (zero-dot-force/bump-bot#199, #203).
 - key-helper-preflight: `.eval/lib/key-from-opencode-config.sh`
   now checks that bun and jq are installed before it reads
   `OPENCODE_CONFIG_CONTENT`, and names the missing tool. Before, a

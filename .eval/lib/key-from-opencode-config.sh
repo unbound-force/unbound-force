@@ -17,10 +17,15 @@ set -euo pipefail
 : "${OPENCODE_CONFIG_CONTENT:?OPENCODE_CONFIG_CONTENT is not set}"
 
 # Check the tools first: the parse steps below send stderr to /dev/null,
-# which would also hide "command not found" and blame the config.
+# which would also hide "command not found", or a tool that can't run,
+# and blame the config. --version reads no config, so it can't leak it.
 for tool in bun jq; do
   if ! command -v "$tool" >/dev/null 2>&1; then
-    echo "$tool is not installed; it is needed to read OPENCODE_CONFIG_CONTENT" >&2
+    echo "$tool is not on PATH; it is needed to read OPENCODE_CONFIG_CONTENT" >&2
+    exit 1
+  fi
+  if ! "$tool" --version >/dev/null 2>&1; then
+    echo "$tool is on PATH but doesn't run ($tool --version failed); it is needed to read OPENCODE_CONFIG_CONTENT" >&2
     exit 1
   fi
 done
