@@ -107,6 +107,27 @@ address-feedback dispatches are skipped and counted. A triage
 item that carries the dispatch `correlation_id` joins on it
 directly, before the PR, file and line rule of D2.
 
+### D7: Tolerate model-field schema drift
+
+The published review-dispatch schema rejects two shapes the
+dispatcher writes and its own validation accepts (#1713): model
+names with `@` (such as `claude-opus-4-6@default`), and advisor
+runs on the host model, which record null `requested_model`,
+`provider` and `model_id` with the model in
+`resolved_parent_model`. On this Mac that rejects about 40
+percent of PR council dispatches, and it drops exactly the
+host-model and Vertex runs, skewing the per-model table.
+
+The tool keeps a dispatch artifact when every leaf schema error
+sits on a model field (`model_id`, `requested_model`, `provider`,
+`resolved_parent_model`, `resolved_parent_variant`,
+`reported_model`, `variant`, `model`) of a run or plan entry, and
+counts it. Any other error still skips the artifact. A run's model
+is `model_id`, else `resolved_parent_model` or `requested_model`
+with the provider segment removed. Jay approved this on
+2026-12-23. Once #1713 is fixed, the tolerance stays for older
+artifacts.
+
 ## Risks / Trade-offs
 
 - **Agent-made decisions.** The fleet's triage questions are
