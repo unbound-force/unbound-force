@@ -6,6 +6,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- council-field-outcomes: `cmd/field-outcomes` (`make eval-field`)
+  labels the real-world outcome of each review council finding
+  from the fleet's dispatch and feedback-triage artifacts: fixed in
+  the PR, fixed later through a filed issue, declined, open,
+  acknowledged, untriaged or unmatched, attributed to reviewer and
+  model, with a report of outcome rates. Read-only; datasets go to
+  the gitignored `.uf/field/`. Dispatch artifacts whose only schema
+  errors are in run model fields are kept and counted (#1713).
+  `make eval-field-test` runs its tests offline. (Spec:
+  openspec/changes/council-field-outcomes)
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON
   under `.opencode/test/fixtures/storm-replay/`) through the real

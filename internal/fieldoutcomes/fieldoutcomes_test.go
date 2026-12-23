@@ -1,0 +1,554 @@
+package fieldoutcomes
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// schemasDir is the repository's schemas directory.
+const schemasDir = "../../schemas"
+
+func loadSchemas(t *testing.T) *Schemas {
+	t.Helper()
+	s, err := LoadSchemas(schemasDir)
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	return s
+}
+
+// readSample decodes a schema sample into a generic map.
+func readSample(t *testing.T, rel string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(schemasDir, rel))
+	if err != nil {
+		t.Fatalf("read sample: %v", err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatalf("decode sample: %v", err)
+	}
+	return m
+}
+
+// envelopeOf wraps a payload in an artifact envelope.
+func envelopeOf(t *testing.T, artifactType, version string, ts time.Time, payload any) []byte {
+	t.Helper()
+	b, err := json.Marshal(map[string]any{
+		"hero": "the-divisor", "version": "1.0.0", "timestamp": ts.Format(time.RFC3339),
+		"artifact_type": artifactType, "schema_version": version, "payload": payload,
+	})
+	if err != nil {
+		t.Fatalf("marshal envelope: %v", err)
+	}
+	return b
+}
+
+// dispatch builds a schema-valid review-dispatch artifact from the
+// published sample, changed by mutate.
+func dispatch(t *testing.T, ts time.Time, mutate func(p map[string]any)) []byte {
+	t.Helper()
+	p := readSample(t, "review-dispatch/samples/sample-review-dispatch.json")
+	if mutate != nil {
+		mutate(p)
+	}
+	return envelopeOf(t, "review-dispatch", "1.0.0", ts, p)
+}
+
+func run0(p map[string]any) map[string]any    { return p["runs"].([]any)[0].(map[string]any) }
+func plan0(p map[string]any) map[string]any   { return p["plan"].([]any)[0].(map[string]any) }
+func finding(p map[string]any) map[string]any { return p["findings"].([]any)[0].(map[string]any) }
+
+// triage builds a schema-valid v1.1.0 feedback-triage artifact.
+func triage(t *testing.T, ts time.Time, prURL string, pr int, items ...map[string]any) []byte {
+	t.Helper()
+	p := readSample(t, "feedback-triage/samples/v1.1.0/sample-feedback-triage.json")
+	base := p["items"].([]any)[0].(map[string]any)
+	var out []any
+	for _, it := range items {
+		m := map[string]any{}
+		for k, v := range base {
+			m[k] = v
+		}
+		for k, v := range it {
+			m[k] = v
+		}
+		out = append(out, m)
+	}
+	p["pr_url"], p["pr_number"], p["items"] = prURL, pr, out
+	return envelopeOf(t, "feedback-triage", "1.1.0", ts, p)
+}
+
+var t0 = time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+
+func TestReadDispatch_AttributesFindingToItsRun(t *testing.T) {
+	rows, skips, reason := ReadDispatch("d.json", dispatch(t, t0, nil), "unbound-force/x", "unbound-force", loadSchemas(t))
+	if reason != "" {
+		t.Fatalf("skipped: %s", reason)
+	}
+	if len(skips) != 0 {
+		t.Errorf("skips = %v, want none", skips)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1", len(rows))
+	}
+	r := rows[0]
+	if len(r.Reviewers) != 1 || r.Reviewers[0].Agent != "divisor-guard" || r.Reviewers[0].Model != "deepseek-v4-pro" {
+		t.Errorf("reviewers = %+v, want divisor-guard on deepseek-v4-pro", r.Reviewers)
+	}
+	if r.PR != 42 || r.Repo != "unbound-force/x" || r.File != "internal/review/dispatch.go" || r.Line != 42 {
+		t.Errorf("row = %+v", r)
+	}
+	if !strings.HasPrefix(r.Key, "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa:") {
+		t.Errorf("key = %q, want the correlation id prefix", r.Key)
+	}
+}
+
+func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
+	s := loadSchemas(t)
+	cases := map[string]struct {
+		mutate    func(p map[string]any)
+		wantModel string
+	}{
+		"@ in model names": {
+			mutate: func(p map[string]any) {
+				r := run0(p)
+				r["requested_model"] = "google-vertex-anthropic/claude-opus-4-6@default"
+				r["model_id"] = "claude-opus-4-6@default"
+				r["reported_model"] = "google-vertex-anthropic/claude-opus-4-6@default"
+				plan0(p)["model"] = "google-vertex-anthropic/claude-opus-4-6@default"
+			},
+			wantModel: "claude-opus-4-6@default",
+		},
+		"advisor run on the host model": {
+			mutate: func(p map[string]any) {
+				r := run0(p)
+				r["source"] = "advisor"
+				r["requested_model"], r["provider"], r["model_id"] = nil, nil, nil
+				r["resolved_parent_model"] = "enmaas/rits/zai-org/glm-5-3"
+				r["reported_model"] = "enmaas/rits/zai-org/glm-5-3"
+				plan0(p)["source"] = "advisor"
+			},
+			wantModel: "rits/zai-org/glm-5-3",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rows, skips, reason := ReadDispatch("d.json", dispatch(t, t0, tc.mutate), "unbound-force/x", "", s)
+			if reason != "" {
+				t.Fatalf("skipped: %s", reason)
+			}
+			if skips[SkipModelDrift] != 1 {
+				t.Errorf("model-drift count = %d, want 1", skips[SkipModelDrift])
+			}
+			if len(rows) != 1 || rows[0].Reviewers[0].Model != tc.wantModel {
+				t.Errorf("rows = %+v, want model %s", rows, tc.wantModel)
+			}
+		})
+	}
+}
+
+func TestReadDispatch_Skips(t *testing.T) {
+	s := loadSchemas(t)
+	local := readSample(t, "review-dispatch/samples/valid-local-review-dispatch.json")
+	cases := map[string]struct {
+		data   []byte
+		repo   string
+		owner  string
+		reason string
+	}{
+		"not JSON":      {data: []byte("{"), repo: "a/b", reason: SkipBadJSON},
+		"no envelope":   {data: []byte(`{"command":"review-council"}`), repo: "a/b", reason: SkipNotEnvelope},
+		"wrong version": {data: envelopeOf(t, "review-dispatch", "9.9.9", t0, map[string]any{}), repo: "a/b", reason: SkipVersion},
+		"schema error outside model fields": {
+			data: dispatch(t, t0, func(p map[string]any) { delete(p, "findings") }), repo: "a/b", reason: SkipSchema,
+		},
+		"model drift plus another error": {
+			data: dispatch(t, t0, func(p map[string]any) {
+				run0(p)["model_id"] = "claude-opus-4-6@default"
+				finding(p)["severity"] = "SEVERE"
+			}), repo: "a/b", reason: SkipSchema,
+		},
+		"local review":  {data: envelopeOf(t, "review-dispatch", "1.0.0", t0, local), repo: "a/b", reason: SkipNotPRCouncil},
+		"repo unknown":  {data: dispatch(t, t0, nil), repo: "", reason: SkipNoRepo},
+		"another owner": {data: dispatch(t, t0, nil), repo: "fullsend-ai/agents", owner: "unbound-force", reason: SkipOwner},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rows, _, reason := ReadDispatch("d.json", tc.data, tc.repo, tc.owner, s)
+			if reason != tc.reason {
+				t.Errorf("reason = %q, want %q", reason, tc.reason)
+			}
+			if rows != nil {
+				t.Errorf("rows = %v, want none", rows)
+			}
+		})
+	}
+}
+
+func TestReadDispatch_UnknownRunID(t *testing.T) {
+	data := dispatch(t, t0, func(p map[string]any) {
+		finding(p)["run_ids"] = []any{"11111111-1111-4111-8111-111111111111", "99999999-9999-4999-8999-999999999999"}
+	})
+	rows, skips, reason := ReadDispatch("d.json", data, "a/b", "", loadSchemas(t))
+	if reason != "" {
+		t.Fatalf("skipped: %s", reason)
+	}
+	if skips[SkipUnknownRunIDs] != 1 || len(rows[0].Reviewers) != 1 {
+		t.Errorf("skips = %v reviewers = %v, want one unknown run and one reviewer", skips, rows[0].Reviewers)
+	}
+}
+
+func TestReadTriage(t *testing.T) {
+	s := loadSchemas(t)
+	ok := triage(t, t0, "https://github.com/unbound-force/x/pull/42", 42, map[string]any{"file": "a.go", "line": 3})
+	tr, reason := ReadTriage("t.json", ok, "unbound-force", s)
+	if reason != "" || tr.Repo != "unbound-force/x" || tr.PR != 42 || len(tr.Items) != 1 {
+		t.Fatalf("ReadTriage = %+v, %q", tr, reason)
+	}
+	cases := map[string]struct {
+		data   []byte
+		reason string
+	}{
+		"another owner": {data: triage(t, t0, "https://github.com/fullsend-ai/agents/pull/1", 1, map[string]any{"file": "a.go", "line": 1}), reason: SkipOwner},
+		"bad PR URL":    {data: triage(t, t0, "not a url", 1, map[string]any{"file": "a.go", "line": 1}), reason: SkipNoRepo},
+		"schema error":  {data: triage(t, t0, "https://github.com/unbound-force/x/pull/1", 1, map[string]any{"decision": "maybe"}), reason: SkipSchema},
+		"wrong type":    {data: envelopeOf(t, "review-dispatch", "1.1.0", t0, map[string]any{}), reason: SkipNotEnvelope},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, reason := ReadTriage("t.json", tc.data, "unbound-force", s); reason != tc.reason {
+				t.Errorf("reason = %q, want %q", reason, tc.reason)
+			}
+		})
+	}
+}
+
+// row builds a dataset row for join tests.
+func row(pr int, corr, file string, line int, at time.Time) Row {
+	r := Row{CorrelationID: corr, Repo: "o/r", PR: pr, File: file, Line: line, Dispatched: at, Severity: "LOW", Description: file}
+	r.Key = RowKey(r)
+	return r
+}
+
+func TestJoin_LabelsEveryOutcome(t *testing.T) {
+	issues := map[int]Issue{
+		1: {State: "CLOSED", Reason: "NOT_PLANNED"},
+		2: {State: "CLOSED", Reason: "COMPLETED", Closer: "PullRequest", ClosingPR: 9, ClosingPRMerged: true},
+		3: {State: "CLOSED", Reason: "COMPLETED", Closer: "Commit"},
+		4: {State: "CLOSED", Reason: "COMPLETED"},
+		5: {State: "OPEN"},
+		6: {State: "CLOSED", Reason: "COMPLETED", Closer: "PullRequest", ClosingPR: 8},
+	}
+	lookups := 0
+	lookup := func(repo string, n int) (Issue, error) {
+		lookups++
+		iss := issues[n]
+		iss.Repo, iss.Number = repo, n
+		return iss, nil
+	}
+	files := []string{"fix", "rej", "np", "later-pr", "later-commit", "manual", "open", "reply", "accept-no-sha", "unmerged-pr", "far"}
+	var rows []Row
+	for _, f := range files {
+		rows = append(rows, row(1, "c1", f, 10, t0))
+	}
+	rows = append(rows, row(2, "c2", "x", 1, t0))
+	tr := &triageRecord{Path: "t.json", Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{
+		{File: "fix", Line: 10, Decision: "accept", CommitSHA: "abc1234"},
+		{File: "rej", Line: 11, Decision: "reject"},
+		{File: "np", Line: 9, Decision: "file", FiledIssueNumber: 1},
+		{File: "later-pr", Line: 10, Decision: "file", FiledIssueURL: "https://github.com/o/other/issues/2"},
+		{File: "later-commit", Line: 13, Decision: "file", FiledIssueNumber: 3},
+		{File: "manual", Line: 10, Decision: "file", FiledIssueNumber: 4},
+		{File: "open", Line: 10, Decision: "file", FiledIssueNumber: 5},
+		{File: "reply", Line: 10, Decision: "reply"},
+		{File: "accept-no-sha", Line: 10, Decision: "ACCEPT"},
+		{File: "unmerged-pr", Line: 10, Decision: "file", FiledIssueNumber: 6},
+		{File: "far", Line: 14, Decision: "accept", CommitSHA: "abc1234"},
+	}}
+	skips, err := Join(rows, []*triageRecord{tr}, lookup)
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	if len(skips) != 0 {
+		t.Errorf("skips = %v", skips)
+	}
+	want := map[string]Outcome{
+		"fix": FixedInPR, "rej": Declined, "np": Declined, "later-pr": FixedLater,
+		"later-commit": FixedLater, "manual": ClosedOther, "open": Open, "reply": Acknowledged,
+		"accept-no-sha": Acknowledged, "unmerged-pr": ClosedOther, "far": Unmatched, "x": Untriaged,
+	}
+	for _, r := range rows {
+		if r.Outcome != want[r.File] {
+			t.Errorf("%s: outcome = %s, want %s", r.File, r.Outcome, want[r.File])
+		}
+	}
+	if got := rows[3].Issue; got == nil || got.Repo != "o/other" || got.Number != 2 {
+		t.Errorf("later-pr issue = %+v, want o/other#2", got)
+	}
+	if rows[0].Triage == nil || rows[0].Triage.Artifact != "t.json" || rows[0].Issue != nil {
+		t.Errorf("fix row sources = %+v / %+v", rows[0].Triage, rows[0].Issue)
+	}
+	if lookups != 6 {
+		t.Errorf("lookups = %d, want 6 (none for settled or unfiled findings)", lookups)
+	}
+}
+
+func TestJoin_UsesLatestEarlierDispatchAndNearestLine(t *testing.T) {
+	rows := []Row{
+		row(1, "old", "a.go", 10, t0),
+		row(1, "new", "a.go", 10, t0.Add(time.Hour)),
+		row(1, "new", "a.go", 12, t0.Add(time.Hour)),
+		row(1, "after", "a.go", 10, t0.Add(3*time.Hour)),
+	}
+	rows[2].Description = "second"
+	rows[2].Key = RowKey(rows[2])
+	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), Items: []triageItem{
+		{File: "a.go", Line: 12, Decision: "reject"},
+		{File: "a.go", Line: 11, Decision: "accept", CommitSHA: "abc"},
+	}}
+	if _, err := Join(rows, []*triageRecord{tr}, nil); err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	want := []Outcome{Unmatched, FixedInPR, Declined, Unmatched}
+	for i, r := range rows {
+		if r.Outcome != want[i] {
+			t.Errorf("row %d (%s line %d): outcome = %s, want %s", i, r.CorrelationID, r.Line, r.Outcome, want[i])
+		}
+	}
+}
+
+func TestJoin_LaterTriageWinsAndOrphanTriageCounted(t *testing.T) {
+	rows := []Row{row(1, "c", "a.go", 5, t0)}
+	first := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "reply"}}}
+	second := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "reject"}}}
+	orphan := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(-time.Hour)}
+	skips, err := Join(rows, []*triageRecord{second, orphan, first}, nil)
+	if err != nil {
+		t.Fatalf("Join: %v", err)
+	}
+	if rows[0].Outcome != Declined {
+		t.Errorf("outcome = %s, want declined from the later triage", rows[0].Outcome)
+	}
+	if skips[SkipTriageNoDispatch] != 1 {
+		t.Errorf("skips = %v, want one triage with no earlier dispatch", skips)
+	}
+}
+
+func TestJoin_LookupErrorStops(t *testing.T) {
+	rows := []Row{row(1, "c", "a.go", 5, t0)}
+	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "file", FiledIssueNumber: 7}}}
+	_, err := Join(rows, []*triageRecord{tr}, func(string, int) (Issue, error) { return Issue{}, errors.New("rate limited") })
+	if err == nil || !strings.Contains(err.Error(), "o/r#7") {
+		t.Errorf("err = %v, want it to name the issue", err)
+	}
+}
+
+func TestMerge_OneRowPerKey(t *testing.T) {
+	a := []Row{row(2, "c", "b.go", 1, t0), row(1, "c", "a.go", 1, t0)}
+	b := []Row{row(1, "c", "a.go", 1, t0)}
+	got := Merge(a, b)
+	if len(got) != 2 {
+		t.Fatalf("merged %d rows, want 2", len(got))
+	}
+	if got[0].PR != 1 {
+		t.Errorf("first row PR = %d, want rows sorted by PR", got[0].PR)
+	}
+}
+
+func TestSortRows_TieBreaks(t *testing.T) {
+	rows := []Row{row(1, "b", "a", 1, t0.Add(time.Hour)), row(1, "a", "a", 1, t0), row(1, "c", "z", 1, t0)}
+	rows[0].Repo = "o/s"
+	SortRows(rows)
+	if rows[0].CorrelationID == "b" || rows[2].Repo != "o/s" {
+		t.Errorf("order = %s %s %s", rows[0].CorrelationID, rows[1].CorrelationID, rows[2].CorrelationID)
+	}
+	if rows[0].Key > rows[1].Key {
+		t.Errorf("same-time rows not ordered by key")
+	}
+}
+
+func TestWriteReport(t *testing.T) {
+	rows := []Row{
+		{Outcome: FixedInPR, Severity: "HIGH", Reviewers: []Reviewer{{Agent: "divisor-guard", Model: "m1"}, {Agent: "divisor-guard", Model: "m1"}}, CorrelationID: "c1", Triage: &Triage{}},
+		{Outcome: Declined, Severity: "LOW", Reviewers: []Reviewer{{Agent: "divisor-sre"}}, CorrelationID: "c1", Triage: &Triage{}},
+		{Outcome: Unmatched, Severity: "LOW", CorrelationID: "c1"},
+		{Outcome: Unmatched, Severity: "LOW", CorrelationID: "c2"},
+		{Outcome: Untriaged, Severity: "LOW", CorrelationID: "c3"},
+	}
+	var b bytes.Buffer
+	if err := WriteReport(&b, rows, Skips{"dispatch: fails its schema": 2}); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"5 findings", "1/2 (50%) were acted on", "may have been made by an agent",
+		"| divisor-guard | 1 | 1 | 1/1 (100%) |", "| (unknown) |", "| HIGH | 1 |",
+		"Of the 2 `unmatched` findings, 1 come from a dispatch", "| dispatch: fails its schema | 2 |",
+		"| divisor-sre | 1 | 1 | 0/1 (0%) | 1/1 (100%) |", "| LOW | 4 | 1 | 0/1 (0%) |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	if err := WriteReport(&b, nil, nil); err != nil || !strings.Contains(b.String(), "0 findings") || strings.Contains(b.String(), "Left out") {
+		t.Errorf("empty report = %q, %v", b.String(), err)
+	}
+	if !strings.Contains(b.String(), "were acted on") || !strings.Contains(b.String(), " - were acted on") {
+		t.Errorf("empty report rates should read -: %q", b.String())
+	}
+	if err := WriteReport(failWriter{}, rows, nil); err == nil {
+		t.Error("WriteReport to a failing writer: want error")
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestCollect_EndToEnd(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel string, data []byte) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Two workspaces under root; the same artifact copied into both
+	// counts once.
+	d := dispatch(t, t0, nil)
+	write("ws1/repo/.uf/artifacts/dispatch/a.json", d)
+	write("ws2/repo/.uf/artifacts/dispatch/a.json", d)
+	write("ws1/repo/.uf/artifacts/dispatch/bad.json", []byte("{"))
+	write("ws1/repo/.uf/artifacts/feedback-triage/t.json",
+		triage(t, t0.Add(time.Hour), "https://github.com/unbound-force/x/pull/42", 42,
+			map[string]any{"file": "internal/review/dispatch.go", "line": 41, "decision": "file", "filed_issue_number": 7, "filed_issue_url": nil}))
+	write("ws1/repo/.uf/artifacts/feedback-triage/other.json",
+		triage(t, t0.Add(time.Hour), "https://github.com/fullsend-ai/agents/pull/1", 1, map[string]any{"file": "a.go", "line": 1}))
+	write("ws3/deep/er/repo/.uf/artifacts/dispatch/a.json", d)
+
+	s := loadSchemas(t)
+	res, err := Collect(CollectOptions{
+		Dirs: []string{root, filepath.Join(root, "ws1")}, Owner: "unbound-force", Schemas: s,
+		RepoOf: func(string) string { return "unbound-force/x" },
+		Lookup: func(repo string, n int) (Issue, error) {
+			return Issue{Repo: repo, Number: n, State: "CLOSED", Reason: "COMPLETED", Closer: "Commit"}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if res.Checkouts != 2 || res.Dispatch != 3 || res.Triage != 2 {
+		t.Errorf("counts = %d checkouts, %d dispatch, %d triage; want 2, 3, 2", res.Checkouts, res.Dispatch, res.Triage)
+	}
+	if len(res.Rows) != 1 || res.Rows[0].Outcome != FixedLater {
+		t.Fatalf("rows = %+v, want one fixed-later", res.Rows)
+	}
+	if res.Skips["dispatch: "+SkipBadJSON] != 1 || res.Skips["triage: "+SkipOwner] != 1 {
+		t.Errorf("skips = %v", res.Skips)
+	}
+
+	var buf bytes.Buffer
+	if err := WriteJSONL(&buf, res.Rows); err != nil {
+		t.Fatal(err)
+	}
+	back, err := ReadJSONL(&buf)
+	if err != nil || len(back) != 1 || back[0].Key != res.Rows[0].Key || back[0].Issue.Number != 7 {
+		t.Errorf("round trip = %+v, %v", back, err)
+	}
+}
+
+func TestCollect_Errors(t *testing.T) {
+	if _, err := Collect(CollectOptions{Dirs: []string{filepath.Join(t.TempDir(), "missing")}}); err == nil {
+		t.Error("missing directory: want error")
+	}
+	root := t.TempDir()
+	p := filepath.Join(root, "repo", ".uf", "artifacts", "feedback-triage")
+	if err := os.MkdirAll(p, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := triage(t, t0, "https://github.com/o/r/pull/1", 1, map[string]any{"file": "a", "line": 1, "decision": "file", "filed_issue_number": 3, "filed_issue_url": nil})
+	if err := os.WriteFile(filepath.Join(p, "t.json"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(root, "repo", ".uf", "artifacts", "dispatch")
+	if err := os.MkdirAll(d, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	disp := dispatch(t, t0, func(p map[string]any) {
+		finding(p)["file"], finding(p)["line"] = "a", 1.0
+		p["input_context"].(map[string]any)["pr_number"] = 1.0
+	})
+	if err := os.WriteFile(filepath.Join(d, "a.json"), disp, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Collect(CollectOptions{
+		Dirs: []string{root}, Schemas: loadSchemas(t), RepoOf: func(string) string { return "o/r" },
+		Lookup: func(string, int) (Issue, error) { return Issue{}, errors.New("offline") },
+	})
+	if err == nil || !strings.Contains(err.Error(), "offline") {
+		t.Errorf("err = %v, want the lookup error", err)
+	}
+}
+
+func TestReadJSONL_BadLine(t *testing.T) {
+	if _, err := ReadJSONL(strings.NewReader("{}\n\n{bad\n")); err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Errorf("err = %v, want line 3", err)
+	}
+	if err := WriteJSONL(failWriter{}, []Row{{}}); err == nil {
+		t.Error("WriteJSONL to a failing writer: want error")
+	}
+}
+
+func TestRepoFromRemote(t *testing.T) {
+	for in, want := range map[string]string{
+		"git@github.com:unbound-force/unbound-force.git\n": "unbound-force/unbound-force",
+		"https://github.com/jflowers/gh-hud":               "jflowers/gh-hud",
+		"https://github.com/o/r.git/":                      "o/r",
+		"https://gitlab.com/o/r.git":                       "",
+	} {
+		if got := RepoFromRemote(in); got != want {
+			t.Errorf("RepoFromRemote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestLoadSchemas_Missing(t *testing.T) {
+	if _, err := LoadSchemas(t.TempDir()); err == nil {
+		t.Error("want error for a directory with no schemas")
+	}
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "review-dispatch"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(schemasDir, "review-dispatch", "v1.0.0.schema.json"))
+	if err := os.WriteFile(filepath.Join(dir, "review-dispatch", "v1.0.0.schema.json"), b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadSchemas(dir); err == nil || !strings.Contains(err.Error(), "feedback-triage") {
+		t.Errorf("err = %v, want a missing feedback-triage schema", err)
+	}
+}
+
+func TestStripProvider(t *testing.T) {
+	for in, want := range map[string]string{
+		"enmaas/rits/zai-org/glm-5-3": "rits/zai-org/glm-5-3",
+		"opencode-go/deepseek-v4-pro": "deepseek-v4-pro",
+		"plain":                       "plain",
+	} {
+		if got := stripProvider(in); got != want {
+			t.Errorf("stripProvider(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

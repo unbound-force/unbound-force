@@ -87,3 +87,28 @@ or HIGH (`blocking`), so a council that stops blocking on a defect it
 still finds is flagged too: with a perfect
 baseline and 3 runs, 2/3 passes and 1/3 is flagged. False blocks on
 `recall-clean` are flagged the same way when improbably high.
+
+## Field outcomes
+
+The scenarios measure the council against planted defects. What
+happens to its findings on real pull requests is measured from the
+fleet's own artifacts instead (`openspec/changes/council-field-outcomes`):
+
+```bash
+make eval-field FIELD_DIRS=~/Projects/github
+```
+
+It reads every council dispatch and feedback-triage artifact in the
+checkouts under `FIELD_DIRS`, joins each finding to its triage
+decision, looks up the fate of any issue filed from it with `gh`,
+and writes `.uf/field/dataset.jsonl` and `.uf/field/report.md`:
+outcome counts and rates by reviewer, severity and model. It
+changes no artifact. Each machine holds only the artifacts of the
+runs it did, so merge the datasets of several machines:
+
+```bash
+go run ./cmd/field-outcomes merge -out .uf/field/all mini2.jsonl lap1.jsonl .uf/field/dataset.jsonl
+```
+
+Triage decisions in fleet runs are made by an agent, so an outcome
+says what the pipeline did, not what a person judged.

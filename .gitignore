@@ -77,3 +77,6 @@ internal/**/openspec/
 
 *.log
 /unbound-force
+
+# Council field-outcome datasets (make eval-field): finding text, never committed
+.uf/field/
