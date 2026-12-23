@@ -9,7 +9,10 @@ the PR, head SHA, severity, category, file, line, description,
 and the reviewer agent and model of each run in the finding's
 `run_ids`. It MUST skip artifacts whose PR is not in the owner
 filter (default `unbound-force`) and artifacts that fail their
-schema, and MUST report how many it skipped and why.
+schema, and MUST report how many it skipped and why. A dispatch
+artifact whose only schema errors are in the model fields of its
+runs or plan entries MUST be kept, and the report MUST count how
+many were kept that way.
 
 #### Scenario: Finding attributed to its reviewer
 
@@ -18,6 +21,22 @@ schema, and MUST report how many it skipped and why.
 - **WHEN** the tool reads the artifact
 - **THEN** the finding's row names `divisor-linguist` and that
   model id
+
+#### Scenario: Model-field drift is tolerated
+
+- **GIVEN** a dispatch artifact whose only schema errors are a
+  model name with `@` and an advisor run with a null `model_id`
+- **WHEN** the tool reads the artifact
+- **THEN** its findings appear in the dataset and the report
+  counts one artifact kept despite model-field errors
+
+#### Scenario: Other schema errors skip the artifact
+
+- **GIVEN** a dispatch artifact with a schema error outside the
+  model fields, such as a missing `findings`
+- **WHEN** the tool reads the artifact
+- **THEN** no rows come from it and the skip count names the
+  schema as the reason
 
 #### Scenario: Other owners are skipped
 

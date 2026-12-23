@@ -5,6 +5,8 @@
   `internal/schemas`, apply the owner filter, resolve the repo
   (design D6), attribute findings to runs (agent, model), and join
   findings to triage items (design D2, D6)
+- [ ] 1.1a Keep dispatch artifacts whose only schema errors are in
+  run or plan model fields, and count them (design D7)
 - [ ] 1.2 Add outcome labelling with the precedence in design D3,
   recording each label's sources
 - [ ] 1.3 Add row keys and merge (design D4)
@@ -23,7 +25,7 @@
 
 - [ ] 3.1 Record fixtures from real artifacts (unbound-force PRs
   only): one finding per outcome label, plus an other-owner
-  artifact and a schema-invalid one
+  artifact, a schema-invalid one and a model-field drift one
 - [ ] 3.2 Add the offline tests and `make eval-field-test`
 - [ ] 3.3 Add `internal/fieldoutcomes` (90 percent scope) and
   `cmd/field-outcomes` (helper scope) to `coverage-gate.json`
