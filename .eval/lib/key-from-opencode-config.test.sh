@@ -44,6 +44,28 @@ expect "unparseable config" '{"provider": fake-secret-xyz' 1 "" "not an opencode
 expect "no EnMaaS provider" '{"provider":{}}' 1 "" "no provider whose baseURL is the EnMaaS endpoint"
 expect "no apiKey" '{"provider":{"e":{"options":{"baseURL":"https://api.enmaas.devshift.net"}}}}' 1 "" "has no options.apiKey"
 expect "env reference key" '{"provider":{"e":{"options":{"baseURL":"https://api.enmaas.devshift.net","apiKey":"{env:X}"}}}}' 1 "" "is a reference, not a literal key"
+expect "provider not an object" '{"provider":"fake-secret-xyz"}' 1 "" "not shaped like an opencode config"
+
+# expect_without TOOL: with TOOL off PATH, the helper names TOOL
+# instead of blaming the config.
+expect_without() {
+  local dir err out rc t
+  dir="$(mktemp -d)"
+  for t in bun jq; do
+    [ "$t" = "$1" ] || ln -s "$(command -v "$t")" "$dir/$t"
+  done
+  err="$(mktemp)"
+  out="$(PATH="$dir" OPENCODE_CONFIG_CONTENT="$json" "$BASH" "$script" 2> "$err")"
+  rc=$?
+  if [ "$rc" != 1 ] || [ -n "$out" ] || ! grep -qF "$1 is not installed" "$err"; then
+    echo "FAIL key-from-opencode-config: missing $1 (rc=$rc stdout=[$out] stderr=[$(cat "$err")])" >&2
+    failed=1
+  fi
+  rm -rf "$dir" "$err"
+}
+
+expect_without bun
+expect_without jq
 
 [ "$failed" -eq 0 ] && echo "ok key-from-opencode-config"
 exit "$failed"

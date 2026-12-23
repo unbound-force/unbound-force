@@ -4,12 +4,26 @@
 #
 # Only the key is taken: the eval runtime builds its own opencode config,
 # and passing this one through would let its permissions, plugins, or
-# model override the pinned runtime (design.md D3, EV-FR-007).
+# model override the pinned runtime (unbound-force/unbound-force,
+# openspec change nightly-command-evals: design.md D3, EV-FR-007).
+#
+# The canonical copy is unbound-force/unbound-force
+# .eval/lib/key-from-opencode-config.sh. Other repos copy it byte for
+# byte, so change it there first and copy it back.
 #
 # Errors name the problem but never print anything from the config.
 set -euo pipefail
 
 : "${OPENCODE_CONFIG_CONTENT:?OPENCODE_CONFIG_CONTENT is not set}"
+
+# Check the tools first: the parse steps below send stderr to /dev/null,
+# which would also hide "command not found" and blame the config.
+for tool in bun jq; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    echo "$tool is not installed; it is needed to read OPENCODE_CONFIG_CONTENT" >&2
+    exit 1
+  fi
+done
 
 # opencode accepts JSONC (comments, trailing commas) and the org secret
 # is written that way, so turn it into JSON before jq. Parse errors go
@@ -24,7 +38,7 @@ enmaas='[(.provider // {}) | to_entries[] | .value
          | select((.options.baseURL // "") | test("enmaas"; "i"))]'
 
 if ! count="$(printf '%s' "$config" | jq "$enmaas | length" 2>/dev/null)"; then
-  echo "OPENCODE_CONFIG_CONTENT is not an opencode JSON config" >&2
+  echo "OPENCODE_CONFIG_CONTENT parses, but is not shaped like an opencode config" >&2
   exit 1
 fi
 key="$(printf '%s' "$config" | jq -r "$enmaas | .[0].options.apiKey // \"\"")"
