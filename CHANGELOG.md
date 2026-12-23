@@ -1900,6 +1900,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   `google-vertex-anthropic/claude-opus-4-6@default` made it fail.
   A test now keeps the review-matrix and model-matrix patterns the
   same.
+- review-dispatch-schema-parity: `schemas/review-dispatch/v1.0.0.schema.json`
+  now accepts every run and plan model shape the review-dispatch
+  plugin writes and validates: `@` in model segments after the
+  provider and in `model_id` (such as
+  `google-vertex-anthropic/claude-opus-4-6@default`), and advisor
+  runs on the host model (null `requested_model`, `provider`,
+  `model_id` and `variant` with `resolved_parent_model` set).
+  Corrected in place as 1.0.0, with its `.uf/schemas` and scaffold
+  copies; a Go drift test pins the schema to the plugin's regexes
+  and `validateRunModel` branches (#1713).
 - key-helper-tool-probe: `.eval/lib/key-from-opencode-config.sh`
   now also runs `bun --version` and `jq --version` before it reads
   `OPENCODE_CONFIG_CONTENT`, so a tool that is on PATH but can't run
