@@ -954,6 +954,24 @@ func TestMergeReviewMatrix_RespectsDisabledEntries(t *testing.T) {
 	})
 }
 
+// TestMergeReviewMatrix_AcceptsModelAtSuffix pins that a profile model
+// with an "@" suffix, the form Vertex model ids take, passes validation
+// and survives the merge.
+func TestMergeReviewMatrix_AcceptsModelAtSuffix(t *testing.T) {
+	const model = "google-vertex-anthropic/claude-opus-4-6@default"
+	withModel := func(matrix string) string {
+		return strings.Replace(matrix, "standard: {}", "standard:\n    model: "+model, 1)
+	}
+
+	result, err := MergeReviewMatrix([]byte(withModel(matrixWithoutAdvisor)))
+	if err != nil {
+		t.Fatalf("MergeReviewMatrix() rejected model %q: %v", model, err)
+	}
+	if got, want := string(result.Merged), withModel(matrixWithoutAdvisorMerged); got != want {
+		t.Errorf("merged matrix = %q, want %q", got, want)
+	}
+}
+
 // TestMergeReviewMatrix_RejectsInvalidMatrixFailClosed pins the
 // fail-closed validation gate of the merge engine (specs/038 FR-002,
 // SC-004, US2 acceptance scenario 4, task T010): a matrix whose

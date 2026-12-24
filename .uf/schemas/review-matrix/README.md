@@ -66,6 +66,8 @@ Every suppression is observable:
   suppresses nothing.
 - `samples/valid-host-fallback-absence.json` proves that advisor and
   run entries are optional at the schema level.
+- `samples/valid-model-at-suffix.json` covers a model id with an `@`
+  suffix, as Vertex model ids carry (`claude-opus-4-6@default`).
 - `samples/invalid-*.json` exercise rejection boundaries.
 
 ## Override File
@@ -87,6 +89,7 @@ base matrix.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 3 (rev 4), 2 (rev 1) | 2026-12-24 | Model ids accept `@` after the provider segment, matching the review-dispatch plugin and the model matrix (additive, backward compatible). |
 | 3 (rev 3) | 2026-12-20 | Optional `disabled` key: a flat agent list or per-mode map of reviewers suppressed from dispatch in every mode, with reason `disabled` (additive, backward compatible). |
 | 3 (rev 2) | 2026-10-28 | Optional per-run timeout derivation limits: `per_run_timeout_ceiling_seconds` and `per_run_timeout_tiers` (additive, backward compatible). |
 | 3 (rev 1) | 2026-10-04 | Profile `model` field made optional; host model fallback when omitted. `.uf/review-matrix.override.yaml` support for per-developer model/variant customization. |
