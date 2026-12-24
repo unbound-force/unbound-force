@@ -14,6 +14,11 @@ import (
 
 func TestRunInit_FreshDir(t *testing.T) {
 	dir := t.TempDir()
+	// Sub-tool inits (specify, openspec, dewey, ...) run in the
+	// working directory, not targetDir: the CLI sets targetDir to the
+	// working directory, so tests must chdir to keep them out of the
+	// package directory.
+	t.Chdir(dir)
 	var buf bytes.Buffer
 
 	err := runInit(initParams{
@@ -98,6 +103,11 @@ func TestRunInit_FreshDir(t *testing.T) {
 
 func TestRunInit_ForceFlag(t *testing.T) {
 	dir := t.TempDir()
+	// Sub-tool inits (specify, openspec, dewey, ...) run in the
+	// working directory, not targetDir: the CLI sets targetDir to the
+	// working directory, so tests must chdir to keep them out of the
+	// package directory.
+	t.Chdir(dir)
 	var buf bytes.Buffer
 
 	// First run
