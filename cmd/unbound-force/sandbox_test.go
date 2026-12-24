@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -322,11 +323,56 @@ func TestRunSandboxStop_CoverageSmoke(t *testing.T) {
 	})
 }
 
-func TestRunSandboxAttach_CoverageSmoke(t *testing.T) {
-	var stdout bytes.Buffer
-	_ = runSandboxAttach(sandboxAttachParams{
-		stdout: &stdout,
-	})
+// attachFakes returns attach hooks that never run a real process:
+// opencode is "installed", no persistent workspace exists, and the
+// uf-sandbox container reports running as given. The returned slice
+// records each interactive command.
+func attachFakes(running bool) (sandboxAttachParams, *[]string) {
+	var interactive []string
+	return sandboxAttachParams{
+		lookPath: func(name string) (string, error) {
+			if name == "opencode" {
+				return "/fake/bin/opencode", nil
+			}
+			return "", fmt.Errorf("%s not found", name)
+		},
+		execCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "podman" && len(args) > 0 && args[0] == "inspect" && running {
+				return []byte("true\n"), nil
+			}
+			return nil, fmt.Errorf("%s %s: not found", name, strings.Join(args, " "))
+		},
+		execInteractive: func(name string, args ...string) error {
+			interactive = append(interactive, name+" "+strings.Join(args, " "))
+			return nil
+		},
+	}, &interactive
+}
+
+func TestRunSandboxAttach_NoSandboxRunning(t *testing.T) {
+	p, interactive := attachFakes(false)
+	p.projectDir = t.TempDir()
+	p.stdout = &bytes.Buffer{}
+	err := runSandboxAttach(p)
+	if err == nil || !strings.Contains(err.Error(), "no sandbox running") {
+		t.Fatalf("err = %v, want no sandbox running", err)
+	}
+	if len(*interactive) != 0 {
+		t.Errorf("interactive commands = %q, want none", *interactive)
+	}
+}
+
+func TestRunSandboxAttach_RunningSandbox(t *testing.T) {
+	p, interactive := attachFakes(true)
+	p.projectDir = t.TempDir()
+	p.stdout = &bytes.Buffer{}
+	if err := runSandboxAttach(p); err != nil {
+		t.Fatalf("runSandboxAttach: %v", err)
+	}
+	want := fmt.Sprintf("opencode attach http://localhost:%d", sandbox.DefaultServerPort)
+	if len(*interactive) != 1 || (*interactive)[0] != want {
+		t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
+	}
 }
 
 func TestRunSandboxExtract_CoverageSmoke(t *testing.T) {
@@ -379,12 +425,19 @@ func TestNewSandboxStopCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxAttachCmd_ExecuteCoversRunE(t *testing.T) {
+	// An empty PATH and a temp working directory keep RunE from
+	// finding a real opencode: on a machine with a running
+	// uf-sandbox it would otherwise run `opencode attach` from the
+	// repo and reinstall .opencode plugins.
+	t.Chdir(t.TempDir())
+	t.Setenv("PATH", t.TempDir())
 	cmd := newSandboxAttachCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"attach"})
-	if err := root.Execute(); err != nil {
-		t.Logf("expected sandbox attach error: %v", err)
+	err := root.Execute()
+	if err == nil || !strings.Contains(err.Error(), "opencode not found") {
+		t.Fatalf("err = %v, want opencode not found", err)
 	}
 }
 

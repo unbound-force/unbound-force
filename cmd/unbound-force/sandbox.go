@@ -477,13 +477,26 @@ is removed.`,
 
 // --- attach ---
 
+// sandboxAttachParams carries attach inputs. projectDir and the
+// lookPath/execCmd/execInteractive hooks are optional: left zero,
+// sandbox.Options defaults them to the working directory and the
+// real PATH lookup and process execution. Tests set them so attach
+// never spawns a real `opencode attach`.
 type sandboxAttachParams struct {
-	stdout io.Writer
+	projectDir      string
+	stdout          io.Writer
+	lookPath        func(string) (string, error)
+	execCmd         func(name string, args ...string) ([]byte, error)
+	execInteractive func(name string, args ...string) error
 }
 
 func runSandboxAttach(p sandboxAttachParams) error {
 	return sandbox.Attach(sandbox.Options{
-		Stdout: p.stdout,
+		ProjectDir:      p.projectDir,
+		Stdout:          p.stdout,
+		LookPath:        p.lookPath,
+		ExecCmd:         p.execCmd,
+		ExecInteractive: p.execInteractive,
 	})
 }
 

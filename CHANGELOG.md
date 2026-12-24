@@ -1892,6 +1892,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- sandbox-attach-test-isolation: the `uf sandbox attach` tests in
+  `cmd/unbound-force/sandbox_test.go` no longer run the real
+  `opencode attach` from the repo when a `uf-sandbox` container is
+  running and opencode is installed, which reinstalled `.opencode`
+  plugins and left a `package-lock.json` that failed local
+  `make check`. `runSandboxAttach` takes injectable project dir,
+  lookup and exec hooks; the tests use fakes, and the RunE test runs
+  from a temp dir with an empty `PATH`. Test-only; CI was unaffected.
 - review-matrix-model-at-suffix: the review-matrix schemas (v2 and
   v3) now accept `@` in model ids, as the review-dispatch plugin and
   the model matrix already did. Since 0.27.0 `uf init` validates
