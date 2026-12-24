@@ -8,7 +8,7 @@ produce the noise. The weekly eval's false blocks on
 `recall-clean` raise exactly that question, and the eval alone
 cannot answer it.
 
-The gh-hud fleet already holds the data. A read-only test on
+The dispatcher's fleet already holds the data. A read-only test on
 2026-12-23 found:
 
 - 1,002 council dispatch artifacts
@@ -34,7 +34,7 @@ the PR and MEDIUM or LOW ones are filed or answered, as
 read across the triage decision and what happened to the filed
 issue afterwards.
 
-gh-hud keeps only about a week of runs, so the artifacts in the
+The dispatcher keeps only about a week of runs, so the artifacts in the
 fleet checkouts are the durable source.
 
 ## What Changes

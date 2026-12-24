@@ -30,8 +30,8 @@ the command (hub, mini2, lap1, lap2).
 - Measuring misses (recall). Linking later bug fixes back to
   reviews that approved them is a separate change.
 - Collecting from other machines automatically. Each machine
-  runs the tool on its own checkouts; gh-hud integration is a
-  follow-up in that repo.
+  runs the tool on its own checkouts; integration with the
+  dispatcher is a follow-up in that repo.
 - Feeding results into council scoring or gates.
 - Reading opencode session databases or transcripts.
 
