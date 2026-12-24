@@ -514,7 +514,7 @@ func TestReadJSONL_BadLine(t *testing.T) {
 func TestRepoFromRemote(t *testing.T) {
 	for in, want := range map[string]string{
 		"git@github.com:unbound-force/unbound-force.git\n": "unbound-force/unbound-force",
-		"https://github.com/jflowers/gh-hud":               "jflowers/gh-hud",
+		"https://github.com/example/fleet-runner":          "example/fleet-runner",
 		"https://github.com/o/r.git/":                      "o/r",
 		"https://gitlab.com/o/r.git":                       "",
 	} {
