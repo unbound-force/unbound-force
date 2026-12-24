@@ -191,6 +191,11 @@ imported externally.
   preserves a target's existing devDependencies) — restoring byte
   parity by copying the canonical manifest over the mirror would
   regress the npm 10.9.9 crash avoidance
+- **Customization rules**: `customizationRules` in
+  `internal/scaffold/customization.go` restates what `/uf.init` adds
+  to the Speckit and OpenSpec files. Change both together; a test
+  checks each phrase against the prompt. Any edit to `uf.init.md`
+  triggers one model run per repo at its next `uf init`
 - **Policy mirrors**: `.uf/preflight.yaml`, `.uf/review-matrix.yaml`, and `.uf/reviewer-capabilities.yaml` are project-owned and intentionally diverge from embedded assets (review-matrix divergence supports external tools integrating with the review matrix); compensating tests pin their shape (`projectOwnedPolicyMirrors` in scaffold_test.go, the repo-local persona enrollment lock in reviewer_capabilities_test.go, v3 schema validity for `.uf/review-matrix.yaml` in internal/schemas/ci_test.go)
 - **Command evals**: `.eval/fixtures/<name>/` holds a `task.yaml`
   (command, timeout), `setup.sh`, `assertions.yaml` (deterministic

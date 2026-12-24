@@ -6,6 +6,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- init-customization-lock: `uf init` now updates the Speckit and
+  OpenSpec files and keeps our customizations. When the tools or the
+  `/uf.init` instructions changed, it generates fresh files in a
+  temporary directory, runs `/uf.init` there through OpenCode, checks
+  the result and records it in `.uf/init.lock.json`; otherwise no
+  model runs. `uf doctor` reports drift from the lock and misplaced
+  rules, and `uf init --accept <path>` keeps an edited file.
+  **Breaking**: `uf init` exits 1 when a needed refresh cannot be
+  completed, for example without OpenCode, and `--force` no longer
+  writes stock Speckit and OpenSpec files. Opt out with
+  `setup.tools.opencode.method: skip`. (Spec:
+  openspec/changes/init-customization-lock) (#1730)
 - review-pr-ci-gaze-report: `/uf.review-pr` now fetches the Gaze
   report CI already produced for the PR head SHA under review and
   gives it to `divisor-gaze-testing` inside untrusted-evidence

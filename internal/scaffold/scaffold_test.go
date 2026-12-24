@@ -16006,93 +16006,84 @@ func TestInitSimpleTool_NoForceFlagDeclared(t *testing.T) {
 	}
 }
 
-func TestInitSubTools_SpecifyForcePassthrough(t *testing.T) {
+// Re-running specify or openspec in place would replace customized
+// files with stock ones, so --force leaves that to
+// RefreshCustomizations.
+func TestInitSubTools_ForceKeepsCustomizedFrameworks(t *testing.T) {
 	dir := t.TempDir()
-	// Create .specify/scripts sentinel — force should re-init.
 	if err := os.MkdirAll(filepath.Join(dir, ".specify", "scripts"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "openspec"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "openspec", "config.yaml"), []byte("existing"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
-	opts := &Options{
+	results := initSubTools(&Options{
 		TargetDir: dir,
 		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
-	}
+		LookPath: stubScaffoldLookPath(map[string]string{
+			"specify":  "/usr/local/bin/specify",
+			"openspec": "/usr/local/bin/openspec",
+		}),
+		ExecCmd: rec.execCmd,
+	})
 
-	results := initSubTools(opts)
-
-	// Verify .specify/ result with "re-initialized" action.
-	foundReInit := false
+	actions := map[string]string{}
 	for _, r := range results {
-		if r.name == ".specify/" && r.action == "re-initialized" {
-			foundReInit = true
+		actions[r.name] = r.action
+	}
+	for _, name := range []string{".specify/", "openspec/"} {
+		if actions[name] != "already configured" {
+			t.Errorf("%s action = %q, want %q", name, actions[name], "already configured")
 		}
 	}
-	if !foundReInit {
-		t.Errorf("expected .specify/ re-initialized result, got %v", results)
-	}
-
-	// Verify the recorded command includes --force.
-	expected := "specify init --here --integration opencode --offline --force"
-	found := false
 	for _, call := range rec.calls {
-		if call == expected {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected call %q, got: %v", expected, rec.calls)
-	}
-
-	// FR-014: --force is supplied by the base args (specify's
-	// forceFlag is empty), so the recorded args must contain exactly
-	// one --force — a repopulated forceFlag would duplicate it.
-	for _, call := range rec.calls {
-		if strings.HasPrefix(call, "specify init") {
-			if n := strings.Count(call, "--force"); n != 1 {
-				t.Errorf("expected exactly one --force in specify invocation, got %d: %s", n, call)
-			}
+		if strings.HasPrefix(call, "specify init") || strings.HasPrefix(call, "openspec init") {
+			t.Errorf("unexpected call in the repo: %s", call)
 		}
 	}
 }
 
 func TestInitSimpleTool_ForceReinitFails(t *testing.T) {
 	dir := t.TempDir()
-	sentinel := filepath.Join(dir, ".specify", "scripts")
-	if err := os.MkdirAll(sentinel, 0o755); err != nil {
-		t.Fatalf("mkdir sentinel: %v", err)
+	if err := os.MkdirAll(filepath.Join(dir, ".opencode", "agents"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".opencode", "agents", "gaze-reporter.md"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
 	}
 
 	rec := &scaffoldCmdRecorder{
 		errors: map[string]error{
-			"specify init --here --integration opencode --offline --force": fmt.Errorf("specify crashed"),
+			"gaze init --force": fmt.Errorf("gaze crashed"),
 		},
 	}
 	opts := &Options{
 		TargetDir: dir,
 		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
 		ExecCmd:   rec.execCmd,
 	}
 
-	// Look up the real specify entry from the package-level
-	// simpleTools table (FR-014) so the failure path is exercised
-	// against the actual table shape — sentinel .specify/scripts,
-	// --force in the base args, empty forceFlag — rather than a
-	// stale inline copy that can silently diverge from the table.
+	// Look up the real gaze entry from the package-level simpleTools
+	// table (FR-014) so the failure path is exercised against the
+	// actual table shape rather than a stale inline copy. gaze is the
+	// tool that --force still re-initializes in place.
 	tool := simpleTool{}
 	found := false
 	for _, entry := range simpleTools {
-		if entry.name == "specify" {
+		if entry.name == "gaze" {
 			tool = entry
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatal("specify entry not found in simpleTools table")
+		t.Fatal("gaze entry not found in simpleTools table")
 	}
 	logf := func(string, ...interface{}) {}
 
