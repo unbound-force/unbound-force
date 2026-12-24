@@ -21,6 +21,7 @@ func TestRunInit_FreshDir(t *testing.T) {
 		force:     false,
 		version:   "1.0.0-test",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("runInit() error: %v", err)
@@ -105,6 +106,7 @@ func TestRunInit_ForceFlag(t *testing.T) {
 		force:     false,
 		version:   "1.0.0",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("first runInit() error: %v", err)
@@ -129,6 +131,7 @@ func TestRunInit_ForceFlag(t *testing.T) {
 		force:     true,
 		version:   "1.0.0",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("force runInit() error: %v", err)
@@ -173,6 +176,15 @@ func TestInitCmd_Execute_CreatesFiles(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(original) })
+
+	// Opt out of the customization refresh, which would run a model.
+	if err := os.MkdirAll(".uf", 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	skip := "setup:\n  tools:\n    opencode:\n      method: skip\n"
+	if err := os.WriteFile(filepath.Join(".uf", "config.yaml"), []byte(skip), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
 
 	cmd := newInitCmd()
 	var buf bytes.Buffer

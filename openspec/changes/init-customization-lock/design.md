@@ -28,6 +28,11 @@ checks pass. The model never sees the repo, so restoring files after
 a failed run is not needed. Only a failed copy needs rollback, and
 the lock is written last.
 
+OpenCode works in `$PWD`, not in its process working directory. An
+early version set only the latter and the model edited the repo the
+command was started from. The runner therefore sets `PWD` and passes
+`--dir`, and tests cover both.
+
 `openspec init` gets `--profile core`, because the default profile is
 a per-machine setting.
 

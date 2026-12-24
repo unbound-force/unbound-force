@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/unbound-force/unbound-force/internal/config"
@@ -92,6 +93,10 @@ type initParams struct {
 	lang          string
 	version       string
 	stdout        io.Writer
+	accept        []string // record these edited files and do nothing else
+	// refresh updates the customized Speckit and OpenSpec files after
+	// scaffolding (default: scaffold.RefreshCustomizations).
+	refresh func(scaffold.CustomizationOptions) (bool, error)
 }
 
 func runInit(p initParams) error {
@@ -116,6 +121,16 @@ func runInit(p initParams) error {
 			}
 		}
 	}
+	if len(p.accept) > 0 {
+		if p.overridesOnly || p.divisorOnly || p.force || p.check || p.stealth {
+			return errors.New("--accept cannot be combined with other init modes")
+		}
+		if err := scaffold.AcceptCustomizations(p.targetDir, p.accept); err != nil {
+			return fmt.Errorf("accept edits: %w", err)
+		}
+		_, _ = fmt.Fprintf(p.stdout, "accepted: %s\n", strings.Join(p.accept, ", "))
+		return nil
+	}
 	lang := p.lang
 	// If --lang was not provided, check config for a language preference.
 	if lang == "" {
@@ -134,6 +149,21 @@ func runInit(p initParams) error {
 		Lang:          lang,
 		Version:       p.version,
 		Stdout:        p.stdout,
+	})
+	// The partial modes do not deploy these files, and stealth must not
+	// change tracked ones.
+	if err != nil || p.overridesOnly || p.divisorOnly || p.check || p.stealth {
+		return err
+	}
+	refresh := p.refresh
+	if refresh == nil {
+		refresh = scaffold.RefreshCustomizations
+	}
+	_, err = refresh(scaffold.CustomizationOptions{
+		TargetDir: p.targetDir,
+		Version:   p.version,
+		Force:     p.force,
+		Stdout:    p.stdout,
 	})
 	return err
 }
@@ -176,6 +206,16 @@ etc. if not provided).
 
 Use --force to overwrite all files regardless of ownership.
 
+When the Speckit or OpenSpec files are older than the installed
+tools, or our customizations changed, init regenerates them and
+applies /uf.init through OpenCode, which takes several minutes and
+needs a model. It checks the result before changing the repo and
+exits non-zero if that fails. .uf/init.lock.json records the result;
+commit it. While it matches, no model runs.
+
+Use --accept <path> to keep an edited Speckit or OpenSpec file: a
+refresh, even with --force, does not overwrite it.
+
 Use --stealth to scaffold locally without modifying tracked files or
 leaving the working tree dirty: scaffolded files are hidden from git via
 .git/info/exclude instead of .gitignore. This exclusion is local-only and
@@ -195,6 +235,7 @@ are never modified. It cannot be combined with --divisor,
 			stealth, _ := cmd.Flags().GetBool("stealth")
 			check, _ := cmd.Flags().GetBool("check")
 			lang, _ := cmd.Flags().GetString("lang")
+			accept, _ := cmd.Flags().GetStringSlice("accept")
 			cwd, err := os.Getwd()
 			if err != nil {
 				return fmt.Errorf("get working directory: %w", err)
@@ -209,9 +250,11 @@ are never modified. It cannot be combined with --divisor,
 				lang:          lang,
 				version:       version,
 				stdout:        cmd.OutOrStdout(),
+				accept:        accept,
 			})
 		},
 	}
+	cmd.Flags().StringSlice("accept", nil, "Record an edited Speckit or OpenSpec file as intended (repeatable; does nothing else)")
 	cmd.Flags().Bool("force", false, "Overwrite all existing files")
 	cmd.Flags().Bool("divisor", false, "Deploy only Divisor review agents and convention packs")
 	cmd.Flags().Bool("stealth", false, "Scaffold locally without modifying tracked files or dirtying git (local-only)")

@@ -213,6 +213,12 @@ func appendConditionalGroups(groups []CheckGroup, opts *Options) []CheckGroup {
 		groups = append(groups, *matrixGroup)
 	}
 
+	// Customizations: included when the repo has customized Speckit or
+	// OpenSpec files, or a lock file for them.
+	if group := checkCustomizations(opts); group != nil {
+		groups = append(groups, *group)
+	}
+
 	return groups
 }
 

@@ -38,13 +38,47 @@ listed under `disabled` (a flat agent list or a per-mode mapping)
 is never re-added by the merge and is skipped by dispatch in
 normal and full mode.
 
+#### Speckit and OpenSpec files
+
+The Speckit and OpenSpec commands and skills come from the `specify`
+and `openspec` CLIs, and `/uf.init` adds our branch checks, Dewey
+steps and guardrails to them. `uf init` ends by bringing them up to
+date when:
+
+- `.uf/init.lock.json` does not exist yet,
+- a newer `specify` or `openspec` is installed than the lock records,
+- the `/uf.init` instructions changed, or
+- a file lacks a required rule or has one that belongs elsewhere.
+
+It generates fresh files in a temporary directory, runs `/uf.init`
+there through OpenCode with your configured model, and checks the
+result before copying it into the repo. This takes several minutes.
+When nothing changed, no model runs. Review the result with
+`git diff` and commit it together with the lock file.
+
+If the run or a check fails, or OpenCode is missing, these files stay
+as they were and `uf init` exits 1. The refresh is skipped, with exit
+code 0, when `specify` or `openspec` is not installed, with
+`--divisor`, `--overrides` and `--stealth`, and when
+`setup.tools.<name>.method` is `skip` for `specify`, `openspec` or
+`opencode` in `.uf/config.yaml`.
+
+A refresh does not overwrite a file you edited since the last one. It
+stops and names the file. Then either keep the edit with
+`uf init --accept <path>`, which every later refresh respects, or
+discard it with `--force`. To stop keeping an accepted file, remove
+its `"accepted": true` from the lock. On the first refresh there is
+nothing to compare with, so committed changes to these files are
+replaced; check `git diff`.
+
 ```
 uf init [flags]
 ```
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--force` | bool | `false` | Overwrite existing scaffold-managed files; per-developer override files are never modified |
+| `--force` | bool | `false` | Overwrite existing scaffold-managed files; per-developer override files are never modified, and edited Speckit and OpenSpec files are regenerated with our customizations unless accepted |
+| `--accept` | strings | none | Keep the edited Speckit or OpenSpec file at this path (repeatable); records it in `.uf/init.lock.json` and does nothing else |
 | `--divisor` | bool | `false` | Deploy only Divisor review agents and convention packs |
 | `--overrides` | bool | `false` | Create only the per-developer override stubs and the managed .gitignore block; mutually exclusive with --divisor, --force, --check, and --stealth |
 | `--lang` | string | `""` | Project language for convention pack (auto-detected from go.mod, package.json, etc. if omitted) |
@@ -124,6 +158,13 @@ reviewer (`divisor-adversary`, `divisor-sre`) always warns, so
 security review coverage is never silently off. An invalid
 `disabled` entry fails the check with the offending entry named;
 missing-reviewer advisories resume once the matrix validates.
+
+The `Customizations` group compares the Speckit and OpenSpec files
+with `.uf/init.lock.json`, without a model or network. It reports
+edited files, tool versions, changed instructions and broken rules as
+separate results. Drift warns; a file with a rule that belongs
+elsewhere, or that lacks one after a refresh, fails. For example,
+`speckit.implement.md` fails if it says never to modify source code.
 
 Exit code 0 when all checks pass or only warnings exist.
 Exit code 1 when any check fails.

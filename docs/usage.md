@@ -446,7 +446,7 @@ command documentation with flags and examples.
 | `/inbox` | Check agent communication inbox |
 | `/forge` | Decompose tasks for parallel execution |
 | `/forge-status` | Check parallel execution status |
-| `/uf.init` | Run uf init from within OpenCode |
+| `/uf.init` | Add our customizations to the Speckit and OpenSpec files; `uf init` runs this for you |
 | `/uf.constitution-check` | Check constitution alignment |
 
 ## See Also

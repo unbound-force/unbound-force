@@ -2685,7 +2685,8 @@ func filterEmptyCustomPacks(candidates []string, root string) []string {
 // simpleTool defines a Group B sub-tool entry for initSubTools.
 // Each entry maps a tool name to its sentinel path (relative to
 // TargetDir), result name, display label, optional extra args
-// for ExecCmd, and an optional forceFlag appended on re-init.
+// for ExecCmd, an optional forceFlag appended on re-init, and
+// whether RefreshCustomizations owns re-initialization.
 type simpleTool struct {
 	name      string   // config + LookPath key
 	sentinel  string   // path to check (skip init if exists)
@@ -2693,6 +2694,7 @@ type simpleTool struct {
 	label     string   // display text for logf
 	args      []string // extra args after "init"
 	forceFlag string   // flag appended on force re-init (empty = none)
+	refreshed bool     // never re-init in place: it would drop customizations
 }
 
 // simpleTools defines Group B tools. Each entry maps a tool
@@ -2701,16 +2703,16 @@ type simpleTool struct {
 // an optional forceFlag appended on force re-initialization.
 var simpleTools = []simpleTool{
 	{"replicator", ".uf/replicator", ".uf/replicator/",
-		"Replicator workspace", nil, ""},
+		"Replicator workspace", nil, "", false},
 	{"specify", filepath.Join(".specify", "scripts"), ".specify/",
 		"Speckit framework",
 		[]string{"--here", "--integration", "opencode", "--offline", "--force"},
-		""},
+		"", true},
 	{"openspec", filepath.Join("openspec", "config.yaml"),
 		"openspec/", "OpenSpec framework",
-		[]string{"--tools", "opencode"}, "--force"},
+		[]string{"--tools", "opencode"}, "", true},
 	{"gaze", filepath.Join(".opencode", "agents", "gaze-reporter.md"),
-		"gaze", "Gaze integration", nil, "--force"},
+		"gaze", "Gaze integration", nil, "--force", false},
 }
 
 // initSubTools initializes sub-tools after file scaffolding.
@@ -2916,13 +2918,14 @@ func initDewey(opts *Options, logf func(string, ...interface{})) []subToolResult
 // "re-initialized". When Force is true but the sentinel does not
 // exist, the tool is initialized normally and the result uses
 // action "initialized" (forceFlag is not appended because there is
-// nothing to overwrite).
+// nothing to overwrite). Tools marked refreshed are never
+// re-initialized here, even with Force: RefreshCustomizations does it.
 func initSimpleTool(opts *Options, tool simpleTool, logf func(string, ...interface{})) *subToolResult {
 	sentinelPath := filepath.Join(opts.TargetDir, tool.sentinel)
 	_, statErr := os.Stat(sentinelPath)
 	sentinelExists := statErr == nil
 
-	if sentinelExists && !opts.Force {
+	if sentinelExists && (!opts.Force || tool.refreshed) {
 		return &subToolResult{
 			name: tool.result, action: "already configured"}
 	}
