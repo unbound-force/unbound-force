@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -181,12 +182,15 @@ func TestReadDispatch_Skips(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			rows, _, reason := ReadDispatch("d.json", tc.data, tc.repo, tc.owner, s)
+			rows, skips, reason := ReadDispatch("d.json", tc.data, tc.repo, tc.owner, s)
 			if reason != tc.reason {
 				t.Errorf("reason = %q, want %q", reason, tc.reason)
 			}
 			if rows != nil {
 				t.Errorf("rows = %v, want none", rows)
+			}
+			if skips != nil {
+				t.Errorf("skips = %v, want none: the reason already counts the artifact", skips)
 			}
 		})
 	}
@@ -223,8 +227,12 @@ func TestReadTriage(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			if _, reason := ReadTriage("t.json", tc.data, "unbound-force", s); reason != tc.reason {
+			tr, reason := ReadTriage("t.json", tc.data, "unbound-force", s)
+			if reason != tc.reason {
 				t.Errorf("reason = %q, want %q", reason, tc.reason)
+			}
+			if tr != nil {
+				t.Errorf("record = %+v, want none for a skipped artifact", tr)
 			}
 		})
 	}
@@ -313,8 +321,12 @@ func TestJoin_UsesLatestEarlierDispatchAndNearestLine(t *testing.T) {
 		{File: "a.go", Line: 12, Decision: "reject"},
 		{File: "a.go", Line: 11, Decision: "accept", CommitSHA: "abc"},
 	}}
-	if _, err := Join(rows, []*triageRecord{tr}, nil); err != nil {
+	skips, err := Join(rows, []*triageRecord{tr}, nil)
+	if err != nil {
 		t.Fatalf("Join: %v", err)
+	}
+	if len(skips) != 0 {
+		t.Errorf("skips = %v, want none: the triage has an earlier dispatch", skips)
 	}
 	want := []Outcome{Unmatched, FixedInPR, Declined, Unmatched}
 	for i, r := range rows {
@@ -344,9 +356,13 @@ func TestJoin_LaterTriageWinsAndOrphanTriageCounted(t *testing.T) {
 func TestJoin_LookupErrorStops(t *testing.T) {
 	rows := []Row{row(1, "c", "a.go", 5, t0)}
 	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "file", FiledIssueNumber: 7}}}
-	_, err := Join(rows, []*triageRecord{tr}, func(string, int) (Issue, error) { return Issue{}, errors.New("rate limited") })
+	orphan := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(-time.Hour)}
+	skips, err := Join(rows, []*triageRecord{tr, orphan}, func(string, int) (Issue, error) { return Issue{}, errors.New("rate limited") })
 	if err == nil || !strings.Contains(err.Error(), "o/r#7") {
 		t.Errorf("err = %v, want it to name the issue", err)
+	}
+	if skips[SkipTriageNoDispatch] != 1 {
+		t.Errorf("skips = %v, want the orphan triage still counted", skips)
 	}
 }
 
@@ -470,8 +486,12 @@ func TestCollect_EndToEnd(t *testing.T) {
 }
 
 func TestCollect_Errors(t *testing.T) {
-	if _, err := Collect(CollectOptions{Dirs: []string{filepath.Join(t.TempDir(), "missing")}}); err == nil {
+	res, err := Collect(CollectOptions{Dirs: []string{filepath.Join(t.TempDir(), "missing")}})
+	if err == nil {
 		t.Error("missing directory: want error")
+	}
+	if res != nil {
+		t.Errorf("missing directory: result = %+v, want none", res)
 	}
 	root := t.TempDir()
 	p := filepath.Join(root, "repo", ".uf", "artifacts", "feedback-triage")
@@ -493,18 +513,25 @@ func TestCollect_Errors(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(d, "a.json"), disp, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Collect(CollectOptions{
+	res, err = Collect(CollectOptions{
 		Dirs: []string{root}, Schemas: loadSchemas(t), RepoOf: func(string) string { return "o/r" },
 		Lookup: func(string, int) (Issue, error) { return Issue{}, errors.New("offline") },
 	})
 	if err == nil || !strings.Contains(err.Error(), "offline") {
 		t.Errorf("err = %v, want the lookup error", err)
 	}
+	if res != nil {
+		t.Errorf("result = %+v, want none when a lookup fails", res)
+	}
 }
 
 func TestReadJSONL_BadLine(t *testing.T) {
-	if _, err := ReadJSONL(strings.NewReader("{}\n\n{bad\n")); err == nil || !strings.Contains(err.Error(), "line 3") {
+	rows, err := ReadJSONL(strings.NewReader("{}\n\n{bad\n"))
+	if err == nil || !strings.Contains(err.Error(), "line 3") {
 		t.Errorf("err = %v, want line 3", err)
+	}
+	if rows != nil {
+		t.Errorf("rows = %+v, want none from a damaged dataset", rows)
 	}
 	if err := WriteJSONL(failWriter{}, []Row{{}}); err == nil {
 		t.Error("WriteJSONL to a failing writer: want error")
@@ -525,8 +552,12 @@ func TestRepoFromRemote(t *testing.T) {
 }
 
 func TestLoadSchemas_Missing(t *testing.T) {
-	if _, err := LoadSchemas(t.TempDir()); err == nil {
+	s, err := LoadSchemas(t.TempDir())
+	if err == nil {
 		t.Error("want error for a directory with no schemas")
+	}
+	if s != nil {
+		t.Errorf("schemas = %+v, want none", s)
 	}
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "review-dispatch"), 0o755); err != nil {
@@ -536,8 +567,12 @@ func TestLoadSchemas_Missing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "review-dispatch", "v1.0.0.schema.json"), b, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadSchemas(dir); err == nil || !strings.Contains(err.Error(), "feedback-triage") {
+	s, err = LoadSchemas(dir)
+	if err == nil || !strings.Contains(err.Error(), "feedback-triage") {
 		t.Errorf("err = %v, want a missing feedback-triage schema", err)
+	}
+	if s != nil {
+		t.Errorf("schemas = %+v, want none when only some load", s)
 	}
 }
 
@@ -550,5 +585,116 @@ func TestStripProvider(t *testing.T) {
 		if got := stripProvider(in); got != want {
 			t.Errorf("stripProvider(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestLoadSchemas_EveryVersion(t *testing.T) {
+	s, err := LoadSchemas(schemasDir)
+	if err != nil {
+		t.Fatalf("LoadSchemas: %v", err)
+	}
+	if len(s.Dispatch) != 1 || !json.Valid(s.Dispatch["1.0.0"]) {
+		t.Errorf("dispatch schemas = %d, want a JSON 1.0.0", len(s.Dispatch))
+	}
+	if len(s.Triage) != 2 || !json.Valid(s.Triage["1.0.0"]) || !json.Valid(s.Triage["1.1.0"]) {
+		t.Errorf("triage schemas = %d, want JSON 1.0.0 and 1.1.0", len(s.Triage))
+	}
+}
+
+func TestRowKey_IdentityFields(t *testing.T) {
+	base := Row{CorrelationID: "c", Severity: "LOW", File: "a.go", Line: 1, Description: "d"}
+	key := RowKey(base)
+	if !strings.HasPrefix(key, "c:") || len(key) != len("c:")+16 {
+		t.Fatalf("key = %q, want the correlation id and 16 hex digits", key)
+	}
+	// These name the finding, so changing one names another finding.
+	for name, mutate := range map[string]func(*Row){
+		"correlation id": func(r *Row) { r.CorrelationID = "other" },
+		"severity":       func(r *Row) { r.Severity = "HIGH" },
+		"file":           func(r *Row) { r.File = "b.go" },
+		"line":           func(r *Row) { r.Line = 2 },
+		"description":    func(r *Row) { r.Description = "e" },
+	} {
+		r := base
+		mutate(&r)
+		if got := RowKey(r); got == key {
+			t.Errorf("changing the %s kept key %q", name, got)
+		}
+	}
+	// These differ between machines and runs of the tool, so they
+	// must not split one finding into two.
+	r := base
+	r.Dispatch, r.Outcome, r.Triage, r.Dispatched = "/elsewhere/a.json", Declined, &Triage{}, t0
+	if got := RowKey(r); got != key {
+		t.Errorf("key = %q, want %q whatever the path, time and outcome", got, key)
+	}
+}
+
+func TestLabel_Precedence(t *testing.T) {
+	fixed := &Issue{State: "CLOSED", Reason: "COMPLETED", Closer: "Commit"}
+	cases := map[string]struct {
+		triage Triage
+		issue  *Issue
+		want   Outcome
+	}{
+		"accepted with a commit beats its issue": {Triage{Decision: "accept", CommitSHA: "abc"}, &Issue{State: "OPEN"}, FixedInPR},
+		"modified with a commit":                 {Triage{Decision: "modify", CommitSHA: "abc"}, nil, FixedInPR},
+		"rejected beats a fixed issue":           {Triage{Decision: "reject"}, fixed, Declined},
+		"rejected with a commit":                 {Triage{Decision: "reject", CommitSHA: "abc"}, nil, Declined},
+		"accepted without a commit":              {Triage{Decision: "accept"}, nil, Acknowledged},
+		"accepted without a commit, issue fixed": {Triage{Decision: "accept"}, fixed, FixedLater},
+		"issue closed as a duplicate":            {Triage{Decision: "file"}, &Issue{State: "CLOSED", Reason: "DUPLICATE"}, ClosedOther},
+		"issue not planned, closed by a commit":  {Triage{Decision: "file"}, &Issue{State: "CLOSED", Reason: "NOT_PLANNED", Closer: "Commit"}, Declined},
+		"issue open":                             {Triage{Decision: "file"}, &Issue{State: "OPEN"}, Open},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			if got := Label(&tc.triage, tc.issue); got != tc.want {
+				t.Errorf("Label = %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestMerge_KeepsFirstCopy(t *testing.T) {
+	first, second := row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0)
+	first.Outcome, second.Outcome = Declined, Open
+	got := Merge([]Row{first}, []Row{second})
+	if len(got) != 1 || got[0].Outcome != Declined {
+		t.Errorf("Merge = %+v, want only the first set's copy", got)
+	}
+}
+
+func TestFindCheckouts_DepthOrderAndDuplicates(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{
+		"b/repo",       // two levels down: found
+		"a",            // one level down: found
+		"a/nested",     // inside a checkout: not searched
+		"c/d/too-deep", // three levels down: not found
+		".hidden/repo", // under a dot directory: not searched
+	} {
+		if err := os.MkdirAll(filepath.Join(root, dir, ".uf", "artifacts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := FindCheckouts([]string{filepath.Join(root, "b"), root})
+	if err != nil {
+		t.Fatalf("FindCheckouts: %v", err)
+	}
+	want := []string{filepath.Join(root, "a"), filepath.Join(root, "b", "repo")}
+	if !slices.Equal(got, want) {
+		t.Errorf("checkouts = %v, want %v", got, want)
+	}
+}
+
+func TestFindCheckouts_MissingDir(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+	got, err := FindCheckouts([]string{missing})
+	if err == nil || !strings.Contains(err.Error(), missing) {
+		t.Errorf("err = %v, want it to name %s", err, missing)
+	}
+	if got != nil {
+		t.Errorf("checkouts = %v, want none", got)
 	}
 }

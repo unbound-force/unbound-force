@@ -171,6 +171,9 @@ func TestParseIssue(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), tc.err) {
 					t.Errorf("err = %v, want %q", err, tc.err)
 				}
+				if got != (fieldoutcomes.Issue{}) {
+					t.Errorf("issue = %+v, want none with an error", got)
+				}
 				return
 			}
 			if err != nil || got != tc.want {
@@ -181,8 +184,12 @@ func TestParseIssue(t *testing.T) {
 }
 
 func TestGhLookup_BadRepo(t *testing.T) {
-	if _, err := ghLookup("no-slash", 1); err == nil {
+	got, err := ghLookup("no-slash", 1)
+	if err == nil {
 		t.Error("want error for a repo without owner")
+	}
+	if got != (fieldoutcomes.Issue{}) {
+		t.Errorf("issue = %+v, want none with an error", got)
 	}
 }
 
@@ -210,5 +217,61 @@ func TestGitRepo(t *testing.T) {
 	}
 	if got := gitRepo(t.TempDir()); got != "" {
 		t.Errorf("not a repo: %q, want empty", got)
+	}
+}
+
+func TestReadDataset_ReturnsEveryRow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "d.jsonl")
+	if err := os.WriteFile(path, []byte(`{"key":"k1","pr":4}`+"\n"+`{"key":"k2","pr":5}`+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := readDataset(path)
+	if err != nil {
+		t.Fatalf("readDataset: %v", err)
+	}
+	if len(rows) != 2 || rows[0].Key != "k1" || rows[0].PR != 4 || rows[1].Key != "k2" || rows[1].PR != 5 {
+		t.Errorf("rows = %+v, want k1 on PR 4 then k2 on PR 5", rows)
+	}
+}
+
+func TestReadDataset_NamesTheBadFile(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.jsonl")
+	if err := os.WriteFile(bad, []byte("{}\n{bad\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{bad, filepath.Join(dir, "missing.jsonl")} {
+		rows, err := readDataset(path)
+		if err == nil || !strings.Contains(err.Error(), path) {
+			t.Errorf("err = %v, want it to name %s", err, path)
+		}
+		if rows != nil {
+			t.Errorf("rows = %+v, want none from %s", rows, path)
+		}
+	}
+}
+
+func TestWrite_StoresDatasetAndReport(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "new", "field")
+	rows := []fieldoutcomes.Row{{Key: "k", Repo: "o/r", PR: 7, Outcome: fieldoutcomes.Declined}}
+	if err := write(dir, rows, fieldoutcomes.Skips{"dispatch: not JSON": 3}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, datasetName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back fieldoutcomes.Row
+	if err := json.Unmarshal(data, &back); err != nil || back.Key != "k" || back.PR != 7 || back.Outcome != fieldoutcomes.Declined {
+		t.Errorf("dataset = %s (%v), want the one row", data, err)
+	}
+	report, err := os.ReadFile(filepath.Join(dir, reportName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"1 findings on 1 PRs", "| dispatch: not JSON | 3 |"} {
+		if !strings.Contains(string(report), want) {
+			t.Errorf("report lacks %q:\n%s", want, report)
+		}
 	}
 }
