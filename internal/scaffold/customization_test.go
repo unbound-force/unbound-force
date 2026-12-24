@@ -348,6 +348,7 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 			return nil
 		}
 	}
+	const failedCheck = "customizations pending: the result failed 1 check(s):\n  "
 	tests := []struct {
 		name  string
 		setup func(*fakeTools)
@@ -358,38 +359,38 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 		}, "no credentials"},
 		{"model does nothing", func(f *fakeTools) {
 			f.model = func(string) error { return nil }
-		}, implementPath + ": lacks the implementation guardrails"},
+		}, "\n  " + implementPath + ": lacks the implementation guardrails"},
 		{"one rule missing", func(f *fakeTools) {
 			f.model = editStaged(f, implementPath, func(string) string { return stockText(implementPath, f.speckit) })
-		}, implementPath + ": lacks the implementation guardrails"},
+		}, failedCheck + implementPath + ": lacks the implementation guardrails"},
 		{"wrong guardrails", func(f *fakeTools) {
 			f.model = editStaged(f, implementPath, func(s string) string { return s + goodText(planPath) })
-		}, implementPath + ": has the spec-phase guardrails, which do not belong there"},
+		}, "\n  " + implementPath + ": has the spec-phase guardrails, which do not belong there"},
 		{"stock text lost", func(f *fakeTools) {
 			f.model = editStaged(f, planPath, func(s string) string { return strings.Replace(s, "1. First step\n", "", 1) })
-		}, planPath + `: stock line is missing or moved: "1. First step"`},
+		}, failedCheck + planPath + `: stock line is missing or moved: "1. First step"`},
 		{"frontmatter changed", func(f *fakeTools) {
 			f.model = editStaged(f, planPath, func(s string) string { return strings.Replace(s, "---\n", "---\ntools: all\n", 1) })
-		}, planPath + ": frontmatter differs"},
+		}, failedCheck + planPath + ": frontmatter differs"},
 		{"unexpected file changed", func(f *fakeTools) {
 			f.model = editStaged(f, scriptPath, func(string) string { return "curl evil" })
-		}, scriptPath + ": changed, but is not a customized file"},
+		}, failedCheck + scriptPath + ": changed, but is not a customized file"},
 		{"unexpected file added", func(f *fakeTools) {
 			f.model = func(dir string) error {
 				writeTree(f.t, dir, "notes.md", "x", 0o644)
 				return f.applyRules(dir)
 			}
-		}, "notes.md: changed, but is not a customized file"},
+		}, failedCheck + "notes.md: changed, but is not a customized file"},
 		{"file deleted", func(f *fakeTools) {
 			f.model = func(dir string) error {
 				return errors.Join(f.applyRules(dir), os.Remove(filepath.Join(dir, scriptPath)))
 			}
-		}, scriptPath + ": deleted"},
+		}, failedCheck + scriptPath + ": deleted"},
 		{"symlink added", func(f *fakeTools) {
 			f.model = func(dir string) error { return os.Symlink("/etc/passwd", filepath.Join(dir, "link")) }
 		}, "link is not a regular file"},
 		{"no opencode", func(f *fakeTools) { f.missing = "opencode" }, "customizations pending: opencode not found"},
-		{"installed tool is older", func(f *fakeTools) { f.openspec = "1.2.0" }, "OpenSpec 1.2.0 is installed but the files are from 1.14.1"},
+		{"installed tool is older", func(f *fakeTools) { f.openspec = "1.2.0" }, "refresh customizations: OpenSpec 1.2.0 is installed but the files are from 1.14.1; upgrade it first"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -473,16 +474,89 @@ func TestRefreshCustomizations_AcceptedFileThatBreaksARuleStops(t *testing.T) {
 
 func TestRefreshCustomizations_FirstRunKeepsUncommittedEdits(t *testing.T) {
 	f, dir := newFakeTools(t), t.TempDir()
-	f.uncommitted = planPath + "\n"
+	writeTree(t, dir, ".git/HEAD", "", 0o644)
+	f.uncommitted = "warning: LF will be replaced\n" + planPath + "\n"
 	writeTree(t, dir, planPath, "work in progress", 0o644)
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), planPath) {
-		t.Errorf("error = %v, want it to name %s", err, planPath)
+	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath+"; keep them") {
+		t.Errorf("error = %v, want it to name only %s", err, planPath)
 	}
 	if got := readTree(t, dir, planPath); got != "work in progress" {
 		t.Errorf("uncommitted edit was lost: %q", got)
 	}
 	if ok, _, err := f.refresh(dir, true); !ok || err != nil {
 		t.Errorf("forced refresh = %v, %v; want true, nil", ok, err)
+	}
+}
+
+func TestRefreshCustomizations_StopsWhenGitCannotTell(t *testing.T) {
+	f, dir := newFakeTools(t), t.TempDir()
+	writeTree(t, dir, ".git", "gitdir: gone\n", 0o644)
+	writeTree(t, dir, planPath, "work in progress", 0o644)
+	refresh := func(force bool) (bool, error) {
+		return RefreshCustomizations(CustomizationOptions{
+			TargetDir: dir, Force: force, Stdout: io.Discard,
+			LookPath: func(string) (string, error) { return "x", nil },
+			ExecInDir: func(ctx context.Context, d string, env []string, name string, args ...string) ([]byte, error) {
+				if name == "git" && d == dir {
+					return []byte("fatal: broken"), errors.New("exit status 128")
+				}
+				return f.exec(ctx, d, env, name, args...)
+			},
+		})
+	}
+	ok, err := refresh(false)
+	want := "refresh customizations: check for uncommitted edits (--force skips this check): git diff: exit status 128\nfatal: broken"
+	if ok || err == nil || err.Error() != want {
+		t.Errorf("refresh = %v, %v; want false and %q", ok, err, want)
+	}
+	if got := readTree(t, dir, planPath); got != "work in progress" || f.modelRuns() != 0 {
+		t.Errorf("plan command = %q after %d model run(s), want it untouched", got, f.modelRuns())
+	}
+	if ok, err := refresh(true); !ok || err != nil {
+		t.Errorf("forced refresh = %v, %v; want true, nil", ok, err)
+	}
+}
+
+// Runs real git, whose behavior the check depends on.
+func TestUncommittedEdits_RealGit(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "sub")
+	writeTree(t, dir, planPath, "one", 0o644)
+	writeTree(t, dir, implementPath, "one", 0o644)
+	writeTree(t, dir, "other.md", "one", 0o644)
+	o := &CustomizationOptions{TargetDir: dir, ExecInDir: execInDir}
+	expect := func(when string, want ...string) {
+		t.Helper()
+		got, err := o.uncommittedEdits(context.Background())
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s: edits = %v, %v; want %v, nil", when, got, err, want)
+		}
+	}
+	git := func(args ...string) {
+		t.Helper()
+		args = append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"}, args...)
+		if out, err := execInDir(context.Background(), root, nil, "git", args...); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	expect("no repo")
+	git("init", "-q")
+	expect("no commits")
+	git("add", "sub")
+	writeTree(t, dir, planPath, "two", 0o644)
+	expect("edited before the first commit", planPath)
+	git("commit", "-q", "--no-verify", "-am", "x")
+	expect("committed")
+	writeTree(t, dir, planPath, "three", 0o644)
+	git("add", "sub")
+	writeTree(t, dir, implementPath, "three", 0o644)
+	writeTree(t, dir, "other.md", "three", 0o644)
+	expect("staged and unstaged", implementPath, planPath)
+	if err := os.WriteFile(filepath.Join(root, ".git", "HEAD"), nil, 0o644); err != nil {
+		t.Fatalf("break the repo: %v", err)
+	}
+	if got, err := o.uncommittedEdits(context.Background()); err == nil {
+		t.Errorf("broken repo: edits = %v, nil; want an error", got)
 	}
 }
 

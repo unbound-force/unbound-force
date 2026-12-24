@@ -2,8 +2,8 @@
 description: >
   Apply Unbound Force project customizations to third-party tool
   files (OpenSpec skills and commands). Uses LLM reasoning to find
-  correct insertion points. Run after uf init, uf setup, or
-  updating the OpenSpec CLI.
+  correct insertion points. uf init runs this itself when the
+  files need it, so prefer uf init over running it by hand.
 ---
 <!-- scaffolded by uf vdev -->
 

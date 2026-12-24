@@ -99,6 +99,11 @@ type initParams struct {
 	refresh func(scaffold.CustomizationOptions) (bool, error)
 }
 
+// partial reports whether a mode that does not deploy every file is set.
+func (p initParams) partial() bool {
+	return p.overridesOnly || p.divisorOnly || p.check || p.stealth
+}
+
 func runInit(p initParams) error {
 	// Overrides-only mode is mutually exclusive with the other init
 	// modes (design D5): --divisor, --force, --check, and --stealth
@@ -122,7 +127,7 @@ func runInit(p initParams) error {
 		}
 	}
 	if len(p.accept) > 0 {
-		if p.overridesOnly || p.divisorOnly || p.force || p.check || p.stealth {
+		if p.force || p.partial() {
 			return errors.New("--accept cannot be combined with other init modes")
 		}
 		if err := scaffold.AcceptCustomizations(p.targetDir, p.accept); err != nil {
@@ -152,7 +157,7 @@ func runInit(p initParams) error {
 	})
 	// The partial modes do not deploy these files, and stealth must not
 	// change tracked ones.
-	if err != nil || p.overridesOnly || p.divisorOnly || p.check || p.stealth {
+	if err != nil || p.partial() {
 		return err
 	}
 	refresh := p.refresh

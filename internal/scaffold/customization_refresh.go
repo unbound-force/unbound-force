@@ -227,7 +227,10 @@ func (o *CustomizationOptions) checkRefreshAllowed(ctx context.Context, s *Custo
 	if !o.Force {
 		edited := unacceptedEdits(s)
 		if s.Lock == nil {
-			edited = o.uncommittedEdits(ctx)
+			var err error
+			if edited, err = o.uncommittedEdits(ctx); err != nil {
+				return err
+			}
 		}
 		if len(edited) > 0 {
 			return fmt.Errorf("refresh customizations: it would overwrite edits to %s; keep them with uf init --accept <path> (or commit them when there is no %s yet), or discard them with --force",
@@ -241,14 +244,57 @@ func (o *CustomizationOptions) checkRefreshAllowed(ctx context.Context, s *Custo
 }
 
 // uncommittedEdits lists tracked files with uncommitted changes that a
-// first refresh could overwrite. Outside a git repo it returns nil.
-func (o *CustomizationOptions) uncommittedEdits(ctx context.Context) []string {
-	out, err := o.ExecInDir(ctx, o.TargetDir, nil, "git", "diff", "HEAD", "--name-only", "--diff-filter=M", "--relative", "--",
-		commandsPrefix+"speckit.*", commandsPrefix+"opsx-*", skillsPrefix+"openspec-*", ".specify/scripts")
-	if err != nil {
-		return nil
+// first refresh could overwrite. Outside a git repo there are none. It
+// fails when git cannot tell, so that edits are never lost silently.
+func (o *CustomizationOptions) uncommittedEdits(ctx context.Context) ([]string, error) {
+	inRepo, err := insideGitRepo(o.TargetDir)
+	if err != nil || !inRepo {
+		return nil, err
 	}
-	return strings.Fields(string(out))
+	var edited []string
+	// Two comparisons instead of one with HEAD, which a repo without
+	// commits does not have.
+	for _, against := range [][]string{nil, {"--cached"}} {
+		args := append([]string{"diff"}, against...)
+		args = append(args, "--name-only", "--diff-filter=M", "--relative", "--",
+			commandsPrefix+"speckit.*", commandsPrefix+"opsx-*", skillsPrefix+"openspec-*", ".specify/scripts")
+		out, err := o.ExecInDir(ctx, o.TargetDir, nil, "git", args...)
+		if err != nil {
+			return nil, fmt.Errorf("refresh customizations: check for uncommitted edits (--force skips this check): git diff: %w\n%s", err, out)
+		}
+		for line := range strings.Lines(string(out)) {
+			line = strings.TrimSpace(line)
+			// The output can include git's warnings.
+			if strings.HasPrefix(line, ".opencode/") || strings.HasPrefix(line, ".specify/") {
+				edited = append(edited, line)
+			}
+		}
+	}
+	slices.Sort(edited)
+	return slices.Compact(edited), nil
+}
+
+// insideGitRepo reports whether dir or one of its parents has a .git
+// entry. Asking git would not tell "no repo" from other failures.
+func insideGitRepo(dir string) (bool, error) {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return false, fmt.Errorf("resolve %s: %w", dir, err)
+	}
+	for {
+		_, err := os.Lstat(filepath.Join(dir, ".git"))
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return false, fmt.Errorf("look for a git repo: %w", err)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false, nil
+		}
+		dir = parent
+	}
 }
 
 // stage builds the customized files in a temporary directory, checks
