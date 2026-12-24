@@ -1916,6 +1916,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-test-isolation: `TestRunInit_FreshDir` and
+  `TestRunInit_ForceFlag` in `cmd/unbound-force/main_test.go` no
+  longer leave gitignored `.opencode/`, `.specify/`, `.uf/` and
+  `openspec/` in the package directory. They already scaffolded into
+  `t.TempDir()`, but sub-tool inits (`specify`, `openspec`, ...) run
+  in the working directory, so the tests now `t.Chdir` into the temp
+  dir too. Test-only; production `uf init` always targets the working
+  directory.
 - sandbox-cmd-test-isolation: the remaining `uf sandbox` smoke and
   RunE tests in `cmd/unbound-force/sandbox_test.go` (init, create,
   start, stop, extract, status) now run from a temp dir with an
