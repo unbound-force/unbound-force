@@ -110,10 +110,16 @@ func TestReadDispatch_AttributesFindingToItsRun(t *testing.T) {
 	}
 }
 
+// TestReadDispatch_ToleratesModelFieldDrift covers both sides of the
+// model-field drift tolerance: the shapes #1713 made valid (at-sign model
+// names, advisor runs on the host model) parse without a skip, while a
+// genuinely-invalid model field still counts as SkipModelDrift and keeps
+// its row.
 func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
 	s := loadSchemas(t)
 	cases := map[string]struct {
 		mutate    func(p map[string]any)
+		wantDrift int
 		wantModel string
 	}{
 		"@ in model names": {
@@ -124,6 +130,7 @@ func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
 				r["reported_model"] = "google-vertex-anthropic/claude-opus-4-6@default"
 				plan0(p)["model"] = "google-vertex-anthropic/claude-opus-4-6@default"
 			},
+			wantDrift: 0,
 			wantModel: "claude-opus-4-6@default",
 		},
 		"advisor run on the host model": {
@@ -131,11 +138,20 @@ func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
 				r := run0(p)
 				r["source"] = "advisor"
 				r["requested_model"], r["provider"], r["model_id"] = nil, nil, nil
+				r["variant"] = nil
 				r["resolved_parent_model"] = "enmaas/rits/zai-org/glm-5-3"
 				r["reported_model"] = "enmaas/rits/zai-org/glm-5-3"
 				plan0(p)["source"] = "advisor"
 			},
+			wantDrift: 0,
 			wantModel: "rits/zai-org/glm-5-3",
+		},
+		"invalid model id": {
+			mutate: func(p map[string]any) {
+				run0(p)["model_id"] = "not a model id!"
+			},
+			wantDrift: 1,
+			wantModel: "not a model id!",
 		},
 	}
 	for name, tc := range cases {
@@ -144,8 +160,8 @@ func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
 			if reason != "" {
 				t.Fatalf("skipped: %s", reason)
 			}
-			if skips[SkipModelDrift] != 1 {
-				t.Errorf("model-drift count = %d, want 1", skips[SkipModelDrift])
+			if skips[SkipModelDrift] != tc.wantDrift {
+				t.Errorf("model-drift count = %d, want %d", skips[SkipModelDrift], tc.wantDrift)
 			}
 			if len(rows) != 1 || rows[0].Reviewers[0].Model != tc.wantModel {
 				t.Errorf("rows = %+v, want model %s", rows, tc.wantModel)
@@ -171,7 +187,7 @@ func TestReadDispatch_Skips(t *testing.T) {
 		},
 		"model drift plus another error": {
 			data: dispatch(t, t0, func(p map[string]any) {
-				run0(p)["model_id"] = "claude-opus-4-6@default"
+				run0(p)["model_id"] = "not a model id!"
 				finding(p)["severity"] = "SEVERE"
 			}), repo: "a/b", reason: SkipSchema,
 		},
