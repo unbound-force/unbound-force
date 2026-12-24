@@ -274,8 +274,22 @@ func TestApplySandboxConfig_NoConfig(t *testing.T) {
 	}
 }
 
-func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
+// isolateSandboxCmd keeps a sandbox test away from real tools and
+// the repo: PATH holds nothing, so no podman, devpod, opencode or
+// git can run, and the working directory is a fresh temp dir. The
+// container name is fixed (uf-sandbox), so on a machine with a
+// sandbox running, an unfenced test could stop it, start another,
+// or apply its patches to the repo. Returns the working directory.
+func isolateSandboxCmd(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", t.TempDir())
+	return dir
+}
+
+func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxInit(sandboxInitParams{
 		projectDir: dir,
@@ -287,7 +301,7 @@ func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxCreate_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxCreate(sandboxCreateParams{
 		projectDir: dir,
@@ -301,7 +315,7 @@ func TestRunSandboxCreate_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStart_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxStart(sandboxStartParams{
 		projectDir: dir,
@@ -315,7 +329,7 @@ func TestRunSandboxStart_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStop_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxStop(sandboxStopParams{
 		projectDir: dir,
@@ -376,6 +390,7 @@ func TestRunSandboxAttach_RunningSandbox(t *testing.T) {
 }
 
 func TestRunSandboxExtract_CoverageSmoke(t *testing.T) {
+	isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxExtract(sandboxExtractParams{
 		yes:    true,
@@ -386,7 +401,7 @@ func TestRunSandboxExtract_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStatus_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxStatus(sandboxStatusParams{
 		projectDir: dir,
@@ -395,6 +410,7 @@ func TestRunSandboxStatus_CoverageSmoke(t *testing.T) {
 }
 
 func TestNewSandboxInitCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxInitCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
@@ -405,6 +421,7 @@ func TestNewSandboxInitCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxCreateCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxCreateCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
@@ -415,6 +432,7 @@ func TestNewSandboxCreateCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxStopCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxStopCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
@@ -425,12 +443,9 @@ func TestNewSandboxStopCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxAttachCmd_ExecuteCoversRunE(t *testing.T) {
-	// An empty PATH and a temp working directory keep RunE from
-	// finding a real opencode: on a machine with a running
-	// uf-sandbox it would otherwise run `opencode attach` from the
-	// repo and reinstall .opencode plugins.
-	t.Chdir(t.TempDir())
-	t.Setenv("PATH", t.TempDir())
+	// Without the fence, a running uf-sandbox would make RunE run
+	// `opencode attach` from the repo and reinstall .opencode plugins.
+	isolateSandboxCmd(t)
 	cmd := newSandboxAttachCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
@@ -442,6 +457,7 @@ func TestNewSandboxAttachCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxExtractCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxExtractCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
@@ -452,6 +468,7 @@ func TestNewSandboxExtractCmd_ExecuteCoversRunE(t *testing.T) {
 }
 
 func TestNewSandboxStatusCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxStatusCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)

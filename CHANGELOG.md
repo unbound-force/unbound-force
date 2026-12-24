@@ -1916,6 +1916,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- sandbox-cmd-test-isolation: the remaining `uf sandbox` smoke and
+  RunE tests in `cmd/unbound-force/sandbox_test.go` (init, create,
+  start, stop, extract, status) now run from a temp dir with an
+  empty `PATH`, like the attach tests. With podman installed and a
+  `uf-sandbox` running they could stop it, start a container, or
+  apply its patches to the repo with `extract --yes`, and init's
+  RunE test left `.devcontainer/` in `cmd/unbound-force`. Test-only.
 - sandbox-attach-test-isolation: the `uf sandbox attach` tests in
   `cmd/unbound-force/sandbox_test.go` no longer run the real
   `opencode attach` from the repo when a `uf-sandbox` container is
