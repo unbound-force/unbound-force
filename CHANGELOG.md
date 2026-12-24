@@ -6,6 +6,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-pr-ci-gaze-report: `/uf.review-pr` now fetches the Gaze
+  report CI already produced for the PR head SHA under review and
+  gives it to `divisor-gaze-testing` inside untrusted-evidence
+  delimiters with provenance — the new `fetch_gaze_ci_report`
+  plugin tool reads the Gaze AI Report check-run log read-only
+  (SHA-bound selection, bounded report with truncation marker,
+  report still used when the job fails a CRAPload threshold) —
+  or inserts the tool-rendered "Gaze data is unavailable:
+  <reason>" note and carries on. Non-blocking; the log is
+  untrusted data. Scaffold command mirror and contract tests
+  updated. Refs #1722. (Spec:
+  openspec/changes/review-pr-ci-gaze-report)
 - council-field-outcomes: `cmd/field-outcomes` (`make eval-field`)
   labels the real-world outcome of each review council finding
   from the fleet's dispatch and feedback-triage artifacts: fixed in

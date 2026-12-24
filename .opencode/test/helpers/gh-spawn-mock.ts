@@ -67,8 +67,8 @@ export interface MockResponse {
  * Route keys the spawn router recognizes: the `which gh` and
  * `gh auth status` prologue plus the gh subcommands the
  * review-dispatch fetch tools invoke (`pr view`, `pr checks`,
- * `pr diff`, `repo view`, `run view`) and the `gh api` review/comment
- * endpoints.
+ * `pr diff`, `repo view`, `run view`) and the `gh api` review/comment,
+ * user, compare, commit check-run, and Actions job-log endpoints.
  */
 export type GhSpawnRoute =
   | "which"
@@ -82,6 +82,8 @@ export type GhSpawnRoute =
   | "api comments"
   | "api user"
   | "api compare"
+  | "api check-runs"
+  | "api job-logs"
 
 /** Per-route mock responses; suites supply fixtures, tests override. */
 export type MockSpawnResponses = Partial<Record<GhSpawnRoute, MockResponse>>
@@ -136,10 +138,11 @@ const UNKNOWN_COMMAND_RESPONSE: MockResponse = { stdout: "", stderr: "unknown co
  * Routing: `which` checks match args[0]; gh commands route on the
  * first two args after "gh" (`auth status`, `pr view`, `pr checks`,
  * `pr diff`, `repo view`, `run view`); `gh api` calls route on the
- * endpoint suffix (`/reviews`, `/comments`). Unrouted invocations and
- * routes with no configured response fall back to a failing response.
- * Responses merge the universal prologue defaults, the suite's fixture
- * defaults, and the per-test overrides (last wins).
+ * endpoint suffix (`/reviews`, `/comments`, `/check-runs`, `/logs`).
+ * Unrouted invocations and routes with no configured response fall back
+ * to a failing response. Responses merge the universal prologue
+ * defaults, the suite's fixture defaults, and the per-test overrides
+ * (last wins).
  *
  * @param suiteDefaults Suite fixture responses for the routes its tool fetches.
  * @param overrides Per-test responses, merged over the suite defaults.
@@ -166,13 +169,15 @@ export function createMockSpawn(suiteDefaults: MockSpawnResponses = {}, override
     if (sub === "repo view") return respond(responses["repo view"])
     if (sub === "run view") return respond(responses["run view"])
 
-    // API calls for reviews and comments
+    // API calls for reviews, comments, commit check runs, and job logs
     if (args[1] === "api") {
       const endpoint = args[2] ?? ""
       if (endpoint.endsWith("/reviews")) return respond(responses["api reviews"])
       if (endpoint.endsWith("/comments")) return respond(responses["api comments"])
       if (endpoint === "user") return respond(responses["api user"])
       if (endpoint.includes("/compare/")) return respond(responses["api compare"])
+      if (endpoint.endsWith("/check-runs")) return respond(responses["api check-runs"])
+      if (endpoint.endsWith("/logs")) return respond(responses["api job-logs"])
     }
 
     // Fallback — unknown command
