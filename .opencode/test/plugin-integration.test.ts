@@ -154,6 +154,7 @@ describe("plugin integration with a fake OpenCode client", () => {
         "dispatch_review_runs",
         "dispatch_status",
         "fetch_failed_run_logs",
+        "fetch_gaze_ci_report",
         "fetch_pr_checks",
         "fetch_pr_review_context",
         "finalize_review_dispatch",

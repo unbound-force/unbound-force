@@ -896,6 +896,51 @@ describe("dispatch_review_runs", () => {
         expect(promptContent).toContain("**Command**: review-council")
       })
     })
+
+    it("forwards the gaze_ci_report slot: only divisor-gaze-testing's prompt carries the CI Gaze section (RPGR-FR-007)", async () => {
+      await withBun(async () => {
+        const { directory, diffPath } = await scratchProject()
+        const hooks = await ReviewDispatchPlugin.server({
+          client: fakeClient(),
+          directory,
+          worktree: directory,
+        } as unknown as PluginInput)
+
+        const response = await hooks.tool.dispatch_review_runs.execute(
+          {
+            ...makeBaseInput(diffPath, [
+              makePlanEntry({ agent: "divisor-guard", sequence: 1 }),
+              makePlanEntry({ agent: "divisor-gaze-testing", sequence: 2 }),
+            ]),
+            gaze_ci_report: {
+              report: ["# 🔍 Gaze Full Quality Report", "", "- CRAPload threshold: exceeded"].join("\n"),
+              provenance: { head_sha: "0".repeat(40), run_id: 9001, conclusion: "failure" },
+            },
+          },
+          toolContext(),
+        )
+        const correlationId = (response.metadata as Record<string, unknown>).correlation_id as string
+        trackDispatchDir(correlationId)
+
+        const gazePrompt = await readFile(
+          join(dispatchDir(correlationId), "prompts", "divisor-gaze-testing.md"),
+          "utf8",
+        )
+        expect(gazePrompt).toContain("## CI Gaze Report")
+        expect(gazePrompt).toContain("<!-- BEGIN UNTRUSTED: gaze_ci_report -->")
+        expect(gazePrompt).toContain(
+          `Provenance: head SHA ${"0".repeat(40)}, check-run id 9001, conclusion failure.`,
+        )
+        expect(gazePrompt).toContain("CRAPload threshold: exceeded")
+
+        const guardPrompt = await readFile(
+          join(dispatchDir(correlationId), "prompts", "divisor-guard.md"),
+          "utf8",
+        )
+        expect(guardPrompt).not.toContain("## CI Gaze Report")
+        expect(guardPrompt).not.toContain("CRAPload")
+      })
+    })
   })
 
   // ── RD-CR-001: session-less invocations re-point resolution ──

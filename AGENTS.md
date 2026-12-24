@@ -372,7 +372,12 @@ handoff (resolves threads for fixed/accepted findings,
 reports global unresolved thread count, bounds thread
 resolution to the operator's own threads
 (ownership-bounded consent), and handles 404/422 as
-no-op), and headless flags: `--body-only` (every finding in
+no-op), CI Gaze report fetching (`fetch_gaze_ci_report`): bound
+to the frozen PR head SHA, `divisor-gaze-testing` receives the
+report CI already produced for that SHA (never one from another
+SHA) or a tool-rendered "Gaze data is unavailable: <reason>"
+note, non-blocking, and headless flags: `--body-only` (every
+finding in
 the review body with a hidden `uf-finding` id marker)
 and `--result <path>` (verdict, findings with stable
 ids, and resolved ids as JSON, via
