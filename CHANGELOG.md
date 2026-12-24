@@ -1892,6 +1892,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- review-matrix-model-at-suffix: the review-matrix schemas (v2 and
+  v3) now accept `@` in model ids, as the review-dispatch plugin and
+  the model matrix already did. Since 0.27.0 `uf init` validates
+  `.uf/review-matrix.yaml` before it merges reviewers, so a matrix
+  with a Vertex model such as
+  `google-vertex-anthropic/claude-opus-4-6@default` made it fail.
+  A test now keeps the review-matrix and model-matrix patterns the
+  same.
 - key-helper-tool-probe: `.eval/lib/key-from-opencode-config.sh`
   now also runs `bun --version` and `jq --version` before it reads
   `OPENCODE_CONFIG_CONTENT`, so a tool that is on PATH but can't run

@@ -536,6 +536,39 @@ func TestReviewMatrixSchema_ExplicitRunsAndHostAbsence(t *testing.T) {
 	}
 }
 
+// TestReviewMatrixSchema_ModelPatternMatchesModelMatrix verifies that the
+// review-matrix schemas accept the same model ids as the model matrix, so
+// a model valid in one policy file is valid in the other.
+func TestReviewMatrixSchema_ModelPatternMatchesModelMatrix(t *testing.T) {
+	defPattern := func(schema, file, def string) string {
+		path := filepath.Join(repoSchemasDir(), schema, file)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read schema: %v", err)
+		}
+		var doc struct {
+			Defs map[string]struct {
+				Pattern string `json:"pattern"`
+			} `json:"$defs"`
+		}
+		if err := json.Unmarshal(data, &doc); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		pattern := doc.Defs[def].Pattern
+		if pattern == "" {
+			t.Fatalf("%s has no $defs.%s pattern", path, def)
+		}
+		return pattern
+	}
+
+	want := defPattern("model-matrix", "v1.schema.json", "profileModel")
+	for _, version := range []string{"v2", "v3"} {
+		if got := defPattern("review-matrix", version+".schema.json", "model"); got != want {
+			t.Errorf("review-matrix %s model pattern = %q, want the model-matrix pattern %q", version, got, want)
+		}
+	}
+}
+
 // isSchemaFile returns true if the path ends with .schema.json.
 func isSchemaFile(path string) bool {
 	return strings.HasSuffix(path, ".schema.json")
