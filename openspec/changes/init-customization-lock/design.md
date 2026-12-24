@@ -84,7 +84,8 @@ from the lock ends that.
 
 An edited file that was not accepted stops a refresh, unless
 `--force` is given. Without a lock there is no baseline, so
-uncommitted changes to these files stop the first refresh instead;
+uncommitted changes to these files, or a git error while checking for
+them, stop the first refresh instead;
 committed ones are replaced and show in `git diff`.
 
 ### D7: Which model (open question in #1730)
