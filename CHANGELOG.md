@@ -1922,6 +1922,11 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-refresh-test-isolation: `TestRunInit_RefreshErrorFailsInit`
+  in `cmd/unbound-force/init_refresh_test.go` now chdirs into its temp
+  dir like the other init tests, so the sub-tool inits it triggers no
+  longer leave gitignored `.opencode/`, `.specify/`, `.uf/` and
+  `openspec/` in `cmd/unbound-force`. Test-only.
 - init-test-isolation: `TestRunInit_FreshDir` and
   `TestRunInit_ForceFlag` in `cmd/unbound-force/main_test.go` no
   longer leave gitignored `.opencode/`, `.specify/`, `.uf/` and
