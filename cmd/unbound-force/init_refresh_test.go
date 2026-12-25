@@ -16,6 +16,10 @@ func noRefresh(scaffold.CustomizationOptions) (bool, error) { return false, nil 
 
 func TestRunInit_RefreshErrorFailsInit(t *testing.T) {
 	dir := t.TempDir()
+	// Sub-tool inits (specify, openspec, dewey, ...) run in the
+	// working directory, not targetDir, so chdir to keep them out of
+	// the package directory (as in TestRunInit_FreshDir).
+	t.Chdir(dir)
 	var got scaffold.CustomizationOptions
 	wantErr := errors.New("customizations pending")
 	err := runInit(initParams{
