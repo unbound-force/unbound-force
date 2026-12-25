@@ -86,7 +86,10 @@ type CustomizationStatus struct {
 	// Ahead lists tools installed at an older version than the lock's.
 	Ahead               []VersionDrift
 	InstructionsChanged bool
-	RuleProblems        []RuleProblem
+	// ScriptFixes lists unedited locked Speckit scripts that lack the
+	// shellcheck fixes uf applies to stock scripts.
+	ScriptFixes  []string
+	RuleProblems []RuleProblem
 }
 
 // customizationRule is text that /uf.init adds. phrases are compared
@@ -370,8 +373,11 @@ func (s *CustomizationStatus) compareLock(root *os.Root, speckitVersion, openspe
 		if err != nil {
 			return err
 		}
-		if data == nil || sha256Hex(data) != f.SHA256 {
+		switch {
+		case data == nil || sha256Hex(data) != f.SHA256:
 			s.Edited = append(s.Edited, path)
+		case !f.Accepted && isSpeckitScript(path) && string(fixScriptLint(data)) != string(data):
+			s.ScriptFixes = append(s.ScriptFixes, path)
 		}
 		if f.Accepted {
 			s.Accepted = append(s.Accepted, path)
@@ -379,6 +385,7 @@ func (s *CustomizationStatus) compareLock(root *os.Root, speckitVersion, openspe
 	}
 	sort.Strings(s.Edited)
 	sort.Strings(s.Accepted)
+	sort.Strings(s.ScriptFixes)
 
 	for _, d := range []VersionDrift{
 		{"Speckit", s.Lock.SpeckitVersion, speckitVersion},

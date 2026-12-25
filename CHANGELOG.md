@@ -1922,6 +1922,15 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-speckit-shellcheck: `uf init` now writes the Speckit bash
+  scripts (`.specify/scripts/bash/*.sh`) shellcheck-clean, so repos
+  whose CI lints shell (MegaLinter) pass after a scaffold. After
+  `specify init` it splits `local x=$(...)` declarations (SC2155) and
+  adds `# shellcheck source=/dev/null` before each `source` of
+  `common.sh` (SC1091; following it would flag the variables the
+  scripts set by `eval`, SC2153). Repos whose locked scripts lack the
+  fixes refresh on the next `uf init`; edited or accepted scripts are
+  left alone.
 - init-refresh-test-isolation: `TestRunInit_RefreshErrorFailsInit`
   in `cmd/unbound-force/init_refresh_test.go` now chdirs into its temp
   dir like the other init tests, so the sub-tool inits it triggers no
