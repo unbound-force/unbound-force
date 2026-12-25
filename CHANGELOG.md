@@ -6,6 +6,12 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- field-outcomes-provenance: `field-outcomes collect` reads a
+  checkout's repo from `.uf/provenance.json` (`owner_repo`, else
+  `remote_url`) when the checkout has no `.git` of its own or its
+  remotes name no GitHub repo, so it runs over a central telemetry
+  store's copies of fleet artifacts. A copy inside another
+  repository no longer takes that repository's remote.
 - init-customization-lock: `uf init` now updates the Speckit and
   OpenSpec files and keeps our customizations. When the tools or the
   `/uf.init` instructions changed, it generates fresh files in a

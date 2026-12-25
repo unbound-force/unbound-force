@@ -175,8 +175,14 @@ func write(dir string, rows []fieldoutcomes.Row, skips fieldoutcomes.Skips) erro
 }
 
 // gitRepo returns a checkout's owner/name from its upstream remote,
-// falling back to origin (design D6).
+// falling back to origin (design D6), then to the checkout's
+// .uf/provenance.json. A folder with no .git of its own, such as a
+// telemetry store's copy, is read from provenance only, so git never
+// answers for an enclosing repository.
 func gitRepo(checkout string) string {
+	if _, err := os.Stat(filepath.Join(checkout, ".git")); err != nil {
+		return fieldoutcomes.RepoFromProvenance(checkout)
+	}
 	for _, remote := range []string{"upstream", "origin"} {
 		out, err := exec.Command("git", "-C", checkout, "remote", "get-url", remote).Output()
 		if err == nil {
@@ -185,7 +191,7 @@ func gitRepo(checkout string) string {
 			}
 		}
 	}
-	return ""
+	return fieldoutcomes.RepoFromProvenance(checkout)
 }
 
 const issueQuery = `query($owner:String!,$name:String!,$number:Int!){

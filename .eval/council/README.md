@@ -110,5 +110,19 @@ runs it did, so merge the datasets of several machines:
 go run ./cmd/field-outcomes merge -out .uf/field/all mini2.jsonl lap1.jsonl .uf/field/dataset.jsonl
 ```
 
+Each artifact's repo comes from its checkout's `upstream` remote,
+else `origin`. A copied checkout with no `.git` of its own, as in a
+central telemetry store, names its repo in `.uf/provenance.json`
+instead: `owner_repo` (`owner/name`), else `remote_url`. The other
+fields the store's sender writes (`host`, `checkout`, `ws`,
+`collected_at`) are not read:
+
+```json
+{"host": "mini2", "checkout": "unbound-force@europa/unbound-force",
+ "owner_repo": "unbound-force/unbound-force",
+ "remote_url": "git@github.com:unbound-force/unbound-force.git",
+ "ws": "europa", "collected_at": "2026-12-25T00:00:00Z"}
+```
+
 Triage decisions in fleet runs are made by an agent, so an outcome
 says what the pipeline did, not what a person judged.

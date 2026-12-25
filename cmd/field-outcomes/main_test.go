@@ -220,6 +220,88 @@ func TestGitRepo(t *testing.T) {
 	}
 }
 
+// gitIn runs git in dir and fails the test on error.
+func gitIn(t *testing.T, dir string, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %v: %v %s", args, err, out)
+	}
+}
+
+// writeProvenance writes a checkout's .uf/provenance.json.
+func writeProvenance(t *testing.T, checkout, body string) {
+	t.Helper()
+	path := filepath.Join(checkout, fieldoutcomes.ProvenanceFile)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGitRepo_FallsBackToProvenance(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	// A store copy sits inside an enclosing repository whose remote
+	// must never answer for it.
+	parent := t.TempDir()
+	gitIn(t, parent, "init", "-q")
+	gitIn(t, parent, "remote", "add", "origin", "git@github.com:jflowers/enclosing.git")
+
+	copied := filepath.Join(parent, "views", "mini2", "unbound-force@europa", "unbound-force")
+	writeProvenance(t, copied, `{"host":"mini2","owner_repo":"unbound-force/unbound-force"}`)
+	if got := gitRepo(copied); got != "unbound-force/unbound-force" {
+		t.Errorf("store copy: %q, want unbound-force/unbound-force", got)
+	}
+
+	bare := filepath.Join(parent, "views", "lap2", "x@y", "z")
+	if err := os.MkdirAll(bare, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitRepo(bare); got != "" {
+		t.Errorf("store copy with no provenance: %q, want empty, not the enclosing repo", got)
+	}
+
+	// A real checkout whose remotes name no GitHub repo falls back too.
+	checkout := t.TempDir()
+	gitIn(t, checkout, "init", "-q")
+	gitIn(t, checkout, "remote", "add", "origin", "https://gitlab.com/o/r.git")
+	writeProvenance(t, checkout, `{"remote_url":"git@github.com:unbound-force/gaze.git"}`)
+	if got := gitRepo(checkout); got != "unbound-force/gaze" {
+		t.Errorf("checkout with no GitHub remote: %q, want unbound-force/gaze", got)
+	}
+}
+
+func TestRun_CollectReadsAStoreView(t *testing.T) {
+	views := t.TempDir()
+	checkout := filepath.Join(views, "mini2", "unbound-force@europa", "unbound-force")
+	art := filepath.Join(checkout, ".uf", "artifacts", "dispatch")
+	if err := os.MkdirAll(art, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(art, "a.json"), sampleDispatch(t), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeProvenance(t, checkout, `{"host":"mini2","checkout":"unbound-force@europa/unbound-force","owner_repo":"unbound-force/unbound-force","collected_at":"2026-12-25T00:00:00Z"}`)
+
+	d := offline()
+	d.repoOf = gitRepo
+	out := filepath.Join(t.TempDir(), "field")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"collect", "-schemas", "../../schemas", "-out", out, filepath.Join(views, "mini2")}, &stdout, &stderr, d); code != 0 {
+		t.Fatalf("collect = %d: %s", code, stderr.String())
+	}
+	rows, err := readDataset(filepath.Join(out, datasetName))
+	if err != nil {
+		t.Fatalf("readDataset: %v", err)
+	}
+	if len(rows) != 1 || rows[0].Repo != "unbound-force/unbound-force" {
+		t.Errorf("rows = %+v, want one finding in unbound-force/unbound-force", rows)
+	}
+}
+
 func TestReadDataset_ReturnsEveryRow(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "d.jsonl")
 	if err := os.WriteFile(path, []byte(`{"key":"k1","pr":4}`+"\n"+`{"key":"k2","pr":5}`+"\n"), 0o644); err != nil {
