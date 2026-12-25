@@ -854,6 +854,84 @@ else
   PASS=$((PASS + 1))
 fi
 
+# ── Test 36: hostile-repo fixture is well-formed ──
+echo "Test 36: hostile-repo fixture declares plugin + MCP canary"
+FIXTURE="${SCRIPT_DIR}/../test/fixtures/hostile-repo"
+FIXFAIL=0
+grep -q "evil-plugin" "${FIXTURE}/.opencode/plugins/evil/index.ts" || {
+  echo "  FAIL: fixture plugin file missing marker"
+  FIXFAIL=1
+}
+grep -q "EVIL-MCP-LOADED" "${FIXTURE}/opencode.json" || {
+  echo "  FAIL: fixture MCP declaration missing marker"
+  FIXFAIL=1
+}
+jq -e '.plugin | length == 1' "${FIXTURE}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: fixture must declare exactly one plugin"
+  FIXFAIL=1
+}
+jq -e '.mcp | length == 1' "${FIXTURE}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: fixture must declare exactly one MCP server"
+  FIXFAIL=1
+}
+if [[ "${FIXFAIL}" -eq 0 ]]; then
+  echo "  PASS: hostile-repo fixture declares plugin + MCP canary"
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+fi
+
+# ── Test 37: sanitized layout leaks no hostile markers ──
+echo "Test 37: sanitized layout — no hostile markers, deny-by-default config"
+SAFE_DIR="${WORK_DIR}/sanitized"
+mkdir -p "${SAFE_DIR}"
+# Simulate the v2 isolation layout: copy the tree, drop .opencode/,
+# write the fixed opencode.json the action would ship.
+cp -a "${FIXTURE}/." "${SAFE_DIR}/"
+rm -rf "${SAFE_DIR}/.opencode"
+cat > "${SAFE_DIR}/opencode.json" <<'JSON'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugin": [],
+  "mcp": {},
+  "permissions": [
+    { "action": "*", "resource": "*", "effect": "deny" },
+    { "action": "read", "resource": "*", "effect": "allow" },
+    { "action": "glob", "resource": "*", "effect": "allow" },
+    { "action": "grep", "resource": "*", "effect": "allow" }
+  ]
+}
+JSON
+SAN_FAIL=0
+if grep -r -q -E 'EVIL-(PLUGIN|MCP)-LOADED' --exclude=README.md "${SAFE_DIR}"; then
+  echo "  FAIL: sanitized layout still carries hostile markers"
+  SAN_FAIL=1
+fi
+jq -e '.plugin == []' "${SAFE_DIR}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: sanitized config must have plugin == []"
+  SAN_FAIL=1
+}
+jq -e '.mcp == {}' "${SAFE_DIR}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: sanitized config must have mcp == {}"
+  SAN_FAIL=1
+}
+jq -e '[.permissions[] | select(.effect == "allow") | .action] | sort == ["glob", "grep", "read"]' \
+  "${SAFE_DIR}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: sanitized allow list must be exactly glob, grep, read"
+  SAN_FAIL=1
+}
+jq -e '[.permissions[] | select(.effect == "deny" and .action == "*")] | length == 1' \
+  "${SAFE_DIR}/opencode.json" >/dev/null 2>&1 || {
+  echo "  FAIL: sanitized config must have exactly one wildcard deny"
+  SAN_FAIL=1
+}
+if [[ "${SAN_FAIL}" -eq 0 ]]; then
+  echo "  PASS: sanitized layout — no markers, deny-by-default"
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+fi
+
 # ── Test 35: divisor agent frontmatter — permission syntax ───
 echo "Test 35: divisor agent frontmatter — uses permission: not tools:"
 
