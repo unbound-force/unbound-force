@@ -202,6 +202,9 @@ func refreshReasons(s *CustomizationStatus, force bool) []string {
 	if s.InstructionsChanged {
 		reasons = append(reasons, "the /uf.init instructions changed")
 	}
+	if len(s.ScriptFixes) > 0 {
+		reasons = append(reasons, "shellcheck fixes are missing from "+strings.Join(s.ScriptFixes, ", "))
+	}
 	if len(s.RuleProblems) > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d rule check(s) fail", len(s.RuleProblems)))
 	}
@@ -362,7 +365,8 @@ func (o *CustomizationOptions) generateStock(ctx context.Context, dir string) er
 			return fmt.Errorf("generate stock files: %s: %w\n%s", strings.Join(cmd, " "), err, textutil.TruncateOutput(out, 20))
 		}
 	}
-	return nil
+	// Repos lint their scripts; ship them clean.
+	return fixStockScripts(dir)
 }
 
 // prepareHeadless adds what the model run needs to staging: the

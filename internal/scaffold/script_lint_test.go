@@ -1,0 +1,114 @@
+package scaffold
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const lintScriptPath = speckitScriptsDir + "setup-plan.sh"
+
+// unlintedScript has the shapes shellcheck flags in stock Speckit 1.5.1
+// scripts: SC2155 in functions and SC1091 on sourcing common.sh.
+const unlintedScript = `#!/usr/bin/env bash
+get_root() {
+    local script_dir="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local cleaned=$(clean_branch_name "$description")
+    local count=$((1 + 1))
+    local dir="${1:-$(pwd)}"
+    echo "$script_dir$cleaned$count$dir"
+}
+SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/common.sh"
+  . "$SCRIPT_DIR/lib.sh"
+`
+
+const lintedScript = `#!/usr/bin/env bash
+get_root() {
+    local script_dir
+    script_dir="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local cleaned
+    cleaned=$(clean_branch_name "$description")
+    local count=$((1 + 1))
+    local dir="${1:-$(pwd)}"
+    echo "$script_dir$cleaned$count$dir"
+}
+SCRIPT_DIR="$(CDPATH="" cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=/dev/null
+source "$SCRIPT_DIR/common.sh"
+  # shellcheck source=/dev/null
+  . "$SCRIPT_DIR/lib.sh"
+`
+
+func TestFixScriptLint_SplitsLocalsAndAddsSourceDirectives(t *testing.T) {
+	if got := string(fixScriptLint([]byte(unlintedScript))); got != lintedScript {
+		t.Errorf("fixScriptLint =\n%s\nwant\n%s", got, lintedScript)
+	}
+}
+
+func TestFixScriptLint_IsIdempotent(t *testing.T) {
+	if got := string(fixScriptLint([]byte(lintedScript))); got != lintedScript {
+		t.Errorf("second pass changed the script:\n%s", got)
+	}
+	// A directive the script already has is kept, not doubled.
+	own := "# shellcheck source=./common.sh\nsource \"$SCRIPT_DIR/common.sh\"\n"
+	if got := string(fixScriptLint([]byte(own))); got != own {
+		t.Errorf("script with its own directive changed:\n%s", got)
+	}
+}
+
+func TestIsSpeckitScript(t *testing.T) {
+	for path, want := range map[string]bool{
+		scriptPath: true,
+		speckitScriptsDir + "markdown_sections.py": false,
+		".specify/scripts/powershell/common.ps1":   false,
+		".uf/scripts/common.sh":                    false,
+	} {
+		if got := isSpeckitScript(path); got != want {
+			t.Errorf("isSpeckitScript(%q) = %v, want %v", path, got, want)
+		}
+	}
+}
+
+func TestRefreshCustomizations_InstallsLintFixedScripts(t *testing.T) {
+	f, dir := newFakeTools(t), t.TempDir()
+	f.script = unlintedScript
+	if ok, _, err := f.refresh(dir, false); err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	}
+	if got := readTree(t, dir, lintScriptPath); got != lintedScript {
+		t.Errorf("installed script =\n%s\nwant\n%s", got, lintedScript)
+	}
+	info, err := os.Stat(filepath.Join(dir, lintScriptPath))
+	if err != nil {
+		t.Fatalf("stat script: %v", err)
+	}
+	if info.Mode().Perm()&0o100 == 0 {
+		t.Errorf("script mode = %v, want executable", info.Mode())
+	}
+	s := inspect(t, dir, "1.5.1", "1.14.1")
+	if s.Lock.Files[lintScriptPath].SHA256 != sha256Hex([]byte(lintedScript)) {
+		t.Error("lock does not record the fixed script")
+	}
+	if len(s.ScriptFixes)+len(s.Edited) != 0 {
+		t.Errorf("status after refresh = %+v, want no script drift", s)
+	}
+}
+
+func TestInspectCustomizations_ScriptFixesSkipEditedAndAccepted(t *testing.T) {
+	_, dir := refreshedRepo(t)
+	writeTree(t, dir, scriptPath, unlintedScript, 0o755)
+	if s := inspect(t, dir, "", ""); len(s.ScriptFixes) != 0 || len(s.Edited) != 1 {
+		t.Errorf("edited script: ScriptFixes = %v, Edited = %v; want only Edited", s.ScriptFixes, s.Edited)
+	}
+	if err := AcceptCustomizations(dir, []string{scriptPath}); err != nil {
+		t.Fatalf("accept: %v", err)
+	}
+	if s := inspect(t, dir, "", ""); len(s.ScriptFixes) != 0 {
+		t.Errorf("accepted script: ScriptFixes = %v, want none", s.ScriptFixes)
+	}
+	if reasons := refreshReasons(inspect(t, dir, "", ""), false); strings.Join(reasons, "") != "" {
+		t.Errorf("accepted script: refresh reasons = %v, want none", reasons)
+	}
+}

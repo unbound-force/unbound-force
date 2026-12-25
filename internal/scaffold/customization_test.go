@@ -53,8 +53,10 @@ type fakeTools struct {
 	uncommitted       string // git diff output
 	// model edits staging; nil applies every rule correctly.
 	model func(dir string) error
-	calls []string
-	env   []string
+	// script, when set, is a second stock script specify writes.
+	script string
+	calls  []string
+	env    []string
 }
 
 func writeTree(t *testing.T, dir, path, content string, mode os.FileMode) {
@@ -120,6 +122,9 @@ func (f *fakeTools) exec(_ context.Context, dir string, env []string, name strin
 	}
 	if name == "specify" {
 		writeTree(f.t, dir, scriptPath, "#!/bin/sh\n# "+version+"\n", 0o755)
+		if f.script != "" {
+			writeTree(f.t, dir, lintScriptPath, f.script, 0o755)
+		}
 		writeTree(f.t, dir, ".specify/integration.json", version, 0o644)
 		writeTree(f.t, dir, ".specify/templates/plan-template.md", "stock template", 0o644)
 		writeTree(f.t, dir, ".specify/memory/constitution.md", "stock constitution", 0o644)
@@ -315,6 +320,12 @@ func TestRefreshCustomizations_Triggers(t *testing.T) {
 				l.Files[implementPath] = LockedFile{SHA256: sha256Hex([]byte("no guardrails"))}
 			})
 		}, "1 rule check(s) fail"},
+		{"script without shellcheck fixes", false, func(t *testing.T, _ *fakeTools, dir string) {
+			writeTree(t, dir, scriptPath, unlintedScript, 0o755)
+			setLock(t, dir, func(l *CustomizationLock) {
+				l.Files[scriptPath] = LockedFile{SHA256: sha256Hex([]byte(unlintedScript))}
+			})
+		}, "shellcheck fixes are missing from " + scriptPath},
 		{"forced over an edit", true, func(t *testing.T, _ *fakeTools, dir string) {
 			writeTree(t, dir, scriptPath, "edited", 0o755)
 		}, "discarding edits to " + scriptPath},
