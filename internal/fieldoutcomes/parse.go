@@ -312,6 +312,33 @@ func RepoFromRemote(url string) string {
 	return m[1]
 }
 
+// ProvenanceFile is where a telemetry store keeps a copied checkout's
+// origin, relative to the checkout (fleet telemetry proposal, section 4).
+const ProvenanceFile = ".uf/provenance.json"
+
+var ownerRepo = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+// RepoFromProvenance returns owner/name from a checkout's
+// .uf/provenance.json: its owner_repo field, else its remote_url.
+// It returns "" when the file is missing, unreadable or names no repo.
+func RepoFromProvenance(checkout string) string {
+	data, err := os.ReadFile(filepath.Join(checkout, ProvenanceFile))
+	if err != nil {
+		return ""
+	}
+	var p struct {
+		OwnerRepo string `json:"owner_repo"`
+		RemoteURL string `json:"remote_url"`
+	}
+	if json.Unmarshal(data, &p) != nil {
+		return ""
+	}
+	if r := strings.TrimSpace(p.OwnerRepo); ownerRepo.MatchString(r) {
+		return r
+	}
+	return RepoFromRemote(p.RemoteURL)
+}
+
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
 		if v != "" {

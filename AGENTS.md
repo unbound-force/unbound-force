@@ -234,8 +234,11 @@ imported externally.
   declined, open, acknowledged, untriaged, unmatched) and writes
   `.uf/field/dataset.jsonl` and `report.md` (gitignored). It keeps
   dispatch artifacts whose only schema errors are in run model
-  fields (#1713). `make eval-field-test` runs offline against
-  fixtures built from the schema samples
+  fields (#1713). A checkout's repo comes from its `upstream` or
+  `origin` remote; a folder with no `.git` of its own (a telemetry
+  store copy) is read from its `.uf/provenance.json` instead.
+  `make eval-field-test` runs offline against fixtures built from
+  the schema samples
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack

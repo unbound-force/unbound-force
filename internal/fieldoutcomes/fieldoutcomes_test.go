@@ -567,6 +567,38 @@ func TestRepoFromRemote(t *testing.T) {
 	}
 }
 
+func TestRepoFromProvenance(t *testing.T) {
+	for name, tc := range map[string]struct {
+		body string
+		want string
+	}{
+		"owner_repo":                   {`{"owner_repo":"unbound-force/gaze","remote_url":"git@github.com:o/r.git"}`, "unbound-force/gaze"},
+		"remote_url only":              {`{"remote_url":"https://github.com/unbound-force/dewey.git"}`, "unbound-force/dewey"},
+		"bad owner_repo, good remote":  {`{"owner_repo":"not a repo","remote_url":"git@github.com:o/r.git"}`, "o/r"},
+		"neither names a GitHub repo":  {`{"owner_repo":"","remote_url":"https://gitlab.com/o/r.git"}`, ""},
+		"not JSON":                     {`{`, ""},
+		"owner_repo with extra slash":  {`{"owner_repo":"a/b/c"}`, ""},
+		"owner_repo padded with space": {`{"owner_repo":" o/r\n"}`, "o/r"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, ProvenanceFile)
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(tc.body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if got := RepoFromProvenance(dir); got != tc.want {
+				t.Errorf("RepoFromProvenance = %q, want %q", got, tc.want)
+			}
+		})
+	}
+	if got := RepoFromProvenance(t.TempDir()); got != "" {
+		t.Errorf("no provenance file: %q, want empty", got)
+	}
+}
+
 func TestLoadSchemas_Missing(t *testing.T) {
 	s, err := LoadSchemas(t.TempDir())
 	if err == nil {
