@@ -45,6 +45,13 @@ Embedding drops file modes, so the manifest carries them. Setup,
 doctor and init read the pair from here; no Go constant repeats it.
 Repos that hold machine pins can compare against this file at a tag.
 
+The loader checks the whole manifest before anything is written:
+known `schema_version`, positive `revision`, plain versions, valid
+hashes, and paths that are local to the repo. It also compares every
+embedded file with its hash. Any problem is an error, and the repo
+stays as it was. Writes go through `os.Root`, which also stops a
+symlink in the repo from leading outside it.
+
 ### D2: Choosing the path
 
 | Installed tools | Default | `--strict` |
@@ -58,6 +65,14 @@ Versions must be equal, not merely compatible: stock text can change
 in a patch release. If only one tool differs, the whole set takes the
 fallback. Mixing sources would need two sets of checks and lock
 entries for a case that pins should prevent.
+
+Versions come from the tools' `--version` output through
+`ParseToolVersion`. Only the matched version is compared and printed,
+so whitespace, color codes or other text in the output have no
+effect. No match is an error, not a mismatch. Today the function
+drops a pre-release suffix, which would make `1.5.1-beta` equal to
+`1.5.1`; it has to keep the suffix for this comparison. Deciding
+which version is newer still uses the three numbers only.
 
 Before a fallback run, `uf init` prints the installed and supported
 versions and that a model run of several minutes follows.
@@ -157,6 +172,11 @@ added to the `needs` of `CI OK`.
 versions. An installed tool of another version is reported with the
 supported version, but not replaced: it may be managed by Homebrew,
 mise or the user.
+
+This trusts the npm and PyPI registries, and npm and uv, to deliver
+the published package for a version. `uf` does not check a hash of
+its own. Today's unpinned installs trust the same parties with any
+version, so pinning narrows that trust.
 
 ### D10: Doctor
 

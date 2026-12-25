@@ -1,7 +1,7 @@
 ## 1. Shipped files
 
 - [ ] 1.1 Add the manifest type, the embedded `shipped/` directory and
-  its loader (design D1)
+  its validating loader (design D1)
 - [ ] 1.2 Add `make ship-spec-files` on top of the existing staging
   and checks (design D7)
 - [ ] 1.3 Generate the files for Speckit 1.5.1 and OpenSpec 1.14.1 and
@@ -32,11 +32,13 @@
 
 - [ ] 4.1 Test every row of the tables in design D2 and D10, and that
   the shipped path never calls OpenCode
-- [ ] 4.2 Run `make check` and the Gaze thresholds from CI
-- [ ] 4.3 On copies of two real repos, confirm identical locked files
+- [ ] 4.2 Test corrupt manifests, paths outside the repo, unreadable
+  versions and each flag refused with `--strict`
+- [ ] 4.3 Run `make check` and the Gaze thresholds from CI
+- [ ] 4.4 On copies of two real repos, confirm identical locked files
   and record how long `uf init` takes
-- [ ] 4.4 On one copy, confirm the fallback with another Speckit
+- [ ] 4.5 On one copy, confirm the fallback with another Speckit
   version, and that `--strict` refuses it
-- [ ] 4.5 Update `docs/`, `CHANGELOG.md` and `AGENTS.md`, including
+- [ ] 4.6 Update `docs/`, `CHANGELOG.md` and `AGENTS.md`, including
   the upgrade steps and rollout order
-- [ ] 4.6 Confirm constitution alignment as stated in `proposal.md`
+- [ ] 4.7 Confirm constitution alignment as stated in `proposal.md`
