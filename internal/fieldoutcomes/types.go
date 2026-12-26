@@ -37,7 +37,7 @@ var Outcomes = []Outcome{
 
 // ErrRateLimited marks an IssueLookup error caused by a GitHub rate
 // limit. After one, Join makes no further lookups in that run
-// (openspec/changes/field-outcomes-lookup-failures, design D3).
+// (openspec/changes/council-field-outcomes, design D8).
 var ErrRateLimited = errors.New("rate limited")
 
 // Reviewer is one council run that raised a finding.

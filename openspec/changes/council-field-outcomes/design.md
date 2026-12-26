@@ -68,6 +68,7 @@ Each finding gets the first label that applies:
 | `fixed-later` | Filed issue closed as completed by a merged PR or a commit |
 | `closed-other` | Filed issue closed as completed with no PR or commit closer |
 | `open` | Filed issue still open |
+| `lookup-failed` | Filed issue could not be looked up (D8) |
 | `acknowledged` | Decision reply or ask with no change and no issue |
 | `untriaged` / `unmatched` | See D2 |
 
@@ -128,6 +129,48 @@ with the provider segment removed. Jay approved this on
 2026-12-23. Once #1713 is fixed, the tolerance stays for older
 artifacts.
 
+### D8: Failed issue lookups
+
+Amended 2026-12-26: the telemetry store's nightly collect on
+mini1 wrote no report because one lookup hit the GitHub GraphQL
+rate limit, which the whole agent fleet shares
+(jflowers/get-out#53), and the log said only
+`gh api graphql: exit status 1`.
+
+- **Reason kept.** `ghLookup` reads gh's stdout and stderr
+  separately. Its error names the GraphQL `errors[].message`
+  values and gh's trimmed stderr. An error of type `RATE_LIMITED`
+  or whose text says "rate limit" (primary or secondary) wraps
+  `fieldoutcomes.ErrRateLimited`, so the join tests it with
+  `errors.Is`.
+- **`lookup-failed`.** A finding whose filed issue could not be
+  looked up is `lookup-failed`, after `open` in D3, with the
+  error in `lookup_error`. It is not `acknowledged`, which would
+  claim a fate the tool never saw. Like `untriaged` and
+  `unmatched` it is shown but kept out of rate denominators, and
+  the report's "Issue lookups" section counts distinct failed
+  issues by reason, derived from the rows so `report` on a merged
+  dataset shows it too.
+- **Stop after a rate limit.** The first `ErrRateLimited` ends
+  lookups for the run: issues not yet in the cache are marked
+  "not looked up: an earlier lookup was rate limited" with no
+  call. Other errors (not found, bad repo) fail only that issue.
+  Failures are cached per issue like answers.
+- **Exit rule.** `Join` returns `LookupStats` (issues needed,
+  failed, calls made), carried in `Collect`'s `Result`. `collect`
+  writes the dataset and report first, prints "N of M issue
+  lookups failed", and exits 1 only when every needed lookup
+  failed, so a dead token is still noticed; a partial run exits
+  0 with its gaps in the report.
+- **Merge.** `Merge` still keeps the first row per key, but a
+  later row with any other outcome replaces a `lookup-failed`
+  one, so a run that reached GitHub wins.
+
+The tool does not retry or wait out a rate limit: the next
+nightly run looks again, and merge keeps its answer. Matching
+"rate limit" in prose may stop lookups early on a message that
+merely mentions it; the next run repairs that.
+
 ## Risks / Trade-offs
 
 - **Agent-made decisions.** The fleet's triage questions are
@@ -149,4 +192,5 @@ artifacts.
 
 ## Constitution Alignment
 
-See `proposal.md`: I, III and IV PASS, II N/A.
+See `proposal.md`: I, III and IV PASS, II N/A. D8 adds
+no dependency and keeps collection read-only.

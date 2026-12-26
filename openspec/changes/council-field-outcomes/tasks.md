@@ -30,16 +30,29 @@
 - [x] 3.3 Add `internal/fieldoutcomes` (90 percent scope) and
   `cmd/field-outcomes` (helper scope) to `coverage-gate.json`
 
-## 4. Verify
+## 4. Lookup failures (design D8)
 
-- [x] 4.1 Run `make check` (tests, lint, coverage gate)
-- [ ] 4.2 Run `make eval-field` on this Mac's unbound-force fleet
+- [x] 4.1 Keep gh's stderr and GraphQL `errors[].message` in
+  lookup errors and mark rate limits with `ErrRateLimited`
+- [x] 4.2 Add the `lookup-failed` outcome and `lookup_error`;
+  label failed lookups instead of stopping, stop lookups after a
+  rate limit, and return `LookupStats`
+- [x] 4.3 `collect` prints the failure count and exits 1 only
+  when every lookup failed; the report adds "Issue lookups" and
+  keeps `lookup-failed` out of rates; merge prefers looked-up rows
+- [x] 4.4 Tests with fake lookups (rate limit part way, other
+  error, all failed) and recorded gh error bodies
+
+## 5. Verify
+
+- [x] 5.1 Run `make check` (tests, lint, coverage gate)
+- [ ] 5.2 Run `make eval-field` on this Mac's unbound-force fleet
   checkouts and confirm the counts match the test of 2026-12-23
   in direction (most MEDIUM and LOW findings filed; HIGH
   findings fixed in the PR)
-- [x] 4.3 Confirm no file under any checkout's `.uf/artifacts/`
+- [x] 5.3 Confirm no file under any checkout's `.uf/artifacts/`
   changed
-- [x] 4.4 Update `.eval/council/README.md`, `AGENTS.md` (project
+- [x] 5.4 Update `.eval/council/README.md`, `AGENTS.md` (project
   structure, build commands) and `CHANGELOG.md`
-- [x] 4.5 Confirm constitution alignment: I, III and IV PASS, II
+- [x] 5.5 Confirm constitution alignment: I, III and IV PASS, II
   N/A, as stated in `proposal.md`

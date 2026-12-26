@@ -6,7 +6,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
-- field-outcomes-lookup-failures: `field-outcomes collect` no
+- council-field-outcomes: `field-outcomes collect` no
   longer stops when a GitHub issue lookup fails. The findings
   behind that issue get the new outcome `lookup-failed` with the
   error in `lookup_error`; the report counts them outside the
@@ -16,7 +16,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
   `exit status 1`. `collect` still writes its dataset and report,
   and exits 1 only when every lookup failed. `merge` prefers a
   looked-up row over a `lookup-failed` copy. (Spec:
-  openspec/changes/field-outcomes-lookup-failures)
+  openspec/changes/council-field-outcomes, design D8)
 - ship-customized-spec-files: `uf` now ships the customized Speckit
   and OpenSpec files for one supported version pair (Speckit 1.5.1,
   OpenSpec 1.14.1). With both installed, `uf init` copies them in
