@@ -3,6 +3,7 @@ package scaffold
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -1309,5 +1310,38 @@ func TestPreservePluginDevDependencies_Cases(t *testing.T) {
 	}
 	if got := preservePluginDevDependencies([]byte("{}\n"), []byte(`{"devDependencies": {"a": "1"}}`)); string(got) != "{}\n" {
 		t.Errorf("manifest without an overrides anchor must be returned unchanged, got %s", got)
+	}
+}
+
+func TestNormalizePluginActivationOptions(t *testing.T) {
+	missing := func(o *Options) []string {
+		var names []string
+		for name, isNil := range map[string]bool{
+			"LookPath": o.LookPath == nil, "ExecCmdInDir": o.ExecCmdInDir == nil,
+			"ReadFile": o.ReadFile == nil, "Stat": o.Stat == nil, "Lstat": o.Lstat == nil,
+			"WriteFile": o.WriteFile == nil, "MkdirTemp": o.MkdirTemp == nil,
+			"MkdirAll": o.MkdirAll == nil, "Rename": o.Rename == nil, "RemoveAll": o.RemoveAll == nil,
+		} {
+			if isNil {
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+
+	var empty Options
+	normalizePluginActivationOptions(&empty)
+	if got := missing(&empty); len(got) != 0 {
+		t.Errorf("still unset: %v", got)
+	}
+
+	injected := errors.New("injected")
+	custom := Options{ReadFile: func(string) ([]byte, error) { return nil, injected }}
+	normalizePluginActivationOptions(&custom)
+	if _, err := custom.ReadFile("x"); !errors.Is(err, injected) {
+		t.Errorf("ReadFile error = %v, want the caller's function kept", err)
+	}
+	if got := missing(&custom); len(got) != 0 {
+		t.Errorf("still unset next to a custom ReadFile: %v", got)
 	}
 }

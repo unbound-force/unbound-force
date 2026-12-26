@@ -6724,3 +6724,27 @@ func TestDoctorRun_ReviewMatrixGroupWired(t *testing.T) {
 			renderedAdvisories, len(wantModes))
 	}
 }
+
+func TestCheckPodmanRuntimeDarwin(t *testing.T) {
+	const list, info = "podman machine list --format {{.Name}}", "podman info"
+	noMachine := CheckResult{Name: "podman runtime", Severity: Fail, Message: "no Podman machine found",
+		InstallHint: "podman machine init && podman machine start"}
+	for name, tt := range map[string]struct {
+		machines string
+		errs     map[string]error
+		want     CheckResult
+	}{
+		"list fails":  {"", map[string]error{list: errors.New("exit status 125")}, noMachine},
+		"no machine":  {"\n", nil, noMachine},
+		"not running": {"podman-machine-default*\n", map[string]error{info: errors.New("exit status 125")}, CheckResult{Name: "podman runtime", Severity: Fail, Message: "Podman machine may not be running", InstallHint: "podman machine start"}},
+		"running":     {"podman-machine-default*\n", nil, CheckResult{Name: "podman runtime", Severity: Pass, Message: "running"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := &Options{GOOS: "darwin", ExecCmd: stubExecCmd(map[string]string{list: tt.machines, info: "host:"}, tt.errs)}
+			got := checkPodmanRuntimeDarwin(opts)
+			if got != tt.want {
+				t.Errorf("result = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
