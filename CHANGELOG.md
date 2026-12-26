@@ -6,6 +6,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- init-retry-model-run: `uf init` now retries the customization
+  model run when its checks fail, up to three attempts in all:
+  it repairs in place when the model made edits, and restarts
+  from fresh stock when it made none. When the model stops
+  before editing anything, the error now names that ("model
+  made no edits (likely stopped early)", with the finish reason
+  when detectable) instead of only listing missing customizations.
+  The model-run timeout rises from 30 to 40 minutes so the
+  retries fit. (Spec: openspec/changes/init-retry-model-run)
+  (#1750)
 - review-council-gaze-root: `/uf.review-council` Phase 1b no longer
   unconditionally skips the local Gaze report when the PR head sits
   in a `review_head_root` worktree (the normal dispatched-PR path).
