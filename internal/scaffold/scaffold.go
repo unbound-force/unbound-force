@@ -2735,6 +2735,9 @@ func initSubTools(opts *Options) []subToolResult {
 	if opts.WriteFile == nil {
 		opts.WriteFile = os.WriteFile
 	}
+	if opts.ExecCmdInDir == nil {
+		opts.ExecCmdInDir = defaultExecCmdInDir
+	}
 
 	// NOTE: .uf/config.yaml is no longer created by uf init.
 	// Users create it via `uf config init` when they need
@@ -2844,6 +2847,14 @@ func initSubTools(opts *Options) []subToolResult {
 	return results
 }
 
+// runInTarget runs a sub-tool command in opts.TargetDir. Sub-tools
+// write into their working directory (`specify init --here`,
+// `dewey init`), while uf init checks their sentinels under
+// TargetDir, so the two must never differ.
+func runInTarget(opts *Options, name string, args ...string) ([]byte, error) {
+	return opts.ExecCmdInDir(opts.TargetDir, name, args...)
+}
+
 // initDewey runs the Dewey initialization sequence: init ->
 // generateDeweySources -> index. The three steps MUST execute
 // in order (FR-002). Returns results for all steps attempted.
@@ -2854,7 +2865,7 @@ func initDewey(opts *Options, logf func(string, ...interface{})) []subToolResult
 	if _, statErr := os.Stat(deweyDir); os.IsNotExist(statErr) {
 		// First run: initialize workspace and build index.
 		logf("  Initializing Dewey workspace...\n")
-		if out, initErr := opts.ExecCmd("dewey", "init"); initErr != nil {
+		if out, initErr := runInTarget(opts, "dewey", "init"); initErr != nil {
 			return []subToolResult{{
 				name: ".uf/dewey/", action: "failed",
 				detail: fmt.Sprintf("dewey init: %s", initErr),
@@ -2871,7 +2882,7 @@ func initDewey(opts *Options, logf func(string, ...interface{})) []subToolResult
 		}
 
 		logf("  Indexing Dewey sources (without embeddings)...\n")
-		if out, idxErr := opts.ExecCmd("dewey", "index", "--no-embeddings"); idxErr != nil {
+		if out, idxErr := runInTarget(opts, "dewey", "index", "--no-embeddings"); idxErr != nil {
 			results = append(results, subToolResult{
 				name: "dewey index", action: "failed",
 				detail: fmt.Sprintf("dewey index: %s", idxErr),
@@ -2893,7 +2904,7 @@ func initDewey(opts *Options, logf func(string, ...interface{})) []subToolResult
 		}
 
 		logf("  Re-indexing Dewey sources (without embeddings)...\n")
-		if out, idxErr := opts.ExecCmd("dewey", "index", "--no-embeddings"); idxErr != nil {
+		if out, idxErr := runInTarget(opts, "dewey", "index", "--no-embeddings"); idxErr != nil {
 			results = append(results, subToolResult{
 				name: "dewey index", action: "failed",
 				detail: fmt.Sprintf("dewey index: %s", idxErr),
@@ -2940,7 +2951,7 @@ func initSimpleTool(opts *Options, tool simpleTool, logf func(string, ...interfa
 		args = append(args, tool.forceFlag)
 	}
 
-	if out, initErr := opts.ExecCmd(tool.name, args...); initErr != nil {
+	if out, initErr := runInTarget(opts, tool.name, args...); initErr != nil {
 		return &subToolResult{
 			name: tool.result, action: "failed",
 			detail: fmt.Sprintf("%s init: %s", tool.name, initErr),
@@ -3209,7 +3220,7 @@ func isDefaultSourcesConfig(data []byte) bool {
 // no remote configured, exec error) — graceful degradation per
 // Constitution Principle II (Composability First).
 func extractGitHubOrg(opts *Options) string {
-	output, err := opts.ExecCmd("git", "remote", "get-url", "origin")
+	output, err := runInTarget(opts, "git", "remote", "get-url", "origin")
 	if err != nil {
 		return ""
 	}

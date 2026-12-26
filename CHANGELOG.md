@@ -1931,6 +1931,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   scripts set by `eval`, SC2153). Repos whose locked scripts lack the
   fixes refresh on the next `uf init`; edited or accepted scripts are
   left alone.
+- subtool-init-target-dir: `uf init` runs its sub-tool commands
+  (`dewey init` and `index`, `specify`, `openspec`, `replicator` and
+  `gaze init`) and the git remote lookup for Dewey sources in the
+  target directory instead of the process working directory, so
+  they write where `uf init` checks for them. The CLI is unchanged,
+  since it targets the working directory; the init tests no longer
+  need to chdir to keep sub-tool output out of `cmd/unbound-force`.
 - init-refresh-test-isolation: `TestRunInit_RefreshErrorFailsInit`
   in `cmd/unbound-force/init_refresh_test.go` now chdirs into its temp
   dir like the other init tests, so the sub-tool inits it triggers no

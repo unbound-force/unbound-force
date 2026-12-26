@@ -30,7 +30,9 @@ package directory until each got a `t.Chdir` (#1734, #1740).
   runs in `TargetDir` while the working directory is elsewhere.
 
 Out of scope: the stealth-mode git calls in
-`scaffold_stealth.go`, which also use the working directory.
+`scaffold_stealth.go`, which also use the working directory, and
+`dewey init` appending to a tracked `.gitignore` in stealth mode
+(found while testing this change; pre-existing).
 
 ## Capabilities
 

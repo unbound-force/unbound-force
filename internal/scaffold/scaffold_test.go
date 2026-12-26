@@ -3147,11 +3147,12 @@ func TestRun_SpecifyDelegationOnFreshInit(t *testing.T) {
 	// commands, mirroring TestRun_CreatesFiles and
 	// TestRun_ConstitutionScaffolded; only specify resolves.
 	_, err := runScaffoldWithoutExternalTools(t, Options{
-		TargetDir: dir,
-		Version:   "1.0.0-test",
-		Stdout:    &buf,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Version:      "1.0.0-test",
+		Stdout:       &buf,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
@@ -9487,14 +9488,86 @@ func (r *scaffoldCmdRecorder) execCmd(name string, args ...string) ([]byte, erro
 	return []byte(""), nil
 }
 
+// execCmdInDir behaves like execCmd for commands given an explicit
+// directory. TestInitSubTools_RunsInTargetDir pins the directory.
+func (r *scaffoldCmdRecorder) execCmdInDir(_, name string, args ...string) ([]byte, error) {
+	return r.execCmd(name, args...)
+}
+
+// TestInitSubTools_RunsInTargetDir pins that every sub-tool command
+// runs in TargetDir, not the process working directory: sub-tools
+// write where they run, and uf init checks their sentinels under
+// TargetDir.
+func TestInitSubTools_RunsInTargetDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(t.TempDir())
+
+	tools := map[string]string{"dewey": "/usr/local/bin/dewey"}
+	for _, tool := range simpleTools {
+		tools[tool.name] = "/usr/local/bin/" + tool.name
+	}
+	var (
+		mu    sync.Mutex
+		ranIn = map[string]string{} // command -> directory it ran in
+	)
+	opts := &Options{
+		TargetDir: dir,
+		LookPath:  stubScaffoldLookPath(tools),
+		ExecCmd: func(name string, args ...string) ([]byte, error) {
+			t.Errorf("sub-tool command ran in the working directory: %s %v", name, args)
+			return nil, nil
+		},
+		ExecCmdInDir: func(d, name string, args ...string) ([]byte, error) {
+			key := strings.TrimSpace(name + " " + strings.Join(args, " "))
+			mu.Lock()
+			ranIn[key] = d
+			mu.Unlock()
+			// Like the real dewey, write the default sources config
+			// where it runs: the sources step reads it from TargetDir.
+			if key == "dewey init" {
+				deweyDir := filepath.Join(d, ".uf", "dewey")
+				if err := os.MkdirAll(deweyDir, 0o755); err != nil {
+					return nil, err
+				}
+				return nil, os.WriteFile(filepath.Join(deweyDir, "sources.yaml"),
+					[]byte("sources:\n  - id: disk-local\n"), 0o644)
+			}
+			if key == "git remote get-url origin" {
+				return []byte("git@github.com:unbound-force/repo.git\n"), nil
+			}
+			return nil, nil
+		},
+	}
+
+	initSubTools(opts)
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"dewey init", "dewey index --no-embeddings", "git remote get-url origin"}
+	for _, tool := range simpleTools {
+		want = append(want, strings.Join(append([]string{tool.name, "init"}, tool.args...), " "))
+	}
+	for _, cmd := range want {
+		got, ok := ranIn[cmd]
+		if !ok {
+			t.Errorf("expected %q to run, ran: %v", cmd, ranIn)
+			continue
+		}
+		if got != dir {
+			t.Errorf("%q ran in %q, want TargetDir %q", cmd, got, dir)
+		}
+	}
+}
+
 func TestInitSubTools_DeweyAvailable(t *testing.T) {
 	dir := t.TempDir()
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9539,9 +9612,10 @@ func TestInitSubTools_DeweyNotAvailable(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No dewey
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No dewey
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9574,9 +9648,10 @@ func TestInitSubTools_DeweyAlreadyInitialized(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9611,9 +9686,10 @@ func TestInitSubTools_DeweyInitFails(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9647,10 +9723,11 @@ func TestInitSubTools_DivisorOnly(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir:   dir,
-		DivisorOnly: true,
-		LookPath:    stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:     rec.execCmd,
+		TargetDir:    dir,
+		DivisorOnly:  true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9766,9 +9843,10 @@ func TestInitSubTools_DoesNotCreateConfigFile(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No dewey
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No dewey
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9820,7 +9898,7 @@ func TestGenerateDeweySources_SiblingsDetected(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			key := name
 			if len(args) > 0 {
 				key = name + " " + strings.Join(args, " ")
@@ -9916,7 +9994,7 @@ func TestGenerateDeweySources_NoSiblings(t *testing.T) {
 	// No ExecCmd stub needed — extractGitHubOrg will fail gracefully.
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("no remote")
 		},
 	}
@@ -9986,7 +10064,7 @@ func TestGenerateDeweySources_AlreadyCustomized(t *testing.T) {
 
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("should not be called")
 		},
 	}
@@ -10044,7 +10122,7 @@ func TestGenerateDeweySources_ForceOverwritesCustom(t *testing.T) {
 
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			if name == "git" {
 				return []byte("git@github.com:unbound-force/my-project.git\n"), nil
 			}
@@ -10086,7 +10164,7 @@ func TestGenerateDeweySources_ForceOverwritesCustom(t *testing.T) {
 
 func TestExtractGitHubOrg_SSH(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("git@github.com:unbound-force/repo.git\n"), nil
 		},
 	}
@@ -10099,7 +10177,7 @@ func TestExtractGitHubOrg_SSH(t *testing.T) {
 
 func TestExtractGitHubOrg_HTTPS(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("https://github.com/unbound-force/repo.git\n"), nil
 		},
 	}
@@ -10112,7 +10190,7 @@ func TestExtractGitHubOrg_HTTPS(t *testing.T) {
 
 func TestExtractGitHubOrg_NonGitHub(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("https://gitlab.com/myorg/repo.git\n"), nil
 		},
 	}
@@ -10125,7 +10203,7 @@ func TestExtractGitHubOrg_NonGitHub(t *testing.T) {
 
 func TestExtractGitHubOrg_NoRemote(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("fatal: No such remote 'origin'")
 		},
 	}
@@ -10206,9 +10284,10 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11325,10 +11404,11 @@ func TestInitSubTools_DeweyForceReindex(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11382,10 +11462,11 @@ func TestInitSubTools_DeweyExistsNoForce(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     false,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        false,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11421,9 +11502,10 @@ func TestInitSubTools_DeweySkippedByConfig(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11468,10 +11550,11 @@ func TestInitSubTools_DeweySkippedByConfig_ForceIgnored(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11505,9 +11588,10 @@ func TestInitSubTools_ReplicatorSkippedByConfig(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11549,7 +11633,8 @@ func TestInitSubTools_AllToolsSkippedByConfig(t *testing.T) {
 			"openspec":   "/usr/local/bin/openspec",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11588,7 +11673,8 @@ func TestInitSubTools_ConcurrentAllResults(t *testing.T) {
 			"openspec":   "/usr/local/bin/openspec",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11656,7 +11742,8 @@ func TestInitSubTools_ConcurrentMissingToolSkipped(t *testing.T) {
 			"dewey": "/usr/local/bin/dewey",
 			"gaze":  "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11700,7 +11787,8 @@ func TestInitSubTools_ConcurrentOneFailureNoBlock(t *testing.T) {
 			"replicator": "/usr/local/bin/replicator",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11765,7 +11853,8 @@ func TestInitSubTools_ConcurrentOpencodeJSONAfterAll(t *testing.T) {
 			"dewey":      "/usr/local/bin/dewey",
 			"replicator": "/usr/local/bin/replicator",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11827,9 +11916,10 @@ func TestInitSubTools_OpencodeJSON(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11868,9 +11958,10 @@ func TestInitSubTools_ReplicatorInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11908,9 +11999,10 @@ func TestInitSubTools_ReplicatorInitSkipsExisting(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11943,9 +12035,10 @@ func TestInitSubTools_ReplicatorInitFails(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -11981,9 +12074,10 @@ func TestInitSubTools_SpecifyInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12019,9 +12113,10 @@ func TestInitSubTools_SpecifySkipped(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12048,9 +12143,10 @@ func TestInitSubTools_SpecifyNotInstalled(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No specify
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No specify
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12071,9 +12167,10 @@ func TestInitSubTools_SpecifyFailed(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12144,9 +12241,10 @@ func TestInitSubTools_OpenSpecInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12185,9 +12283,10 @@ func TestInitSubTools_OpenSpecSkipped(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12219,9 +12318,10 @@ func TestInitSubTools_OpenSpecFailed(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12248,9 +12348,10 @@ func TestInitSubTools_GazeInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12290,9 +12391,10 @@ func TestInitSubTools_GazeSkipped(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12328,9 +12430,10 @@ func TestInitSubTools_GazeFailed(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -14944,10 +15047,11 @@ func TestInitSubTools_DeweyInitFails_ShowsError(t *testing.T) {
 
 		var buf bytes.Buffer
 		opts := &Options{
-			TargetDir: dir,
-			LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-			ExecCmd:   rec.execCmd,
-			Stdout:    &buf,
+			TargetDir:    dir,
+			LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+			ExecCmd:      rec.execCmd,
+			ExecCmdInDir: rec.execCmdInDir,
+			Stdout:       &buf,
 		}
 
 		results := initSubTools(opts)
@@ -15006,10 +15110,11 @@ func TestInitSubTools_DeweyInitFails_ShowsError(t *testing.T) {
 
 		var buf bytes.Buffer
 		opts := &Options{
-			TargetDir: dir,
-			LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-			ExecCmd:   rec.execCmd,
-			Stdout:    &buf,
+			TargetDir:    dir,
+			LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+			ExecCmd:      rec.execCmd,
+			ExecCmdInDir: rec.execCmdInDir,
+			Stdout:       &buf,
 		}
 
 		results := initSubTools(opts)
@@ -15076,9 +15181,10 @@ func TestInitSubTools_SimpleToolFails_ShowsError(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -15135,9 +15241,10 @@ func TestInitSubTools_ExitCodeOnly(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -15841,10 +15948,11 @@ func TestInitSimpleTool_SentinelExistsForceTrue(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -15880,10 +15988,11 @@ func TestInitSimpleTool_SentinelExistsNoForce(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     false,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        false,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -15922,10 +16031,11 @@ func TestInitSimpleTool_ForcePassesForceFlag(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -15965,10 +16075,11 @@ func TestInitSimpleTool_NoForceFlagDeclared(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -16029,7 +16140,8 @@ func TestInitSubTools_ForceKeepsCustomizedFrameworks(t *testing.T) {
 			"specify":  "/usr/local/bin/specify",
 			"openspec": "/usr/local/bin/openspec",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	})
 
 	actions := map[string]string{}
@@ -16063,10 +16175,11 @@ func TestInitSimpleTool_ForceReinitFails(t *testing.T) {
 		},
 	}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	// Look up the real gaze entry from the package-level simpleTools
@@ -16105,10 +16218,11 @@ func TestInitSimpleTool_NoSentinelForceTrue(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{

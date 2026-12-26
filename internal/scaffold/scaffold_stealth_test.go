@@ -86,7 +86,7 @@ func newStealthOpts(dir string, g *stealthGitFake, stdout *bytes.Buffer) Options
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 }
 
@@ -128,6 +128,23 @@ func TestEscapeExcludePattern(t *testing.T) {
 	}
 }
 
+// stealthLookPath is exec.LookPath with the sub-tools uf init
+// initializes (dewey, specify, openspec, replicator, gaze) reported
+// missing, so the stealth tests never run them: they write into
+// TargetDir (dewey appends to .gitignore), which is not what these
+// tests check. Review plugin activation still finds node and npm.
+func stealthLookPath(name string) (string, error) {
+	if name == "dewey" {
+		return "", fmt.Errorf("executable %q hidden from stealth tests", name)
+	}
+	for _, tool := range simpleTools {
+		if name == tool.name {
+			return "", fmt.Errorf("executable %q hidden from stealth tests", name)
+		}
+	}
+	return exec.LookPath(name)
+}
+
 // TestStealthInit_LeavesTrackedFilesUnmodified is task 3.1.
 func TestStealthInit_LeavesTrackedFilesUnmodified(t *testing.T) {
 	cases := []struct {
@@ -155,7 +172,7 @@ func TestStealthInit_LeavesTrackedFilesUnmodified(t *testing.T) {
 				ExecCmd:   g.exec,
 				ReadFile:  os.ReadFile,
 				WriteFile: os.WriteFile,
-				LookPath:  exec.LookPath,
+				LookPath:  stealthLookPath,
 			}
 			if _, err := Run(opts); err != nil {
 				t.Fatalf("Run() error: %v", err)
@@ -323,7 +340,7 @@ func TestNormalInit_Regression(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	if _, err := Run(opts); err != nil {
 		t.Fatalf("Run() error: %v", err)
@@ -446,7 +463,7 @@ func realStealthOpts(dir string, stdout *bytes.Buffer, extra ...func(*Options)) 
 		Stealth:   true,
 		Version:   "1.2.3-test",
 		Stdout:    stdout,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	for _, fn := range extra {
 		fn(&opts)
@@ -534,7 +551,7 @@ func TestStealthInit_RollbackOnFailure(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -612,7 +629,7 @@ func TestStealthInit_RollbackPreExistingCanonicalDir(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -679,7 +696,7 @@ func TestStealthInit_RollbackFailure_ReportsResidual(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -1033,7 +1050,7 @@ func TestNormalInit_WarnsStaleStealthExclusion(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	if _, err := Run(opts); err != nil {
 		t.Fatalf("Run() error: %v", err)
