@@ -1,6 +1,7 @@
 package scaffold
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,7 +9,8 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"regexp"
+	"path"
+	"reflect"
 	"slices"
 	"strings"
 )
@@ -57,7 +59,7 @@ func GenerateShippedFiles(opts CustomizationOptions) (SupportedTools, bool, erro
 }
 
 // newShippedManifest describes the generated files, still with the old
-// revision. An old file stays when only its timestamps differ.
+// revision. An old file stays when its content is the same.
 func newShippedManifest(old *shippedDirContent, result *stageResult) (*shippedManifest, map[string]stagedFile, error) {
 	files, err := installableFiles(result.stock, result.after)
 	if err != nil {
@@ -70,7 +72,7 @@ func newShippedManifest(old *shippedDirContent, result *stageResult) (*shippedMa
 		Files:              map[string]shippedFile{},
 	}
 	for p, f := range files {
-		if o, ok := old.files[p]; ok && sameApartFromTimes(o, f.data) {
+		if o, ok := old.files[p]; ok && sameGenerated(p, o, f.data) {
 			f.data = o
 			files[p] = f
 		}
@@ -126,7 +128,7 @@ func compareWithStock(stock, shipped map[string]stagedFile) []string {
 			if err := checkStockKept(want.data, got.data); err != nil {
 				problems = append(problems, fmt.Sprintf("%s: %v", p, err))
 			}
-		case !sameApartFromTimes(want.data, got.data):
+		case !sameGenerated(p, want.data, got.data):
 			problems = append(problems, p+": differs from the stock file")
 		case normalMode(want.mode) != got.mode:
 			problems = append(problems, fmt.Sprintf("%s: mode is %04o, stock has %04o", p, got.mode, normalMode(want.mode)))
@@ -166,12 +168,38 @@ func installableFiles(stock, after map[string]stagedFile) (map[string]stagedFile
 	return files, nil
 }
 
-// recordedTime matches the timestamps Speckit writes to its metadata.
-var recordedTime = regexp.MustCompile(`"(installed_at|updated_at)": "[^"]*"`)
+// sameGenerated reports whether two versions of a generated file hold
+// the same content. Speckit's JSON metadata records times, and lists
+// files in the order the file system returns them; neither counts.
+func sameGenerated(p string, a, b []byte) bool {
+	if bytes.Equal(a, b) {
+		return true
+	}
+	if path.Ext(p) != ".json" {
+		return false
+	}
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	return reflect.DeepEqual(withoutTimes(x), withoutTimes(y))
+}
 
-func sameApartFromTimes(a, b []byte) bool {
-	drop := func(data []byte) string { return recordedTime.ReplaceAllString(string(data), `"$1": ""`) }
-	return drop(a) == drop(b)
+// withoutTimes removes the recorded times from decoded JSON.
+func withoutTimes(v any) any {
+	switch v := v.(type) {
+	case map[string]any:
+		delete(v, "installed_at")
+		delete(v, "updated_at")
+		for _, item := range v {
+			withoutTimes(item)
+		}
+	case []any:
+		for _, item := range v {
+			withoutTimes(item)
+		}
+	}
+	return v
 }
 
 // normalMode reduces a mode to what git records, so the result does not

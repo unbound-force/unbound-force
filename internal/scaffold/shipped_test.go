@@ -533,6 +533,12 @@ func TestCheckShippedFiles(t *testing.T) {
 		if f.modelRuns() != 0 {
 			t.Errorf("%s: ran a model", name)
 		}
+		// CI has no OpenCode, and specify init insists on it otherwise.
+		if !slices.ContainsFunc(f.calls, func(c string) bool {
+			return strings.HasPrefix(c, "specify init ") && strings.Contains(c, "--ignore-agent-tools")
+		}) {
+			t.Errorf("%s: calls = %v, want specify init not to need OpenCode", name, f.calls)
+		}
 	}
 	f := supportedTools(t)
 	f.openspec = "1.15.0"
@@ -541,12 +547,21 @@ func TestCheckShippedFiles(t *testing.T) {
 	}
 }
 
-func TestSameApartFromTimes(t *testing.T) {
-	a := `{"version": "1", "installed_at": "2026-12-25", "updated_at": "x"}`
-	if !sameApartFromTimes([]byte(a), []byte(`{"version": "1", "installed_at": "2027-01-01", "updated_at": "y"}`)) {
-		t.Error("timestamps count as a difference")
-	}
-	if sameApartFromTimes([]byte(a), []byte(`{"version": "2", "installed_at": "2026-12-25", "updated_at": "x"}`)) {
-		t.Error("a version change is ignored")
+func TestSameGenerated(t *testing.T) {
+	const old = `{"files": {"a": "1", "b": "2"}, "installed_at": "x", "tools": [{"id": "s", "updated_at": "x"}]}`
+	for name, tt := range map[string]struct {
+		path, content string
+		want          bool
+	}{
+		"identical":       {"m.json", old, true},
+		"times and order": {"m.json", `{"installed_at": "y", "tools": [{"updated_at": "y", "id": "s"}], "files": {"b": "2", "a": "1"}}`, true},
+		"changed value":   {"m.json", strings.Replace(old, `"2"`, `"3"`, 1), false},
+		"missing entry":   {"m.json", strings.Replace(old, `, "b": "2"`, "", 1), false},
+		"invalid JSON":    {"m.json", "{", false},
+		"not a JSON file": {"m.md", strings.Replace(old, `"x"`, `"y"`, 1), false},
+	} {
+		if got := sameGenerated(tt.path, []byte(old), []byte(tt.content)); got != tt.want {
+			t.Errorf("%s: sameGenerated = %v, want %v", name, got, tt.want)
+		}
 	}
 }

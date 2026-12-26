@@ -441,7 +441,8 @@ func (o *CustomizationOptions) generateStock(ctx context.Context, dir string) er
 	for _, cmd := range [][]string{
 		// A repo of its own stops OpenCode looking above dir.
 		{"git", "init", "--quiet"},
-		{"specify", "init", "--here", "--integration", "opencode", "--offline", "--force"},
+		// Generating files does not need OpenCode; the model run checks for it.
+		{"specify", "init", "--here", "--integration", "opencode", "--offline", "--force", "--ignore-agent-tools"},
 		// The default profile is a per-machine setting; core is not.
 		{"openspec", "init", "--tools", "opencode", "--profile", "core"},
 	} {

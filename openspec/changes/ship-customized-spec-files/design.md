@@ -160,7 +160,7 @@ With network, in a new `ci_local.yml` job (`make check-shipped`):
 
 4. Install the pair, regenerate the stock files, and confirm that
    customized files keep all stock text and frontmatter, and that
-   other files are identical apart from `installed_at`.
+   other files are identical apart from recorded times and JSON order.
 
 No check runs a model. The job uses the existing scope gate and is
 added to the `needs` of `CI OK`.
