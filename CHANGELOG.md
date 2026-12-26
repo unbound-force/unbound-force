@@ -1922,6 +1922,10 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- script-lint-test-advisories: `fixStockScripts` tests now cover its
+  error returns (bad glob, unreadable and unwritable scripts) and the
+  skip of symlinks and directories, and `TestIsSpeckitScript` is
+  `TestIsSpeckitScript_ClassifiesPaths`. Test-only. (#1749 advisories)
 - init-speckit-shellcheck: `uf init` now writes the Speckit bash
   scripts (`.specify/scripts/bash/*.sh`) shellcheck-clean, so repos
   whose CI lints shell (MegaLinter) pass after a scaffold. After

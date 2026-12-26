@@ -58,7 +58,7 @@ func TestFixScriptLint_IsIdempotent(t *testing.T) {
 	}
 }
 
-func TestIsSpeckitScript(t *testing.T) {
+func TestIsSpeckitScript_ClassifiesPaths(t *testing.T) {
 	for path, want := range map[string]bool{
 		scriptPath: true,
 		speckitScriptsDir + "markdown_sections.py": false,
@@ -110,5 +110,68 @@ func TestInspectCustomizations_ScriptFixesSkipEditedAndAccepted(t *testing.T) {
 	}
 	if reasons := refreshReasons(inspect(t, dir, "", ""), false); strings.Join(reasons, "") != "" {
 		t.Errorf("accepted script: refresh reasons = %v, want none", reasons)
+	}
+}
+
+func TestFixStockScripts_SkipsNonRegularFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, ".uf/target.sh", unlintedScript, 0o755)
+	link := filepath.Join(dir, filepath.FromSlash(lintScriptPath))
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(dir, ".uf", "target.sh"), link); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, filepath.FromSlash(speckitScriptsDir), "dir.sh"), 0o755); err != nil {
+		t.Fatalf("mkdir dir.sh: %v", err)
+	}
+	if err := fixStockScripts(dir); err != nil {
+		t.Fatalf("fixStockScripts: %v", err)
+	}
+	if got := readTree(t, dir, ".uf/target.sh"); got != unlintedScript {
+		t.Errorf("symlink target was rewritten:\n%s", got)
+	}
+}
+
+func TestFixStockScripts_ReturnsErrors(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("file modes do not stop root")
+	}
+	tests := []struct {
+		name  string
+		setup func(t *testing.T) string
+		want  string
+	}{
+		{"bad glob pattern", func(t *testing.T) string {
+			return filepath.Join(t.TempDir(), "[")
+		}, "find Speckit scripts"},
+		{"unreadable script", func(t *testing.T) string {
+			dir := t.TempDir()
+			writeTree(t, dir, lintScriptPath, unlintedScript, 0o000)
+			return dir
+		}, "read "},
+		{"unwritable script", func(t *testing.T) string {
+			dir := t.TempDir()
+			writeTree(t, dir, lintScriptPath, unlintedScript, 0o444)
+			return dir
+		}, "write "},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := fixStockScripts(tt.setup(t))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("fixStockScripts error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestFixStockScripts_LeavesCleanScriptsUntouched(t *testing.T) {
+	dir := t.TempDir()
+	// Read-only: a write attempt would fail the call.
+	writeTree(t, dir, lintScriptPath, lintedScript, 0o444)
+	if err := fixStockScripts(dir); err != nil {
+		t.Fatalf("fixStockScripts on a clean script: %v", err)
 	}
 }
