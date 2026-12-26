@@ -74,8 +74,12 @@ func TestIsSpeckitScript_ClassifiesPaths(t *testing.T) {
 func TestRefreshCustomizations_InstallsLintFixedScripts(t *testing.T) {
 	f, dir := newFakeTools(t), t.TempDir()
 	f.script = unlintedScript
-	if ok, _, err := f.refresh(dir, false); err != nil || !ok {
-		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
+	}
+	if !ok || f.modelRuns() != 1 {
+		t.Errorf("refresh = %v after %d model run(s), want true after one", ok, f.modelRuns())
 	}
 	if got := readTree(t, dir, lintScriptPath); got != lintedScript {
 		t.Errorf("installed script =\n%s\nwant\n%s", got, lintedScript)

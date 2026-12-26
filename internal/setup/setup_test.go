@@ -1705,7 +1705,9 @@ func TestInstallOllama_LinuxFormula(t *testing.T) {
 		WriteFile:    os.WriteFile,
 	}
 
-	_ = Run(opts)
+	if err := Run(opts); err != nil {
+		t.Errorf("Run: %v\n%s", err, buf.String())
+	}
 
 	found := false
 	for _, call := range rec.calls {
@@ -1756,7 +1758,9 @@ func TestInstallOllama_DarwinCask(t *testing.T) {
 		WriteFile:    os.WriteFile,
 	}
 
-	_ = Run(opts)
+	if err := Run(opts); err != nil {
+		t.Errorf("Run: %v\n%s", err, buf.String())
+	}
 
 	found := false
 	for _, call := range rec.calls {

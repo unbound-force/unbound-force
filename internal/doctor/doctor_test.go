@@ -2232,10 +2232,8 @@ func TestDoctorRun(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
-	// Some required tools are missing (e.g., gaze), so expect
-	// failures (swarm not found causes Fail in Swarm Plugin group).
-	if err == nil {
-		t.Log("Run returned nil error (all checks passed or only warnings)")
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// Verify 9 groups in correct order.
@@ -2412,9 +2410,8 @@ func TestDoctorRun_NonGitDir(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report in non-git dir")
 	}
-	// Expect error since required tools are missing.
-	if err == nil {
-		t.Log("Run returned nil error in non-git dir")
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// All checks should still execute.
@@ -2443,9 +2440,8 @@ func TestDoctorRun_DirFlag(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
-	// Expect error since required tools are missing.
-	if err == nil {
-		t.Log("Run returned nil error with --dir flag")
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// AGENTS.md should be found in the specified dir.
@@ -4260,9 +4256,12 @@ func TestDoctorHints_NoBareUnboundReferences(t *testing.T) {
 		ReadFile:     os.ReadFile,
 	}
 
-	report, _ := Run(opts)
+	report, err := Run(opts)
 	if report == nil {
 		t.Fatal("Run returned nil report")
+	}
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// Check all InstallHint fields across all groups.
@@ -5902,9 +5901,12 @@ func TestCheckPythonTools_NotIncludedForGoProject(t *testing.T) {
 		ReadFile:     os.ReadFile,
 	}
 
-	report, _ := Run(opts)
+	report, err := Run(opts)
 	if report == nil {
 		t.Fatal("Run returned nil report")
+	}
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	for _, g := range report.Groups {
@@ -5941,9 +5943,12 @@ func TestCheckPythonTools_IncludedForPythonProject(t *testing.T) {
 		ReadFile:     os.ReadFile,
 	}
 
-	report, _ := Run(opts)
+	report, err := Run(opts)
 	if report == nil {
 		t.Fatal("Run returned nil report")
+	}
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	found := false
@@ -6646,9 +6651,10 @@ func TestDoctorRun_ReviewMatrixGroupWired(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
-	// The unscaffolded dir fails unrelated groups; only the Review
-	// Matrix group's presence and advisories are under test.
-	_ = err
+	// The unscaffolded dir also fails unrelated groups.
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
+	}
 
 	var group *CheckGroup
 	for i := range report.Groups {
