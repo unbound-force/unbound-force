@@ -195,18 +195,30 @@ one, and when files came from a model although the versions match.
 - **THEN** the `Customizations` group has a warning that shipped
   files are available
 
-### Requirement: Constitution guardrails agree with Speckit
+### Requirement: Guardrails agree with Speckit
 
-The guardrails that `/uf.init` adds to `speckit.constitution.md` MUST
-allow writing only `.specify/memory/constitution.md`. This replaces
-the wider rule of `fix-incorrect-guardrails`, which also allowed
-`.specify/templates/*-template.md`: Speckit 1.5.1 reads the
-constitution when a command runs, and its own text forbids changing
-the templates.
+Guardrails that `/uf.init` adds MUST NOT contradict the command's own
+text. `speckit.constitution.md` MUST allow writing only
+`.specify/memory/constitution.md`, which replaces the wider rule of
+`fix-incorrect-guardrails`. `speckit.analyze.md` MUST allow writing
+no file. `speckit.specify.md` MUST allow writing
+`.specify/feature.json`.
 
-#### Scenario: Shipped constitution command
+#### Scenario: Shipped guardrails
 
-- **GIVEN** the shipped `speckit.constitution.md`
-- **WHEN** its guardrails are read
-- **THEN** they allow writing only `.specify/memory/constitution.md`
-- **AND** they name no template path as writable
+- **GIVEN** the shipped Speckit commands
+- **WHEN** `uf` checks the customization rules
+- **THEN** each command has the guardrails for its own kind
+- **AND** no other command has them
+
+### Requirement: STOP HERE follows the steps
+
+The STOP HERE block MUST come after every workflow step, directly
+before `## Guardrails`, so that a command does not stop before doing
+its work.
+
+#### Scenario: STOP HERE before the steps
+
+- **GIVEN** model output with the STOP HERE block after `## Outline`
+- **WHEN** `uf` checks the customization rules
+- **THEN** the output is rejected and nothing is installed

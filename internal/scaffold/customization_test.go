@@ -794,6 +794,23 @@ func TestCustomizationRules_MatchTheInstructions(t *testing.T) {
 	}
 }
 
+func TestCheckRules_StopHereComesAfterTheSteps(t *testing.T) {
+	const stop = "**STOP HERE. Do NOT proceed to implementation.**\n\nThe steps above are the whole job. The user runs a\ncommand when they are ready to implement.\n\n"
+	const steps, guardrails = "1. First step\n\n", "## Guardrails\n"
+	for name, tt := range map[string]struct {
+		content string
+		want    bool
+	}{
+		"after the steps":  {"## Outline\n\n" + steps + stop + guardrails, false},
+		"before the steps": {"## Outline\n\n" + stop + steps + guardrails, true},
+	} {
+		problems := checkRules(map[string][]byte{planPath: []byte(tt.content)})
+		if got := slices.Contains(problems, RuleProblem{File: planPath, Rule: "STOP HERE instructions"}); got != tt.want {
+			t.Errorf("%s: reported = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
 func TestCheckStockKept_AllowsInsertionsAndIndentation(t *testing.T) {
 	stock := []byte("---\na: 1\n---\n1. One\n   detail\n\n2. Two\n")
 	for name, tt := range map[string]struct {

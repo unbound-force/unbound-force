@@ -15378,8 +15378,21 @@ func TestGuardrailTemplates_CommandSpecificContent(t *testing.T) {
 				"NEVER modify source code",
 				"FEATURE_DIR",
 				"defeats the purpose",
+				"`.specify/feature.json` (`/speckit.specify` only",
 			},
 			mustNotContain: nil, // spec-phase guardrails are the baseline
+		},
+		{
+			label: "Analysis guardrails block",
+			mustContain: []string{
+				"This command is read-only",
+				"dewey_semantic_search",
+			},
+			mustNotContain: []string{
+				"may write", // Speckit's own text says read-only
+				"FEATURE_DIR",
+				"FEATURE_SPEC",
+			},
 		},
 	}
 

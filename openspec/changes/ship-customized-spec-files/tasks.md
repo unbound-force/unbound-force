@@ -34,7 +34,9 @@
   the shipped path never calls OpenCode
 - [x] 4.2 Test corrupt manifests, paths outside the repo, unreadable
   versions and each flag refused with `--strict`
-- [ ] 4.3 Run `make check` and the Gaze thresholds from CI
+- [x] 4.3 Run `make check` and the Gaze thresholds from CI (one plugin
+  test fails on the author's Mac, as it does on `main`; it passes in
+  CI)
 - [x] 4.4 On copies of two real repos, confirm identical locked files
   and record how long `uf init` takes (gaze and website: identical,
   about 5 seconds each)

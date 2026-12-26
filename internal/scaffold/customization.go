@@ -164,7 +164,8 @@ func skillFiles(names ...string) []string {
 // against those instructions.
 func customizationRules() []customizationRule {
 	specPhase := commandFiles("speckit.specify", "speckit.clarify", "speckit.plan",
-		"speckit.tasks", "speckit.analyze", "speckit.checklist")
+		"speckit.tasks", "speckit.checklist")
+	analyze := commandFiles("speckit.analyze")
 	propose := append(commandFiles("opsx-propose"), skillFiles("openspec-propose")...)
 	apply := append(commandFiles("opsx-apply"), skillFiles("openspec-apply-change")...)
 	archive := append(commandFiles("opsx-archive"), skillFiles("openspec-archive-change")...)
@@ -174,12 +175,21 @@ func customizationRules() []customizationRule {
 		{"spec-phase guardrails", []string{
 			"never modify source code — this command updates spec artifacts only",
 			"defeats the purpose of the spec-first workflow",
+			"`.specify/feature.json` (`/speckit.specify` only",
 			"dewey_semantic_search",
 			".specify/memory/constitution.md",
 		}, specPhase, true},
 		{"STOP HERE instructions", []string{
 			"stop here. do not proceed to implementation",
-		}, specPhase, true},
+			"the steps above are the whole job",
+			// After every step, or the command stops without doing them.
+			"when they are ready to implement. ## guardrails",
+		}, slices.Concat(specPhase, analyze), true},
+		{"analysis guardrails", []string{
+			"this command is read-only. do not modify any files.",
+			"dewey_semantic_search",
+			".specify/memory/constitution.md",
+		}, analyze, true},
 		{"implementation guardrails", []string{
 			"this command writes source code",
 			"dewey_semantic_search",

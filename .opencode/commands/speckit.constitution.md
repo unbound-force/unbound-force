@@ -86,11 +86,8 @@ Do not create a new template; always operate on the existing `.specify/memory/co
 
 ## Guardrails
 
-- This command updates the project constitution and
-  propagates changes to dependent templates.
-- The ONLY files this command may write are:
-  - `.specify/memory/constitution.md`
-  - `.specify/templates/*-template.md` (consistency
-    propagation)
-- Do NOT modify source code, test files, or any files
-  outside the `.specify/` directory.
+- The ONLY file this command may write is
+  `.specify/memory/constitution.md`.
+- Do NOT modify template files, source code, test files,
+  or any other file. List those that no longer match the
+  constitution in the Sync Impact Report as pending.
