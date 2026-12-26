@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "revision": 1,
+  "revision": 2,
   "speckit_version": "1.5.1",
   "openspec_version": "1.14.1",
-  "instructions_sha256": "9e74a766704594fcccb044951568b8976498ac976f946ec6dd5459b3f420b2ca",
+  "instructions_sha256": "f92a74fd28b3874063e702e2734d74b51c6ed77559b227070e3394b1acf32ef0",
   "files": {
     ".opencode/commands/opsx-apply.md": {
       "sha256": "e0ed0ed531125c3be4aaa56bd1a44a5bdb014a5bcecf39342132cb30763487ba",
@@ -42,7 +42,7 @@
       "mode": "0644"
     },
     ".opencode/commands/speckit.constitution.md": {
-      "sha256": "6b34cf1cc83958999e8dd44f7bf573139058b24afd3478898aaec8113a785dea",
+      "sha256": "c581b0cf5777b3cdeb24d308ad5e9331fdaba1875392fc201c7417e766949b2a",
       "mode": "0644"
     },
     ".opencode/commands/speckit.converge.md": {

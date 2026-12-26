@@ -194,3 +194,19 @@ one, and when files came from a model although the versions match.
 - **WHEN** `uf doctor --format json` runs
 - **THEN** the `Customizations` group has a warning that shipped
   files are available
+
+### Requirement: Constitution guardrails agree with Speckit
+
+The guardrails that `/uf.init` adds to `speckit.constitution.md` MUST
+allow writing only `.specify/memory/constitution.md`. This replaces
+the wider rule of `fix-incorrect-guardrails`, which also allowed
+`.specify/templates/*-template.md`: Speckit 1.5.1 reads the
+constitution when a command runs, and its own text forbids changing
+the templates.
+
+#### Scenario: Shipped constitution command
+
+- **GIVEN** the shipped `speckit.constitution.md`
+- **WHEN** its guardrails are read
+- **THEN** they allow writing only `.specify/memory/constitution.md`
+- **AND** they name no template path as writable

@@ -187,7 +187,7 @@ func customizationRules() []customizationRule {
 			"/uf.review-council",
 		}, commandFiles("speckit.implement"), true},
 		{"constitution guardrails", []string{
-			"this command updates the project constitution and propagates changes",
+			"the only file this command may write is `.specify/memory/constitution.md`",
 			"dewey_semantic_search",
 			".specify/memory/constitution.md",
 		}, commandFiles("speckit.constitution"), true},

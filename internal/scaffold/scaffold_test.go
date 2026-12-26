@@ -15347,10 +15347,11 @@ func TestGuardrailTemplates_CommandSpecificContent(t *testing.T) {
 		{
 			label: "Constitution guardrails block",
 			mustContain: []string{
-				".specify/memory/",
-				".specify/templates/",
+				"ONLY file this command may write",
+				".specify/memory/constitution.md",
 			},
 			mustNotContain: []string{
+				".specify/templates/", // Speckit's own text forbids it
 				"NEVER modify source code",
 				"FEATURE_DIR",
 				"FEATURE_SPEC",
