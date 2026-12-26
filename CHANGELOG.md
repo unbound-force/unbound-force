@@ -1922,6 +1922,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- sibling-evidence-overlay-ssh: `clone-on-review` siblings now work
+  in stealth-overlay checkouts, where `.uf` is a symlink, and when git
+  rewrites GitHub HTTPS URLs to SSH through `url.<base>.insteadOf`.
+  Both setups rejected every clone, so reviews ran without sibling
+  evidence. Links that leave the project and its own overlay, and
+  origins on another host or repository, are still rejected. (Spec:
+  openspec/changes/sibling-evidence-overlay-ssh)
 - stealth-subtool-gitignore: `uf init --stealth` now leaves an
   existing untracked `.gitignore` as it was. `dewey init` appends
   its `.uf/dewey/` paths to the `.gitignore` where it runs; stealth
