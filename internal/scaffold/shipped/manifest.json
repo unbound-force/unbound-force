@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "revision": 2,
+  "revision": 3,
   "speckit_version": "1.5.1",
   "openspec_version": "1.14.1",
-  "instructions_sha256": "f92a74fd28b3874063e702e2734d74b51c6ed77559b227070e3394b1acf32ef0",
+  "instructions_sha256": "a9cfe12ccb00be35c79fb55066b1cf9ea6d07a979cfb4dbb57db6bbc493064b3",
   "files": {
     ".opencode/commands/opsx-apply.md": {
       "sha256": "e0ed0ed531125c3be4aaa56bd1a44a5bdb014a5bcecf39342132cb30763487ba",
@@ -30,15 +30,15 @@
       "mode": "0644"
     },
     ".opencode/commands/speckit.analyze.md": {
-      "sha256": "25002c8c826752134ae01f8d1626a7b4cac8f426a2f15ce91556f523fdbd2673",
+      "sha256": "126467bbf81d44f392dff69cca5b95e0068f43f2ef86f3e2ca4281910612b9f4",
       "mode": "0644"
     },
     ".opencode/commands/speckit.checklist.md": {
-      "sha256": "1189dd6e766a2ab7b4a5c690f20c3996210cd00a4136ae9ff633d11ac2db92fa",
+      "sha256": "b4284f6a91b2f29cba742933af70eafd331fc83b3727aaa93adf3f49e5786864",
       "mode": "0644"
     },
     ".opencode/commands/speckit.clarify.md": {
-      "sha256": "e0b1832188a693efb7b5ca04599a743b6803df5d1d79a596151fbb4e8498e387",
+      "sha256": "632addbcd66b1406de1100a190b5de9e10c1f3063981dc6098407cf293602e10",
       "mode": "0644"
     },
     ".opencode/commands/speckit.constitution.md": {
@@ -54,15 +54,15 @@
       "mode": "0644"
     },
     ".opencode/commands/speckit.plan.md": {
-      "sha256": "d9a51b1f0c6c44583b77024e619248bd9bc17883001f7e3c6e6ea00a4dc25275",
+      "sha256": "fcd17f61700090f32d8c541aec33ef28928d4c23edd4b71f732c2650fed15eac",
       "mode": "0644"
     },
     ".opencode/commands/speckit.specify.md": {
-      "sha256": "24092818189cd52595d2a992e6da92af6c326ec94c58eecaa0263f9b6ff6c754",
+      "sha256": "b35615adb87a2f943e4ec714dfdb242d0c4dc6b5e7458b5c925bb29604133a91",
       "mode": "0644"
     },
     ".opencode/commands/speckit.tasks.md": {
-      "sha256": "e4ccd9a2388e7f7c58f6340a8e468f37805712041b90bbfa43b58cce69fcce55",
+      "sha256": "65100ddbc68875804dd052f5aae44f0b52e1ac8154339b828a2cb3686fa01a45",
       "mode": "0644"
     },
     ".opencode/commands/speckit.taskstoissues.md": {
