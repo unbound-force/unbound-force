@@ -247,7 +247,10 @@ imported externally.
   declined, open, acknowledged, untriaged, unmatched) and writes
   `.uf/field/dataset.jsonl` and `report.md` (gitignored). It keeps
   dispatch artifacts whose only schema errors are in run model
-  fields (#1713). A checkout's repo comes from its `upstream` or
+  fields (#1713). A failed issue lookup labels that
+  issue's findings `lookup-failed` (reason in `lookup_error`)
+  instead of failing the run, and a rate limit ends lookups for
+  the run; `collect` exits 1 only when every lookup failed. A checkout's repo comes from its `upstream` or
   `origin` remote; a folder with no `.git` of its own (a telemetry
   store copy) is read from its `.uf/provenance.json` instead.
   `make eval-field-test` runs offline against fixtures built from

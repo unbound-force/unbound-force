@@ -18,8 +18,10 @@ func (t tally) total() int {
 	return n
 }
 
-// triaged counts findings that reached a triage decision.
-func (t tally) triaged() int { return t.total() - t[Untriaged] - t[Unmatched] }
+// triaged counts findings that reached a triage decision whose
+// outcome is known: a lookup-failed finding was triaged, but its
+// filed issue's fate is not.
+func (t tally) triaged() int { return t.total() - t[Untriaged] - t[Unmatched] - t[LookupFailed] }
 
 func (t tally) actedOn() int { return t[FixedInPR] + t[FixedLater] }
 
@@ -52,8 +54,9 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 		"An outcome describes what the pipeline did, not a person's judgement, " +
 		"and a finding fixed later may have been fixed by an agent working " +
 		"through filed issues.\n\n")
-	b.WriteString("Rates count triaged findings only: `untriaged` (no triage for the PR) " +
-		"and `unmatched` (triage exists, no item fits) are shown but not in the denominator.\n\n")
+	b.WriteString("Rates count triaged findings only: `untriaged` (no triage for the PR), " +
+		"`unmatched` (triage exists, no item fits) and `lookup-failed` (the filed issue " +
+		"could not be looked up) are shown but not in the denominator.\n\n")
 
 	b.WriteString("## Outcomes\n\n| Outcome | Findings |\n|---|---|\n")
 	for _, o := range Outcomes {
@@ -67,6 +70,8 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 			"triaged dispatch but match no triage item (for example, never posted inline).\n\n",
 			all[Unmatched], other, all[Unmatched]-other)
 	}
+
+	writeLookupFailures(&b, rows)
 
 	writeGroup(&b, "By reviewer", "Reviewer", rows, func(r Row) []string {
 		var out []string
@@ -176,4 +181,35 @@ func unmatchedOutsideTriagedDispatch(rows []Row) int {
 		}
 	}
 	return n
+}
+
+// writeLookupFailures writes how many distinct filed issues could not
+// be looked up, and why, when any row is LookupFailed.
+func writeLookupFailures(b *strings.Builder, rows []Row) {
+	issues := map[string]string{}
+	for _, r := range rows {
+		if r.Outcome != LookupFailed || r.Triage == nil {
+			continue
+		}
+		issues[fmt.Sprintf("%s#%d", r.Triage.IssueRepo, r.Triage.IssueNumber)] = r.LookupError
+	}
+	if len(issues) == 0 {
+		return
+	}
+	reasons := map[string]int{}
+	for _, why := range issues {
+		reasons[why]++
+	}
+	keys := make([]string, 0, len(reasons))
+	for k := range reasons {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	fmt.Fprintf(b, "## Issue lookups\n\n%d filed issues could not be looked up; "+
+		"their findings are `lookup-failed`. A later run that reaches GitHub, "+
+		"merged with this one, replaces them.\n\n| Reason | Issues |\n|---|---|\n", len(issues))
+	for _, k := range keys {
+		fmt.Fprintf(b, "| %s | %d |\n", strings.ReplaceAll(strings.Join(strings.Fields(k), " "), "|", "\\|"), reasons[k])
+	}
+	b.WriteString("\n")
 }

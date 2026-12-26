@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -180,6 +182,173 @@ func TestParseIssue(t *testing.T) {
 				t.Errorf("parseIssue = %+v, %v; want %+v", got, err, tc.want)
 			}
 		})
+	}
+}
+
+// readJSON decodes a schema sample.
+func readJSON(t *testing.T, path string) map[string]any {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+// envelope wraps a payload in an artifact envelope.
+func envelope(t *testing.T, artifactType, version, ts string, payload any) []byte {
+	t.Helper()
+	out, err := json.Marshal(map[string]any{
+		"timestamp": ts, "artifact_type": artifactType, "schema_version": version, "payload": payload,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// filedCheckout writes a checkout whose dispatch has two findings and
+// whose triage filed issues 7 and 8 from them, and returns its path.
+func filedCheckout(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	d := readJSON(t, "../../schemas/review-dispatch/samples/sample-review-dispatch.json")
+	f0 := d["findings"].([]any)[0].(map[string]any)
+	f1 := map[string]any{}
+	for k, v := range f0 {
+		f1[k] = v
+	}
+	f1["line"], f1["description"] = 60.0, "second finding"
+	d["findings"] = []any{f0, f1}
+	tr := readJSON(t, "../../schemas/feedback-triage/samples/v1.1.0/sample-feedback-triage.json")
+	base := tr["items"].([]any)[0].(map[string]any)
+	var items []any
+	for i, line := range []float64{42, 60} {
+		it := map[string]any{}
+		for k, v := range base {
+			it[k] = v
+		}
+		it["file"], it["line"], it["decision"] = f0["file"], line, "file"
+		it["filed_issue_number"], it["filed_issue_url"], it["commit_sha"] = 7.0+float64(i), nil, nil
+		items = append(items, it)
+	}
+	tr["pr_url"], tr["pr_number"], tr["items"] = "https://github.com/unbound-force/x/pull/42", 42.0, items
+	for dir, data := range map[string][]byte{
+		"dispatch":        envelope(t, "review-dispatch", "1.0.0", "2026-12-01T12:00:00Z", d),
+		"feedback-triage": envelope(t, "feedback-triage", "1.1.0", "2026-12-01T13:00:00Z", tr),
+	} {
+		p := filepath.Join(root, ".uf", "artifacts", dir)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(p, "a.json"), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return root
+}
+
+func TestRun_CollectLookupFailures(t *testing.T) {
+	cases := map[string]struct {
+		fail     func(n int) bool
+		code     int
+		stdout   string
+		stderr   string
+		outcomes string
+	}{
+		"none fail": {fail: func(int) bool { return false }, code: 0, outcomes: "| `open` | 2 |"},
+		"one fails": {
+			fail: func(n int) bool { return n == 8 }, code: 0,
+			stdout: "1 of 2 issue lookups failed (2 calls made)", outcomes: "| `lookup-failed` | 1 |",
+		},
+		"all fail": {
+			fail: func(int) bool { return true }, code: 1,
+			stdout: "2 of 2 issue lookups failed", stderr: "every issue lookup failed: look up issue unbound-force/x#",
+			outcomes: "| `lookup-failed` | 2 |",
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			d := offline()
+			d.lookup = func(repo string, n int) (fieldoutcomes.Issue, error) {
+				if tc.fail(n) {
+					return fieldoutcomes.Issue{}, fmt.Errorf("boom %d", n)
+				}
+				return fieldoutcomes.Issue{Repo: repo, Number: n, State: "OPEN"}, nil
+			}
+			out := filepath.Join(t.TempDir(), "field")
+			var stdout, stderr bytes.Buffer
+			code := run([]string{"collect", "-schemas", "../../schemas", "-out", out, filedCheckout(t)}, &stdout, &stderr, d)
+			if code != tc.code {
+				t.Errorf("code = %d, want %d (stderr %q)", code, tc.code, stderr.String())
+			}
+			if tc.stdout == "" && strings.Contains(stdout.String(), "lookups failed") || !strings.Contains(stdout.String(), tc.stdout) {
+				t.Errorf("stdout = %q, want %q", stdout.String(), tc.stdout)
+			}
+			if !strings.Contains(stderr.String(), tc.stderr) {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tc.stderr)
+			}
+			report, err := os.ReadFile(filepath.Join(out, reportName))
+			if err != nil || !strings.Contains(string(report), tc.outcomes) {
+				t.Errorf("report = %q, %v; want it written with %q", report, err, tc.outcomes)
+			}
+		})
+	}
+}
+
+func TestGhError(t *testing.T) {
+	exit := errors.New("exit status 1")
+	cases := map[string]struct {
+		body, stderr string
+		want         string
+		limited      bool
+	}{
+		"graphql rate limit": {
+			body:    `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit already exceeded for user ID 1."}]}`,
+			stderr:  "gh: API rate limit already exceeded for user ID 1.\n",
+			want:    "gh api graphql: exit status 1: API rate limit already exceeded for user ID 1.; gh: API rate limit already exceeded for user ID 1.",
+			limited: true,
+		},
+		"secondary limit on stderr only": {
+			stderr:  "HTTP 403: You have exceeded a secondary rate limit.\n(https://api.github.com/graphql)\n",
+			want:    "exit status 1: HTTP 403: You have exceeded a secondary rate limit. (https://api.github.com/graphql)",
+			limited: true,
+		},
+		"limit in message, other type": {
+			body: `{"errors":[{"type":"FORBIDDEN","message":"rate limit hit"}]}`, want: "rate limit hit", limited: true,
+		},
+		"not found": {
+			body:   `{"data":{"repository":{"issue":null}},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to an Issue with the number of 9."}]}`,
+			stderr: "gh: Could not resolve to an Issue with the number of 9.",
+			want:   "exit status 1: Could not resolve to an Issue with the number of 9.; gh: Could not",
+		},
+		"nothing said": {body: "<html>", want: "gh api graphql: exit status 1"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			err := ghError(exit, []byte(tc.body), []byte(tc.stderr))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if got := errors.Is(err, fieldoutcomes.ErrRateLimited); got != tc.limited {
+				t.Errorf("rate limited = %v, want %v", got, tc.limited)
+			}
+		})
+	}
+}
+
+func TestParseIssue_GraphQLErrors(t *testing.T) {
+	body := `{"data":{"repository":null},"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`
+	got, err := parseIssue("o/r", 3, []byte(body))
+	if err == nil || !strings.Contains(err.Error(), "issue o/r#3: API rate limit exceeded") || !errors.Is(err, fieldoutcomes.ErrRateLimited) {
+		t.Errorf("err = %v, want the GraphQL message as a rate limit", err)
+	}
+	if got != (fieldoutcomes.Issue{}) {
+		t.Errorf("issue = %+v, want none with an error", got)
 	}
 }
 

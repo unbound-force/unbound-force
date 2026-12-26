@@ -3,6 +3,7 @@ package fieldoutcomes
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -32,11 +33,17 @@ type prKey struct {
 	pr   int
 }
 
+// notLookedUp is the lookup error of issues skipped after a rate
+// limit.
+const notLookedUp = "not looked up: an earlier lookup was rate limited"
+
 // Join matches triage items to findings and labels every row. It
-// looks up each filed issue once through lookup. Rows keep their
-// order; triage records are applied oldest first, so a later
+// looks up each filed issue once through lookup. A failed lookup
+// labels that issue's rows LookupFailed instead of stopping, and
+// after a rate-limit failure no further lookups are made. Rows keep
+// their order; triage records are applied oldest first, so a later
 // triage of the same dispatch wins.
-func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, error) {
+func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, LookupStats) {
 	skips := Skips{}
 	byPR := map[prKey][]int{}
 	for i, r := range rows {
@@ -73,7 +80,13 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, error
 			rows[row].Issue = nil
 		}
 	}
-	cache := map[string]Issue{}
+	type answer struct {
+		iss Issue
+		err string
+	}
+	cache := map[string]answer{}
+	var stats LookupStats
+	limited := false
 	for i := range rows {
 		r := &rows[i]
 		if r.Triage == nil {
@@ -86,20 +99,39 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, error
 		}
 		if r.Triage.IssueNumber > 0 && !settledInPR(r.Triage) {
 			id := fmt.Sprintf("%s#%d", r.Triage.IssueRepo, r.Triage.IssueNumber)
-			iss, ok := cache[id]
+			a, ok := cache[id]
 			if !ok {
-				var err error
-				iss, err = lookup(r.Triage.IssueRepo, r.Triage.IssueNumber)
-				if err != nil {
-					return skips, fmt.Errorf("look up issue %s: %w", id, err)
+				stats.Issues++
+				if limited {
+					a.err = notLookedUp
+				} else {
+					stats.Calls++
+					iss, err := lookup(r.Triage.IssueRepo, r.Triage.IssueNumber)
+					if err != nil {
+						a.err = err.Error()
+						limited = errors.Is(err, ErrRateLimited)
+						if stats.FirstError == nil {
+							stats.FirstError = fmt.Errorf("look up issue %s: %w", id, err)
+						}
+					}
+					a.iss = iss
 				}
-				cache[id] = iss
+				if a.err != "" {
+					stats.Failed++
+				}
+				cache[id] = a
 			}
+			if a.err != "" {
+				r.Outcome = LookupFailed
+				r.LookupError = a.err
+				continue
+			}
+			iss := a.iss
 			r.Issue = &iss
 		}
 		r.Outcome = Label(r.Triage, r.Issue)
 	}
-	return skips, nil
+	return skips, stats
 }
 
 // latestDispatch returns the correlation id of the newest dispatch
@@ -187,17 +219,23 @@ func Label(t *Triage, iss *Issue) Outcome {
 }
 
 // Merge returns one row per key from the given datasets, keeping the
-// first row seen for each key, in a stable order.
+// first row seen for each key, in a stable order. A LookupFailed row
+// is replaced by a later row of the same key with any other outcome,
+// so a run that reached GitHub wins over one that did not.
 func Merge(sets ...[]Row) []Row {
-	seen := map[string]bool{}
+	at := map[string]int{}
 	var out []Row
 	for _, set := range sets {
 		for _, r := range set {
-			if seen[r.Key] {
+			i, seen := at[r.Key]
+			if !seen {
+				at[r.Key] = len(out)
+				out = append(out, r)
 				continue
 			}
-			seen[r.Key] = true
-			out = append(out, r)
+			if out[i].Outcome == LookupFailed && r.Outcome != LookupFailed {
+				out[i] = r
+			}
 		}
 	}
 	SortRows(out)

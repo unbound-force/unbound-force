@@ -35,6 +35,9 @@ type Result struct {
 	Checkouts int
 	Dispatch  int
 	Triage    int
+	// Lookups counts the issue lookups the join needed and how many
+	// failed.
+	Lookups LookupStats
 }
 
 // Collect reads every dispatch and feedback-triage artifact under the
@@ -89,11 +92,9 @@ func Collect(opts CollectOptions) (*Result, error) {
 	// two machines can hold copies of one artifact: keep one row per
 	// key before joining.
 	res.Rows = Merge(res.Rows)
-	skips, err := Join(res.Rows, triages, opts.Lookup)
-	if err != nil {
-		return nil, err
-	}
+	skips, lookups := Join(res.Rows, triages, opts.Lookup)
 	res.Skips.Add(skips)
+	res.Lookups = lookups
 	return res, nil
 }
 
