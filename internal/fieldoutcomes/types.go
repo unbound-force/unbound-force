@@ -7,7 +7,10 @@
 // issue filed from one (openspec/changes/council-field-outcomes).
 package fieldoutcomes
 
-import "time"
+import (
+	"errors"
+	"time"
+)
 
 // Outcome is the label a finding gets. Labels are applied in the
 // precedence order of Outcomes (design D3).
@@ -20,6 +23,7 @@ const (
 	FixedLater   Outcome = "fixed-later"
 	ClosedOther  Outcome = "closed-other"
 	Open         Outcome = "open"
+	LookupFailed Outcome = "lookup-failed"
 	Acknowledged Outcome = "acknowledged"
 	Untriaged    Outcome = "untriaged"
 	Unmatched    Outcome = "unmatched"
@@ -28,8 +32,13 @@ const (
 // Outcomes lists every label in precedence order.
 var Outcomes = []Outcome{
 	FixedInPR, Declined, FixedLater, ClosedOther,
-	Open, Acknowledged, Untriaged, Unmatched,
+	Open, LookupFailed, Acknowledged, Untriaged, Unmatched,
 }
+
+// ErrRateLimited marks an IssueLookup error caused by a GitHub rate
+// limit. After one, Join makes no further lookups in that run
+// (openspec/changes/field-outcomes-lookup-failures, design D3).
+var ErrRateLimited = errors.New("rate limited")
 
 // Reviewer is one council run that raised a finding.
 type Reviewer struct {
@@ -92,6 +101,22 @@ type Row struct {
 	Outcome       Outcome    `json:"outcome"`
 	Triage        *Triage    `json:"triage,omitempty"`
 	Issue         *Issue     `json:"issue,omitempty"`
+	// LookupError is why the filed issue could not be looked up,
+	// when Outcome is LookupFailed.
+	LookupError string `json:"lookup_error,omitempty"`
+}
+
+// LookupStats counts the issue lookups a Join needed.
+type LookupStats struct {
+	// Issues is the number of distinct issues that needed a lookup.
+	Issues int
+	// Failed is the number of those that could not be looked up,
+	// including those not tried after a rate limit.
+	Failed int
+	// Calls is the number of lookups made.
+	Calls int
+	// FirstError is the first lookup error, if any.
+	FirstError error
 }
 
 // Skips counts the artifacts and items left out, by reason.

@@ -101,6 +101,15 @@ func runCollect(args []string, stdout io.Writer, d deps) error {
 	}
 	fmt.Fprintf(stdout, "%d checkouts, %d dispatch and %d triage artifacts: %d findings in %s\n",
 		res.Checkouts, res.Dispatch, res.Triage, len(res.Rows), filepath.Join(*out, datasetName))
+	l := res.Lookups
+	if l.Failed == 0 {
+		return nil
+	}
+	fmt.Fprintf(stdout, "%d of %d issue lookups failed (%d calls made); their findings are %s\n",
+		l.Failed, l.Issues, l.Calls, fieldoutcomes.LookupFailed)
+	if l.Failed == l.Issues {
+		return fmt.Errorf("every issue lookup failed: %w", l.FirstError)
+	}
 	return nil
 }
 
@@ -206,13 +215,60 @@ func ghLookup(repo string, number int) (fieldoutcomes.Issue, error) {
 	if !ok {
 		return fieldoutcomes.Issue{}, fmt.Errorf("bad repo %q", repo)
 	}
-	out, err := exec.Command("gh", "api", "graphql",
+	cmd := exec.Command("gh", "api", "graphql",
 		"-f", "query="+issueQuery, "-F", "owner="+owner, "-F", "name="+name,
-		"-F", "number="+strconv.Itoa(number)).Output()
-	if err != nil {
-		return fieldoutcomes.Issue{}, fmt.Errorf("gh api graphql: %w", err)
+		"-F", "number="+strconv.Itoa(number))
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return fieldoutcomes.Issue{}, ghError(err, stdout.Bytes(), stderr.Bytes())
 	}
-	return parseIssue(repo, number, out)
+	return parseIssue(repo, number, stdout.Bytes())
+}
+
+// graphQLErrors are the errors[] of a GraphQL response.
+type graphQLErrors []struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// rateLimited reports whether GitHub's errors or gh's stderr say a
+// primary or secondary rate limit was hit.
+func rateLimited(errs graphQLErrors, stderr string) bool {
+	for _, e := range errs {
+		if e.Type == "RATE_LIMITED" || strings.Contains(strings.ToLower(e.Message), "rate limit") {
+			return true
+		}
+	}
+	return strings.Contains(strings.ToLower(stderr), "rate limit")
+}
+
+// ghError builds a failed gh call's error from the GraphQL
+// errors[].message in its body and its stderr, wrapping
+// fieldoutcomes.ErrRateLimited for a rate limit.
+func ghError(runErr error, body, stderr []byte) error {
+	var resp struct {
+		Errors graphQLErrors `json:"errors"`
+	}
+	_ = json.Unmarshal(body, &resp) // the body may be empty or not JSON
+	var msgs []string
+	for _, e := range resp.Errors {
+		if e.Message != "" {
+			msgs = append(msgs, e.Message)
+		}
+	}
+	errText := strings.Join(strings.Fields(string(stderr)), " ")
+	if errText != "" {
+		msgs = append(msgs, errText)
+	}
+	detail := runErr.Error()
+	if len(msgs) > 0 {
+		detail += ": " + strings.Join(msgs, "; ")
+	}
+	if rateLimited(resp.Errors, errText) {
+		return fmt.Errorf("gh api graphql: %s: %w", detail, fieldoutcomes.ErrRateLimited)
+	}
+	return fmt.Errorf("gh api graphql: %s", detail)
 }
 
 // parseIssue decodes the GraphQL answer to issueQuery.
@@ -235,11 +291,15 @@ func parseIssue(repo string, number int, data []byte) (fieldoutcomes.Issue, erro
 				} `json:"issue"`
 			} `json:"repository"`
 		} `json:"data"`
+		Errors graphQLErrors `json:"errors"`
 	}
 	if err := json.Unmarshal(data, &resp); err != nil {
 		return fieldoutcomes.Issue{}, fmt.Errorf("decode issue %s#%d: %w", repo, number, err)
 	}
 	is := resp.Data.Repository.Issue
+	if is == nil && len(resp.Errors) > 0 {
+		return fieldoutcomes.Issue{}, ghError(fmt.Errorf("issue %s#%d", repo, number), data, nil)
+	}
 	if is == nil {
 		return fieldoutcomes.Issue{}, fmt.Errorf("issue %s#%d not found", repo, number)
 	}

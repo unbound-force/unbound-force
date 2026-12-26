@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -296,9 +297,9 @@ func TestJoin_LabelsEveryOutcome(t *testing.T) {
 		{File: "unmerged-pr", Line: 10, Decision: "file", FiledIssueNumber: 6},
 		{File: "far", Line: 14, Decision: "accept", CommitSHA: "abc1234"},
 	}}
-	skips, err := Join(rows, []*triageRecord{tr}, lookup)
-	if err != nil {
-		t.Fatalf("Join: %v", err)
+	skips, stats := Join(rows, []*triageRecord{tr}, lookup)
+	if stats.Failed != 0 {
+		t.Fatalf("Join: %d lookups failed: %v", stats.Failed, stats.FirstError)
 	}
 	if len(skips) != 0 {
 		t.Errorf("skips = %v", skips)
@@ -337,9 +338,9 @@ func TestJoin_UsesLatestEarlierDispatchAndNearestLine(t *testing.T) {
 		{File: "a.go", Line: 12, Decision: "reject"},
 		{File: "a.go", Line: 11, Decision: "accept", CommitSHA: "abc"},
 	}}
-	skips, err := Join(rows, []*triageRecord{tr}, nil)
-	if err != nil {
-		t.Fatalf("Join: %v", err)
+	skips, stats := Join(rows, []*triageRecord{tr}, nil)
+	if stats.Failed != 0 {
+		t.Fatalf("Join: %d lookups failed: %v", stats.Failed, stats.FirstError)
 	}
 	if len(skips) != 0 {
 		t.Errorf("skips = %v, want none: the triage has an earlier dispatch", skips)
@@ -357,9 +358,9 @@ func TestJoin_LaterTriageWinsAndOrphanTriageCounted(t *testing.T) {
 	first := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "reply"}}}
 	second := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "reject"}}}
 	orphan := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(-time.Hour)}
-	skips, err := Join(rows, []*triageRecord{second, orphan, first}, nil)
-	if err != nil {
-		t.Fatalf("Join: %v", err)
+	skips, stats := Join(rows, []*triageRecord{second, orphan, first}, nil)
+	if stats.Failed != 0 {
+		t.Fatalf("Join: %d lookups failed: %v", stats.Failed, stats.FirstError)
 	}
 	if rows[0].Outcome != Declined {
 		t.Errorf("outcome = %s, want declined from the later triage", rows[0].Outcome)
@@ -369,16 +370,122 @@ func TestJoin_LaterTriageWinsAndOrphanTriageCounted(t *testing.T) {
 	}
 }
 
-func TestJoin_LookupErrorStops(t *testing.T) {
-	rows := []Row{row(1, "c", "a.go", 5, t0)}
-	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), Items: []triageItem{{File: "a.go", Line: 5, Decision: "file", FiledIssueNumber: 7}}}
+// filedRows builds n findings on PR 1 and a triage that filed issue
+// i+1 for finding i, with finding 0 and 1 both filing issue 1.
+func filedRows(n int) ([]Row, []*triageRecord) {
+	var rows []Row
+	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour)}
+	for i := 0; i < n; i++ {
+		f := string(rune('a' + i))
+		rows = append(rows, row(1, "c", f, 5, t0))
+		num := i
+		if num == 0 {
+			num = 1
+		}
+		tr.Items = append(tr.Items, triageItem{File: f, Line: 5, Decision: "file", FiledIssueNumber: num})
+	}
+	return rows, []*triageRecord{tr}
+}
+
+func TestJoin_RateLimitStopsLookups(t *testing.T) {
+	rows, triages := filedRows(4) // issues 1, 1, 2, 3
 	orphan := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(-time.Hour)}
-	skips, err := Join(rows, []*triageRecord{tr, orphan}, func(string, int) (Issue, error) { return Issue{}, errors.New("rate limited") })
-	if err == nil || !strings.Contains(err.Error(), "o/r#7") {
-		t.Errorf("err = %v, want it to name the issue", err)
+	var calls []int
+	lookup := func(repo string, n int) (Issue, error) {
+		calls = append(calls, n)
+		if n == 2 {
+			return Issue{}, fmt.Errorf("API rate limit exceeded: %w", ErrRateLimited)
+		}
+		return Issue{Repo: repo, Number: n, State: "OPEN"}, nil
+	}
+	skips, stats := Join(rows, append(triages, orphan), lookup)
+	if !slices.Equal(calls, []int{1, 2}) {
+		t.Errorf("calls = %v, want [1 2]: one per issue, none after the rate limit", calls)
+	}
+	if stats.Issues != 3 || stats.Failed != 2 || stats.Calls != 2 {
+		t.Errorf("stats = %+v, want 3 issues, 2 failed, 2 calls", stats)
+	}
+	if stats.FirstError == nil || !errors.Is(stats.FirstError, ErrRateLimited) || !strings.Contains(stats.FirstError.Error(), "o/r#2") {
+		t.Errorf("first error = %v, want the rate limit naming o/r#2", stats.FirstError)
+	}
+	want := []Outcome{Open, Open, LookupFailed, LookupFailed}
+	for i, r := range rows {
+		if r.Outcome != want[i] {
+			t.Errorf("row %d outcome = %s, want %s", i, r.Outcome, want[i])
+		}
+	}
+	if !strings.Contains(rows[2].LookupError, "rate limit exceeded") || rows[3].LookupError != notLookedUp || rows[2].Issue != nil {
+		t.Errorf("lookup errors = %q, %q (issue %+v)", rows[2].LookupError, rows[3].LookupError, rows[2].Issue)
 	}
 	if skips[SkipTriageNoDispatch] != 1 {
 		t.Errorf("skips = %v, want the orphan triage still counted", skips)
+	}
+}
+
+func TestJoin_OtherErrorKeepsLookingUp(t *testing.T) {
+	rows, triages := filedRows(4) // issues 1, 1, 2, 3
+	calls := 0
+	lookup := func(repo string, n int) (Issue, error) {
+		calls++
+		if n == 1 {
+			return Issue{}, errors.New("issue not found")
+		}
+		return Issue{Repo: repo, Number: n, State: "OPEN"}, nil
+	}
+	_, stats := Join(rows, triages, lookup)
+	if calls != 3 || stats.Issues != 3 || stats.Failed != 1 {
+		t.Errorf("calls = %d, stats = %+v; want 3 calls, 1 of 3 failed, the failure cached", calls, stats)
+	}
+	want := []Outcome{LookupFailed, LookupFailed, Open, Open}
+	for i, r := range rows {
+		if r.Outcome != want[i] {
+			t.Errorf("row %d outcome = %s, want %s", i, r.Outcome, want[i])
+		}
+	}
+	if rows[1].LookupError != "issue not found" {
+		t.Errorf("cached failure error = %q", rows[1].LookupError)
+	}
+}
+
+func TestMerge_LookedUpRowReplacesLookupFailed(t *testing.T) {
+	failed, open, later := row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0)
+	failed.Outcome, failed.LookupError = LookupFailed, "rate limited"
+	open.Outcome, later.Outcome = Open, Declined
+	got := Merge([]Row{failed}, []Row{failed}, []Row{open}, []Row{later})
+	if len(got) != 1 || got[0].Outcome != Open || got[0].LookupError != "" {
+		t.Errorf("Merge = %+v, want the first looked-up copy", got)
+	}
+}
+
+func TestWriteReport_LookupFailures(t *testing.T) {
+	failed := func(n int, why string) Row {
+		return Row{Outcome: LookupFailed, Severity: "LOW", CorrelationID: "c", LookupError: why,
+			Triage: &Triage{IssueRepo: "o/r", IssueNumber: n}}
+	}
+	rows := []Row{
+		{Outcome: Open, Severity: "LOW", CorrelationID: "c", Triage: &Triage{}},
+		failed(1, "gh api graphql: exit status 1: API rate limit | exceeded\nretry"),
+		failed(1, "gh api graphql: exit status 1: API rate limit | exceeded\nretry"),
+		failed(2, notLookedUp),
+		failed(3, notLookedUp),
+	}
+	var b bytes.Buffer
+	if err := WriteReport(&b, rows, nil); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"## Issue lookups", "3 filed issues could not be looked up",
+		"| gh api graphql: exit status 1: API rate limit \\| exceeded retry | 1 |",
+		"| " + notLookedUp + " | 2 |", "1 reached a triage decision", "| `lookup-failed` | 4 |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	if err := WriteReport(&b, rows[:1], nil); err != nil || strings.Contains(b.String(), "## Issue lookups") {
+		t.Errorf("report with no failed lookups = %q, %v", b.String(), err)
 	}
 }
 
@@ -533,11 +640,11 @@ func TestCollect_Errors(t *testing.T) {
 		Dirs: []string{root}, Schemas: loadSchemas(t), RepoOf: func(string) string { return "o/r" },
 		Lookup: func(string, int) (Issue, error) { return Issue{}, errors.New("offline") },
 	})
-	if err == nil || !strings.Contains(err.Error(), "offline") {
-		t.Errorf("err = %v, want the lookup error", err)
+	if err != nil {
+		t.Fatalf("Collect with a failing lookup: %v, want the rows kept", err)
 	}
-	if res != nil {
-		t.Errorf("result = %+v, want none when a lookup fails", res)
+	if len(res.Rows) != 1 || res.Rows[0].Outcome != LookupFailed || res.Lookups.Failed != 1 || res.Lookups.Issues != 1 {
+		t.Errorf("result = %+v, want one lookup-failed row and 1 of 1 lookups failed", res)
 	}
 }
 
