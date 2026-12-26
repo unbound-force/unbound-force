@@ -1929,6 +1929,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
   user had not committed yet. Dewey still initializes, and its
   paths stay hidden through `.git/info/exclude`. Of the sub-tools,
   only dewey writes outside the excluded scaffold paths.
+  (Spec: openspec/changes/stealth-subtool-gitignore/) (#1754)
 - script-lint-test-advisories: `fixStockScripts` tests now cover its
   error returns (bad glob, unreadable and unwritable scripts) and the
   skip of symlinks and directories, and `TestIsSpeckitScript` is
