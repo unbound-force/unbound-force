@@ -6,6 +6,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-council-gaze-root: `/uf.review-council` Phase 1b no longer
+  unconditionally skips the local Gaze report when the PR head sits
+  in a `review_head_root` worktree (the normal dispatched-PR path).
+  The command probes the installed `gaze-reporter` for
+  `--analysis-root` support and, when supported, invokes it with
+  `"--analysis-root <root> full"` so the report covers the prepared
+  PR head tree (config and baseline stay in the invocation
+  directory); reporters without the flag keep the tool-rendered
+  skip note verbatim, so older scaffolds never score the wrong
+  tree. Checkout and local reviews are unchanged. Scaffold command
+  mirror and contract tests updated. Refs #1722. (Spec:
+  openspec/changes/review-council-gaze-root)
 - council-field-outcomes: `field-outcomes collect` no
   longer stops when a GitHub issue lookup fails. The findings
   behind that issue get the new outcome `lookup-failed` with the

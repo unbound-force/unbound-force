@@ -1428,11 +1428,94 @@ func TestCommandContracts_ReviewCouncilHeadRoot(t *testing.T) {
 		{name: "prepare for pr input only", all: []string{"#### phase 1 head root (pr input only)", "when the resolved input context is `kind: pr`", "`{action: \"prepare\", pr_number: <pr_number>, base_sha: <base_sha>, head_sha: <head_sha>}`", "local and uncommitted input skips this block"}},
 		{name: "every code takes the mandatory fail path", all: append([]string{"do not run local gates anywhere", "phase 1a stays mandatory, so every code takes the phase 1a fail path", "even though no pre-flight verdict exists", "dispatch no reviewer children", "or the phase 1 head root prepare returned `status: \"error\"`", "`review_head_root_error`: an unexpected tool error", "preceded for pr input by the phase 1 head root block"}, reviewHeadRootCodes...)},
 		{name: "whole prepare result threaded into phase 1a", all: []string{"passing the whole prepare result", "when the phase 1 head root block prepared it", "the pr's `base_sha` in pr mode, else the default branch"}},
-		{name: "gaze gated on checkout", all: []string{"whose prepare result carries a `gaze_skip_note` (method `worktree`)", "gaze skipped: the pr head is in a temporary worktree and gaze-reporter has no root argument"}},
 		{name: "release once, non-fatal", all: []string{"`{action: \"release\", root: <root>}`", "or on any stop after a successful prepare", "a release failure is a warning in the final report and never changes the verdict"}},
 	}
 	assertCommandCopies(t, "uf.review-council.md", true, clauses)
 	assertGatePathHasNoCheckout(t, "uf.review-council.md", "#### phase 1 head root", "#### phase 1c")
+}
+
+// TestCommandContracts_ReviewCouncilGazeRoot pins the Phase 1b
+// forward-or-fallback Gaze contract (openspec change
+// review-council-gaze-root, issue #1722 Part 2): when
+// review_head_root prepares the PR head in a worktree, Phase 1b
+// probes the installed gaze-reporter for --analysis-root
+// support, forwards the prepared root on the supported branch
+// (RCGR-FR-001) with config and baseline kept in the invocation
+// directory (RCGR-FR-003), and falls back to the tool-rendered
+// gaze_skip_note verbatim on the unsupported branch (RCGR-FR-002,
+// DE-003); the checkout/local path keeps the prompt `full` with
+// no root (RCGR-FR-001 checkout scenario). The pre-change command
+// skipped Gaze unconditionally whenever the note was present; the
+// count pin bounds the Task prompt to its two spellings (the
+// supported-branch bullet and step b), and the absence pins keep
+// that retired unconditional-skip prose from returning. The two
+// gaze fragments formerly pinned by ReviewCouncilHeadRoot's "gaze
+// gated on checkout" clause live here now — that clause name
+// described the retired behavior. Byte-identity between the
+// canonical command and its scaffold mirror is
+// TestEmbeddedAssets_MatchSource's job, so every check runs
+// against both copies.
+func TestCommandContracts_ReviewCouncilGazeRoot(t *testing.T) {
+	clauses := []commandClause{
+		{name: "forward-or-fallback on worktree heads", all: []string{
+			"whose prepare result carries a `gaze_skip_note` (method `worktree`)",
+			"either forward the worktree root to gaze or fall back to the skip note",
+		}},
+		{name: "reporter capability probe", all: []string{
+			"probe the installed `gaze-reporter` for `--analysis-root` support",
+			"read `.opencode/agents/gaze-reporter.md` with the read tool and check for the literal `--analysis-root` in its \"analysis root\" section",
+			"if the string is present, `gaze-reporter` supports the flag; if absent, it does not (older scaffolded installs)",
+		}},
+		{name: "supported reporter forwards the root (RCGR-FR-001)", all: []string{
+			"**supported — forward the root**",
+			"with prompt `\"--analysis-root <root> full\"` where `<root>` is the prepare `root` (the pr head tree)",
+			"the report covers the tree at `<root>` (the prepared `head_sha`), not the agent's checkout",
+			"pass `<root>` as a discrete task prompt argument, never shell-interpolated",
+		}},
+		{name: "config and baseline stay in the invocation directory (RCGR-FR-003)", all: []string{
+			"while config and baseline stay in the invocation directory",
+		}},
+		{name: "unsupported reporter falls back to the skip note (RCGR-FR-002)", all: []string{
+			"**unsupported — fallback**",
+			"skip this phase with the tool-rendered `gaze_skip_note` verbatim (de-003)",
+			"gaze skipped: the pr head is in a temporary worktree and gaze-reporter has no root argument",
+			"no gaze runs on either the worktree or the agent checkout",
+		}},
+		{name: "checkout path keeps full with no root (RCGR-FR-001 checkout scenario)", all: []string{
+			"with `method: checkout` (or local/uncommitted input), `gaze_skip_note` is null; keep the checkout path as `full` with no `--analysis-root` argument",
+			"or `\"full\"` on the checkout/local path with no root",
+		}},
+		{name: "gaze unavailable informational skip (RCGR-FR-001 no-gaze scenario)", all: []string{
+			"gaze not installed -- skipping quality",
+			"proceed to step 2 without gaze data",
+		}},
+	}
+	assertCommandCopies(t, "uf.review-council.md", true, clauses)
+
+	// Count pin: the worktree Task prompt lands at exactly its two
+	// sites — the supported-branch bullet and step b — so a third
+	// spelling (duplicated routing prose) or a lost one (silent
+	// deletion) fails the count, not just presence.
+	for _, copy := range loadCommandCopies(t, "uf.review-council.md", true) {
+		if got := strings.Count(normalizeCommandText(copy.text), normalizeCommandText("`\"--analysis-root <root> full\"`")); got != 2 {
+			t.Errorf("%s: worktree Task prompt occurs %d times, want exactly 2 (the supported-branch bullet and step b)", copy.name, got)
+		}
+	}
+
+	// Absence pins: Phase 1b's pre-change unconditional skip. The
+	// retired sentences cannot substring-match their replacements
+	// after normalizeCommandText, so their presence is a revert.
+	for _, copy := range loadCommandCopies(t, "uf.review-council.md", true) {
+		normalized := normalizeCommandText(copy.text)
+		for _, forbidden := range []string{
+			"skip this phase with that rendered note verbatim",
+			"`method: \"checkout\"` (or local input), `gaze_skip_note` is null; continue below",
+		} {
+			if strings.Contains(normalized, normalizeCommandText(forbidden)) {
+				t.Errorf("%s: retired unconditional worktree-skip prose must not return: %q", copy.name, forbidden)
+			}
+		}
+	}
 }
 
 func TestPreflightSkill_ReviewHeadRootThreading(t *testing.T) {
