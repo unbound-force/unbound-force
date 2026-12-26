@@ -99,3 +99,62 @@ func TestRunInit_Accept(t *testing.T) {
 		t.Errorf("accept also scaffolded files (stat error %v)", err)
 	}
 }
+
+func TestRunInit_StrictRefusesOtherModes(t *testing.T) {
+	for flag, p := range map[string]initParams{
+		"--accept":    {accept: []string{"x"}},
+		"--divisor":   {divisorOnly: true},
+		"--overrides": {overridesOnly: true},
+		"--stealth":   {stealth: true},
+		"--check":     {check: true},
+	} {
+		p.strict, p.targetDir, p.stdout = true, t.TempDir(), &bytes.Buffer{}
+		err := runInit(p)
+		if err == nil || err.Error() != "--strict cannot be combined with "+flag {
+			t.Errorf("%s: error = %v, want both flags named", flag, err)
+		}
+		if entries, _ := os.ReadDir(p.targetDir); len(entries) != 0 {
+			t.Errorf("%s: wrote %v", flag, entries)
+		}
+	}
+}
+
+func TestRunInit_StrictChecksToolsBeforeScaffolding(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	unsupported := errors.New("unsupported")
+	refreshed := false
+	p := initParams{
+		targetDir: dir, stdout: &bytes.Buffer{}, strict: true,
+		checkTools: func(o scaffold.CustomizationOptions) error {
+			if o.TargetDir != dir {
+				t.Errorf("checked %q, want %q", o.TargetDir, dir)
+			}
+			return unsupported
+		},
+		refresh: func(o scaffold.CustomizationOptions) (bool, error) {
+			refreshed = true
+			if !o.Strict {
+				t.Error("refresh does not know about --strict")
+			}
+			return false, nil
+		},
+	}
+	if err := runInit(p); !errors.Is(err, unsupported) || exitCode(err) != 1 {
+		t.Errorf("runInit() = %v, want the version error", err)
+	}
+	if entries, _ := os.ReadDir(dir); refreshed || len(entries) != 0 {
+		t.Errorf("refreshed = %v, wrote %v; want no change", refreshed, entries)
+	}
+
+	p.checkTools = func(scaffold.CustomizationOptions) error { return nil }
+	if err := runInit(p); err != nil || !refreshed {
+		t.Errorf("supported versions: runInit() = %v, refreshed = %v; want nil, true", err, refreshed)
+	}
+}
+
+func TestInitCmd_HasStrictFlag(t *testing.T) {
+	if f := newInitCmd().Flags().Lookup("strict"); f == nil || f.DefValue != "false" {
+		t.Errorf("strict flag = %+v, want a flag that is off by default", f)
+	}
+}

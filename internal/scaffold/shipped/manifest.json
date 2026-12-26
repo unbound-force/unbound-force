@@ -1,0 +1,173 @@
+{
+  "schema_version": 1,
+  "revision": 1,
+  "speckit_version": "1.5.1",
+  "openspec_version": "1.14.1",
+  "instructions_sha256": "9e74a766704594fcccb044951568b8976498ac976f946ec6dd5459b3f420b2ca",
+  "files": {
+    ".opencode/commands/opsx-apply.md": {
+      "sha256": "e0ed0ed531125c3be4aaa56bd1a44a5bdb014a5bcecf39342132cb30763487ba",
+      "mode": "0644"
+    },
+    ".opencode/commands/opsx-archive.md": {
+      "sha256": "db110e8fa93951cfc5ba5793c0e721f4abe71e5b68d642fa19a8f9b83bdcf8a1",
+      "mode": "0644"
+    },
+    ".opencode/commands/opsx-explore.md": {
+      "sha256": "321a868ec5ea2a95e6e2e4bd05471b54a93f12ea2c695d3c4493fdf47162cb48",
+      "mode": "0644"
+    },
+    ".opencode/commands/opsx-propose.md": {
+      "sha256": "2f89d7cf416f4be7f065a6ccc293f52ca65d308a8100f85012438b8331b66be3",
+      "mode": "0644"
+    },
+    ".opencode/commands/opsx-sync.md": {
+      "sha256": "a6b4f638626f3ef1b52ce493ebce80a91b162f9e5d517a5dc2ac658c208e140c",
+      "mode": "0644"
+    },
+    ".opencode/commands/opsx-update.md": {
+      "sha256": "ab2fedf26c38659888339709d1b9514c7f8b06409afd40718a9fc3ff3f630fd4",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.analyze.md": {
+      "sha256": "25002c8c826752134ae01f8d1626a7b4cac8f426a2f15ce91556f523fdbd2673",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.checklist.md": {
+      "sha256": "1189dd6e766a2ab7b4a5c690f20c3996210cd00a4136ae9ff633d11ac2db92fa",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.clarify.md": {
+      "sha256": "e0b1832188a693efb7b5ca04599a743b6803df5d1d79a596151fbb4e8498e387",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.constitution.md": {
+      "sha256": "6b34cf1cc83958999e8dd44f7bf573139058b24afd3478898aaec8113a785dea",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.converge.md": {
+      "sha256": "3cb55244c9dc5b9bf52ee3127ba177c52cabd5e5e5197e1312497b3eaeb8b9a4",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.implement.md": {
+      "sha256": "8d1e5294c2f8743bc317a7ffbc7d00afabc5066acfcb2151cea97a918d43daa5",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.plan.md": {
+      "sha256": "d9a51b1f0c6c44583b77024e619248bd9bc17883001f7e3c6e6ea00a4dc25275",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.specify.md": {
+      "sha256": "24092818189cd52595d2a992e6da92af6c326ec94c58eecaa0263f9b6ff6c754",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.tasks.md": {
+      "sha256": "e4ccd9a2388e7f7c58f6340a8e468f37805712041b90bbfa43b58cce69fcce55",
+      "mode": "0644"
+    },
+    ".opencode/commands/speckit.taskstoissues.md": {
+      "sha256": "09c72d5ac98dbe7d9a9a70bfe4bc1ee3f48a0f202a992a63a0954c33634ec485",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-apply-change/SKILL.md": {
+      "sha256": "48f368fe54e4de5b477d372e45078bc80d777ca3a69b07e1389f520f5388a9f5",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-archive-change/SKILL.md": {
+      "sha256": "fd0bc02e7b1a3cf87c1f0f9f7234de234c193c9e4682ec60558185be3d3a29ec",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-explore/SKILL.md": {
+      "sha256": "8089af87a7159ec98b5ad84261792a9ba0052ba81dabe6766c2e036c3449cdf0",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-propose/SKILL.md": {
+      "sha256": "c8af5cf9f61d20b9d81ea666a1c23375fe7515b433f99f0a3d607f9d57ef8f82",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-sync-specs/SKILL.md": {
+      "sha256": "3b3cfd2a4a4953ab09331c27033a38de20ff0f80b1d5fa0671b89488977d5609",
+      "mode": "0644"
+    },
+    ".opencode/skills/openspec-update-change/SKILL.md": {
+      "sha256": "9dc07661d5e13660b903866b3c804f783dd22f54475a486aec71a99998246724",
+      "mode": "0644"
+    },
+    ".specify/.gitignore": {
+      "sha256": "0a61c5378b0bb2e0f85babff99c8b166f2170a2c12378cd17d929aa19296ec88",
+      "mode": "0644"
+    },
+    ".specify/init-options.json": {
+      "sha256": "b1e3e6c1c4920221ec55ab2f37078efc02283a1621b88cd7e36ed2841d71c762",
+      "mode": "0644"
+    },
+    ".specify/integration.json": {
+      "sha256": "b196fa7717eca1d56ad52308fd362fc65c92596c95c51f99a55b16deb03f668d",
+      "mode": "0644"
+    },
+    ".specify/integrations/opencode.manifest.json": {
+      "sha256": "e11b0b96b0c36c25677943b5145650432024aa5b4c61bf687fea3edc540ba2e3",
+      "mode": "0644"
+    },
+    ".specify/integrations/speckit.manifest.json": {
+      "sha256": "5471ec5c8293da0cbfdce1952398b74cacd7e456e3d5b3b94ca68332a5744381",
+      "mode": "0644"
+    },
+    ".specify/scripts/bash/check-prerequisites.sh": {
+      "sha256": "cae418a6e20e8e8ca73c9b0a7432fdde7e3678ae7fc85ef7ddf88f9f054be113",
+      "mode": "0755"
+    },
+    ".specify/scripts/bash/common.sh": {
+      "sha256": "20f28682373c8db1e97e0b11671d7e8dbff2869bc766df36ef1fd185e361efeb",
+      "mode": "0755"
+    },
+    ".specify/scripts/bash/create-new-feature.sh": {
+      "sha256": "dc98e76f992ac5b4c25cbf5972d5b7ff479277530c4ea085a602b8768f4b16ee",
+      "mode": "0755"
+    },
+    ".specify/scripts/bash/markdown_sections.py": {
+      "sha256": "b41b20010768e571ac007ecf6674be1df03f859a01e115ef8860dcf6932a4703",
+      "mode": "0644"
+    },
+    ".specify/scripts/bash/resolve-template.sh": {
+      "sha256": "f377b3a91d7ce70996e87389ceaed12a7338eb5830c00ef53919ba5b771dd570",
+      "mode": "0755"
+    },
+    ".specify/scripts/bash/setup-plan.sh": {
+      "sha256": "30781d5ae1fabbba9ae2c066cc06e71652bd98222c48019cc272bc0356e0c392",
+      "mode": "0755"
+    },
+    ".specify/scripts/bash/setup-tasks.sh": {
+      "sha256": "608ba35bc5f45841ac50289ef680fd6c1cbc71c2a4dcaf3794d69102a847a498",
+      "mode": "0755"
+    },
+    ".specify/templates/checklist-template.md": {
+      "sha256": "3f4124a13ffbc0c2d8e979d9a08248f29ce53cc6c324a8303a6ae0d231b78836",
+      "mode": "0644"
+    },
+    ".specify/templates/constitution-template.md": {
+      "sha256": "ce7549540fa45543cca797a150201d868e64495fdff39dc38246fb17bd4024b3",
+      "mode": "0644"
+    },
+    ".specify/templates/plan-template.md": {
+      "sha256": "be9514a65485395929e96be3e8ed3888da931d53ad181ec8996d830394c37452",
+      "mode": "0644"
+    },
+    ".specify/templates/spec-template.md": {
+      "sha256": "3945437fc35cd30a5b2bf7beea680337c3516826d3efa5a6b92c4a7eca1ba28e",
+      "mode": "0644"
+    },
+    ".specify/templates/tasks-template.md": {
+      "sha256": "c731575d8099b3f871861186fbd1a592b51b2ba57fb99e1a0dab439ff6d5608f",
+      "mode": "0644"
+    },
+    ".specify/workflows/speckit/workflow.yml": {
+      "sha256": "dc0409237d62f267b2d496022cbafadb1fcebe2c1335127fead51dbcd5acbd84",
+      "mode": "0644"
+    },
+    ".specify/workflows/workflow-registry.json": {
+      "sha256": "6c73cac741083a358ef43509929c653f4be0a61b810843fc785d3c24d5a17803",
+      "mode": "0644"
+    }
+  }
+}

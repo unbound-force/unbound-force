@@ -6,6 +6,20 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- ship-customized-spec-files: `uf` now ships the customized Speckit
+  and OpenSpec files for one supported version pair (Speckit 1.5.1,
+  OpenSpec 1.14.1). With both installed, `uf init` copies them in
+  seconds, without OpenCode or a model, and every repo gets identical
+  files. Other versions still use the model run, and `uf init` prints
+  the installed and supported versions first. `uf init --strict` exits
+  1 before changing any file when the versions differ or a tool is
+  missing. `uf setup` installs the supported versions instead of the
+  latest and reports others without replacing them. `uf doctor` warns
+  about unsupported versions and outdated files. Repos whose files came
+  from a model run get one more refresh. Upgrade `uf` before moving
+  machine pins for the two tools. `make ship-spec-files` regenerates
+  the files and `make check-shipped` compares them with the stock ones
+  in CI. (Spec: openspec/changes/ship-customized-spec-files)
 - field-outcomes-provenance: `field-outcomes collect` reads a
   checkout's repo from `.uf/provenance.json` (`owner_repo`, else
   `remote_url`) when the checkout has no `.git` of its own or its

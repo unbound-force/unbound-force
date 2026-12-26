@@ -55,6 +55,10 @@ make eval-scenarios
 make eval-field FIELD_DIRS="<checkouts or folders holding them>"
 make eval-field-test   # offline tests of that tool
 
+# Shipped Speckit and OpenSpec files
+make ship-spec-files   # regenerate them (needs OpenCode and a model)
+make check-shipped     # compare with the stock files (no model)
+
 # Lint (vet + golangci-lint)
 make lint
 # or: go vet ./... && golangci-lint run
@@ -69,7 +73,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 | Workflow | File | Purpose |
 |---|---|---|
-| Local CI | `ci_local.yml` | Build, test, coverage ratchets, pipeline tests, gaze AI report (push to main) |
+| Local CI | `ci_local.yml` | Build, test, coverage ratchets, pipeline tests, shipped spec files against stock, gaze AI report (push to main) |
 | CI Checks | `ci_checks.yml` | MegaLinter + commitlint |
 | Security | `ci_security.yml` | OSV-Scanner, Trivy, Scorecards |
 | Dependencies | `ci_dependencies.yml` | Dependency review (org-infra), every PR |
@@ -123,6 +127,7 @@ unbound-force/
 ├── cmd/unbound-force/                # Cobra CLI entry point
 ├── cmd/coverage-gate/                # Scope-based Go coverage gate CLI
 ├── cmd/field-outcomes/               # Council finding outcomes from fleet artifacts
+├── cmd/spec-files/                   # Generate and check the shipped Speckit/OpenSpec files
 ├── internal/
 │   ├── artifacts/                    # Artifact envelope I/O
 │   ├── config/                       # Unified config loading
@@ -133,7 +138,7 @@ unbound-force/
 │   ├── gateway/                      # LLM reverse proxy (Vertex/Bedrock/Anthropic)
 │   ├── homebrew/                     # Homebrew Cask release-publishing helpers
 │   ├── sandbox/                      # Containerized sessions (Podman/DevPod)
-│   ├── scaffold/                     # Core scaffold engine (embed.FS)
+│   ├── scaffold/                     # Core scaffold engine (embed.FS); shipped/ holds generated files
 │   ├── schemas/                      # JSON Schema generation/validation
 │   ├── setup/                        # Automated tool installation
 │   └── textutil/                     # Shared text formatting helpers
@@ -194,8 +199,16 @@ imported externally.
 - **Customization rules**: `customizationRules` in
   `internal/scaffold/customization.go` restates what `/uf.init` adds
   to the Speckit and OpenSpec files. Change both together; a test
-  checks each phrase against the prompt. Any edit to `uf.init.md`
-  triggers one model run per repo at its next `uf init`
+  checks each phrase against the prompt
+- **Shipped spec files**: `internal/scaffold/shipped/` holds the
+  customized Speckit and OpenSpec files for one version of each tool,
+  and `manifest.json` there is the only place that states the
+  versions. Never edit these files by hand. After any edit to
+  `uf.init.md`, or to support new versions, install the two tools at
+  the wanted versions, run `make ship-spec-files`, review the diff
+  and commit it in the same PR; tests fail otherwise. Release `uf`
+  before moving machine pins of the tools, because on other versions
+  each repo's `uf init` needs a model run
 - **Policy mirrors**: `.uf/preflight.yaml`, `.uf/review-matrix.yaml`, and `.uf/reviewer-capabilities.yaml` are project-owned and intentionally diverge from embedded assets (review-matrix divergence supports external tools integrating with the review matrix); compensating tests pin their shape (`projectOwnedPolicyMirrors` in scaffold_test.go, the repo-local persona enrollment lock in reviewer_capabilities_test.go, v3 schema validity for `.uf/review-matrix.yaml` in internal/schemas/ci_test.go)
 - **Command evals**: `.eval/fixtures/<name>/` holds a `task.yaml`
   (command, timeout), `setup.sh`, `assertions.yaml` (deterministic

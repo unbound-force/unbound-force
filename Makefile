@@ -45,6 +45,15 @@ plugin-test: ## run TypeScript plugin unit, integration, smoke, and coverage che
 lint-instructions: ## static checks on agent/command/skill/pack prose (add --strict to fail on warnings)
 	.uf/scripts/instruction-lint $(ARGS)
 
+##@ Shipped Speckit and OpenSpec files
+
+.PHONY: ship-spec-files check-shipped
+ship-spec-files: ## regenerate the shipped files from the installed specify and openspec (needs OpenCode and a model)
+	go run ./cmd/spec-files generate
+
+check-shipped: ## compare the shipped files with the stock files of the supported versions (no model)
+	go run ./cmd/spec-files check
+
 ##@ Command Evals (not part of check; need ENMAAS_KEY)
 
 EVAL_OUT ?= $(HOME)/.cache/uf-eval/out/local

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/unbound-force/unbound-force/internal/config"
 	"github.com/unbound-force/unbound-force/internal/doctor"
+	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
 // --- Test helpers ---
@@ -52,6 +54,27 @@ func (r *cmdRecorder) execCmd(name string, args ...string) ([]byte, error) {
 		return []byte(out), nil
 	}
 	return []byte(""), nil
+}
+
+// supportedOpenSpec returns the npm package of the supported version.
+func supportedOpenSpec(t *testing.T) string {
+	t.Helper()
+	return "@fission-ai/openspec@" + supportedTools(t).OpenSpec
+}
+
+// supportedSpecify returns the PyPI package of the supported version.
+func supportedSpecify(t *testing.T) string {
+	t.Helper()
+	return "specify-cli==" + supportedTools(t).Speckit
+}
+
+func supportedTools(t *testing.T) scaffold.SupportedTools {
+	t.Helper()
+	v, err := scaffold.SupportedToolVersions()
+	if err != nil {
+		t.Fatalf("SupportedToolVersions: %v", err)
+	}
+	return v
 }
 
 // stubGetenv returns a function that reads env vars from a map.
@@ -132,7 +155,7 @@ func TestSetupRun_AllMissing(t *testing.T) {
 		"brew install unbound-force/tap/gaze",
 		"brew install gh",
 		"node --version",
-		"npm install -g @fission-ai/openspec@latest",
+		"npm install -g "+supportedOpenSpec(t),
 		"brew install uv",
 		"brew install unbound-force/tap/replicator",
 		"replicator setup",
@@ -351,7 +374,7 @@ func TestSetupRun_NvmDetected(t *testing.T) {
 	// OpenSpec should be installed via npm from nvm-managed node.
 	npmCalled := false
 	for _, call := range rec.calls {
-		if strings.Contains(call, "npm install -g @fission-ai/openspec@latest") {
+		if strings.Contains(call, "npm install -g "+supportedOpenSpec(t)) {
 			npmCalled = true
 		}
 	}
@@ -2361,7 +2384,7 @@ func TestSetupRun_OpenSpecMissing_Install(t *testing.T) {
 	// Should use npm to install openspec.
 	npmCalled := false
 	for _, call := range rec.calls {
-		if call == "npm install -g @fission-ai/openspec@latest" {
+		if call == "npm install -g "+supportedOpenSpec(t) {
 			npmCalled = true
 		}
 	}
@@ -2378,7 +2401,7 @@ func TestSetupRun_OpenSpecNpmFails(t *testing.T) {
 			"node --version": "v22.15.0",
 		},
 		errors: map[string]error{
-			"npm install -g @fission-ai/openspec@latest": fmt.Errorf("npm ERR! code EACCES"),
+			"npm install -g "+supportedOpenSpec(t): fmt.Errorf("npm ERR! code EACCES"),
 		},
 	}
 
@@ -2681,7 +2704,7 @@ func TestInstallSpecify_DryRun(t *testing.T) {
 	if result.action != "dry-run" {
 		t.Errorf("expected 'dry-run', got %q", result.action)
 	}
-	if !strings.Contains(result.detail, "uv tool install specify-cli") {
+	if !strings.Contains(result.detail, "uv tool install "+supportedSpecify(t)) {
 		t.Errorf("expected uv tool install hint, got %q", result.detail)
 	}
 }
@@ -2744,19 +2767,19 @@ func TestInstallSpecify_Success(t *testing.T) {
 
 	found := false
 	for _, call := range rec.calls {
-		if call == "uv tool install specify-cli" {
+		if call == "uv tool install "+supportedSpecify(t) {
 			found = true
 		}
 	}
 	if !found {
-		t.Errorf("expected 'uv tool install specify-cli' call, got: %v", rec.calls)
+		t.Errorf("expected a pinned uv tool install call, got: %v", rec.calls)
 	}
 }
 
 func TestInstallSpecify_Failed(t *testing.T) {
 	rec := &cmdRecorder{
 		errors: map[string]error{
-			"uv tool install specify-cli": fmt.Errorf("install failed"),
+			"uv tool install "+supportedSpecify(t): fmt.Errorf("install failed"),
 		},
 	}
 
@@ -2832,9 +2855,9 @@ func TestSetupRun_DryRunNewSteps(t *testing.T) {
 		pattern string
 	}{
 		{"gh", "Would install: brew install gh"},
-		{"openspec", "Would install: npm install -g @fission-ai/openspec@latest"},
+		{"openspec", "Would install: npm install -g "+supportedOpenSpec(t)},
 		{"uv", "Would install: brew install uv"},
-		{"specify", "Would install: uv tool install specify-cli"},
+		{"specify", "Would install: uv tool install "+supportedSpecify(t)},
 		{"replicator", "Would install: brew install unbound-force/tap/replicator"},
 	}
 	for _, c := range checks {
@@ -6143,5 +6166,39 @@ func TestInstallGolangciLint_DryRunBrewFallback(t *testing.T) {
 	}
 	if !strings.Contains(result.detail, "brew install") {
 		t.Errorf("expected 'brew install' in detail, got %q", result.detail)
+	}
+}
+
+// An installed tool is never replaced; another version is reported.
+func TestInstallSpecTools_AlreadyInstalled(t *testing.T) {
+	supported := supportedTools(t)
+	installers := map[string]struct {
+		install   func(*Options, doctor.DetectedEnvironment) stepResult
+		supported string
+	}{
+		"specify":  {installSpecify, supported.Speckit},
+		"openspec": {installOpenSpec, supported.OpenSpec},
+	}
+	for tool, i := range installers {
+		for _, tt := range []struct{ output, want string }{
+			{tool + " " + i.supported, ""},
+			{"0.0.1", "0.0.1, uf supports " + i.supported + "; not changed"},
+			{i.supported + "-beta", i.supported + "-beta, uf supports " + i.supported + "; not changed"},
+			{"nonsense", "version unknown, uf supports " + i.supported},
+		} {
+			rec := &cmdRecorder{outputs: map[string]string{tool + " --version": tt.output}}
+			opts := Options{
+				Stdout: io.Discard, Stderr: io.Discard,
+				LookPath: stubLookPath(map[string]string{tool: "/bin/" + tool, "uv": "/bin/uv", "npm": "/bin/npm"}),
+				ExecCmd:  rec.execCmd,
+			}
+			r := i.install(&opts, doctor.DetectedEnvironment{})
+			if r.action != "already installed" || r.detail != tt.want {
+				t.Errorf("%s printing %q: got %q (%q), want already installed (%q)", tool, tt.output, r.action, r.detail, tt.want)
+			}
+			if len(rec.calls) != 1 {
+				t.Errorf("%s printing %q: ran %v, want only the version check", tool, tt.output, rec.calls)
+			}
+		}
 	}
 }

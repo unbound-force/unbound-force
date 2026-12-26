@@ -19,6 +19,7 @@ import (
 
 	"github.com/unbound-force/unbound-force/internal/config"
 	"github.com/unbound-force/unbound-force/internal/doctor"
+	"github.com/unbound-force/unbound-force/internal/scaffold"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
 
@@ -677,17 +678,23 @@ func ghSkipResult(opts *Options) stepResult {
 }
 
 // installOpenSpec installs the OpenSpec CLI if missing.
-// Uses npm as the sole installation method (FR-004).
+// Uses npm as the sole installation method (FR-004), and the version uf
+// ships customized files for.
 func installOpenSpec(opts *Options, env doctor.DetectedEnvironment) stepResult {
+	supported, err := scaffold.SupportedToolVersions()
+	if err != nil {
+		return stepResult{name: "OpenSpec CLI", action: "failed", detail: "cannot tell the supported version", err: err}
+	}
 	if _, err := opts.LookPath("openspec"); err == nil {
-		return stepResult{name: "OpenSpec CLI", action: "already installed"}
+		return stepResult{name: "OpenSpec CLI", action: "already installed", detail: unsupportedDetail(opts, "openspec", supported.OpenSpec)}
 	}
 
+	pkg := "@fission-ai/openspec@" + supported.OpenSpec
 	if opts.DryRun {
-		return stepResult{name: "OpenSpec CLI", action: "dry-run", detail: "Would install: npm install -g @fission-ai/openspec@latest"}
+		return stepResult{name: "OpenSpec CLI", action: "dry-run", detail: "Would install: npm install -g " + pkg}
 	}
 
-	if out, err := opts.ExecCmd("npm", "install", "-g", "@fission-ai/openspec@latest"); err != nil {
+	if out, err := opts.ExecCmd("npm", "install", "-g", pkg); err != nil {
 		return stepResult{
 			name:   "OpenSpec CLI",
 			action: "failed",
@@ -697,6 +704,21 @@ func installOpenSpec(opts *Options, env doctor.DetectedEnvironment) stepResult {
 		}
 	}
 	return stepResult{name: "OpenSpec CLI", action: "installed", detail: "via npm"}
+}
+
+// unsupportedDetail describes an installed tool whose version is not the
+// one uf ships customized files for, or returns "". Setup leaves such a
+// tool alone, since something else may manage it.
+func unsupportedDetail(opts *Options, tool, supported string) string {
+	out, err := opts.ExecCmd(tool, "--version")
+	version := scaffold.ParseToolVersion(string(out))
+	switch {
+	case err != nil || version == "":
+		return "version unknown, uf supports " + supported
+	case version != supported:
+		return version + ", uf supports " + supported + "; not changed"
+	}
+	return ""
 }
 
 // installGaze installs Gaze if missing per FR-023.
@@ -866,14 +888,20 @@ func installUV(opts *Options, env doctor.DetectedEnvironment) stepResult {
 // installSpecify installs the Specify CLI via uv tool install.
 // Gated by uv availability — if uv is not in PATH, the step is
 // skipped. Follows the installOpenSpec() pattern (single install
-// method, gated by package manager availability).
+// method, gated by package manager availability) and installs the
+// version uf ships customized files for.
 func installSpecify(opts *Options, env doctor.DetectedEnvironment) stepResult {
+	supported, err := scaffold.SupportedToolVersions()
+	if err != nil {
+		return stepResult{name: "Specify CLI", action: "failed", detail: "cannot tell the supported version", err: err}
+	}
 	if _, err := opts.LookPath("specify"); err == nil {
-		return stepResult{name: "Specify CLI", action: "already installed"}
+		return stepResult{name: "Specify CLI", action: "already installed", detail: unsupportedDetail(opts, "specify", supported.Speckit)}
 	}
 
+	pkg := "specify-cli==" + supported.Speckit
 	if opts.DryRun {
-		return stepResult{name: "Specify CLI", action: "dry-run", detail: "Would install: uv tool install specify-cli"}
+		return stepResult{name: "Specify CLI", action: "dry-run", detail: "Would install: uv tool install " + pkg}
 	}
 
 	// Check uv availability.
@@ -885,11 +913,11 @@ func installSpecify(opts *Options, env doctor.DetectedEnvironment) stepResult {
 		}
 	}
 
-	if out, err := opts.ExecCmd("uv", "tool", "install", "specify-cli"); err != nil {
+	if out, err := opts.ExecCmd("uv", "tool", "install", pkg); err != nil {
 		return stepResult{
 			name:   "Specify CLI",
 			action: "failed",
-			detail: "uv tool install failed — try: uv tool install specify-cli",
+			detail: "uv tool install failed — try: uv tool install " + pkg,
 			err:    err,
 			output: out,
 		}

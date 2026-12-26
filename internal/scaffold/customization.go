@@ -39,12 +39,17 @@ type LockedFile struct {
 
 // CustomizationLock is the content of CustomizationLockPath.
 type CustomizationLock struct {
-	SchemaVersion      int                   `json:"schema_version"`
-	UFVersion          string                `json:"uf_version"`
-	SpeckitVersion     string                `json:"speckit_version"`
-	OpenSpecVersion    string                `json:"openspec_version"`
-	InstructionsSHA256 string                `json:"instructions_sha256"`
-	Files              map[string]LockedFile `json:"files"`
+	SchemaVersion      int    `json:"schema_version"`
+	UFVersion          string `json:"uf_version"`
+	SpeckitVersion     string `json:"speckit_version"`
+	OpenSpecVersion    string `json:"openspec_version"`
+	InstructionsSHA256 string `json:"instructions_sha256"`
+	// Source says where the files came from: "shipped" or "model".
+	// Locks from before shipped files have none, which means "model".
+	Source string `json:"source,omitempty"`
+	// Revision is the shipped files' revision; only set with "shipped".
+	Revision int                   `json:"revision,omitempty"`
+	Files    map[string]LockedFile `json:"files"`
 }
 
 // RuleProblem is one rule that a customized file breaks.
@@ -71,6 +76,14 @@ type VersionDrift struct {
 	Installed string
 }
 
+// UnsupportedVersion is an installed tool version that this uf does not
+// ship files for.
+type UnsupportedVersion struct {
+	Tool      string
+	Installed string
+	Supported string
+}
+
 // CustomizationStatus compares a repo with its lock file and the rules.
 type CustomizationStatus struct {
 	// Present is true when the repo has a lock or any customized file.
@@ -86,10 +99,38 @@ type CustomizationStatus struct {
 	// Ahead lists tools installed at an older version than the lock's.
 	Ahead               []VersionDrift
 	InstructionsChanged bool
+	// SupportedTools is what this uf ships files for.
+	SupportedTools SupportedTools
+	// Supported is true when both installed versions are the supported
+	// ones. A version that was not given is not supported.
+	Supported bool
+	// Unsupported lists installed versions that differ from the
+	// supported ones.
+	Unsupported []UnsupportedVersion
+	// NewerUF is true when the files are a later shipped revision than
+	// this uf's.
+	NewerUF bool
 	// ScriptFixes lists unedited locked Speckit scripts that lack the
 	// shellcheck fixes uf applies to stock scripts.
 	ScriptFixes  []string
 	RuleProblems []RuleProblem
+}
+
+// FromModel reports whether a model run wrote the locked files.
+func (s *CustomizationStatus) FromModel() bool {
+	return s.Lock != nil && s.Lock.Source != sourceShipped
+}
+
+// OlderRevision reports whether the locked files are an earlier shipped
+// revision than this uf's.
+func (s *CustomizationStatus) OlderRevision() bool {
+	return s.Lock != nil && !s.FromModel() && s.Lock.Revision < s.SupportedTools.Revision
+}
+
+// shippedFilesNewer reports whether the shipped files should replace
+// the locked ones. Files from a newer tool version are never replaced.
+func (s *CustomizationStatus) shippedFilesNewer() bool {
+	return s.Supported && len(s.Ahead) == 0 && (s.FromModel() || s.OlderRevision())
 }
 
 // customizationRule is text that /uf.init adds. phrases are compared
@@ -335,11 +376,26 @@ func InspectCustomizations(targetDir, speckitVersion, openspecVersion string) (*
 		return nil, fmt.Errorf("open %s: %w", targetDir, err)
 	}
 	defer func() { _ = root.Close() }()
-	return inspectCustomizations(root, speckitVersion, openspecVersion)
+	shipped, err := embeddedShippedSet()
+	if err != nil {
+		return nil, err
+	}
+	return inspectCustomizations(root, speckitVersion, openspecVersion, shipped)
 }
 
-func inspectCustomizations(root *os.Root, speckitVersion, openspecVersion string) (*CustomizationStatus, error) {
-	status := &CustomizationStatus{}
+func inspectCustomizations(root *os.Root, speckitVersion, openspecVersion string, shipped *shippedSet) (*CustomizationStatus, error) {
+	status := &CustomizationStatus{
+		SupportedTools: shipped.SupportedTools,
+		Supported:      shipped.matches(speckitVersion, openspecVersion),
+	}
+	for _, v := range []UnsupportedVersion{
+		{"Speckit", speckitVersion, shipped.Speckit},
+		{"OpenSpec", openspecVersion, shipped.OpenSpec},
+	} {
+		if v.Installed != "" && v.Installed != v.Supported {
+			status.Unsupported = append(status.Unsupported, v)
+		}
+	}
 	raw, err := readIfExists(root, CustomizationLockPath)
 	if err != nil {
 		return nil, err
@@ -349,6 +405,7 @@ func inspectCustomizations(root *os.Root, speckitVersion, openspecVersion string
 			return nil, err
 		}
 		status.Present = true
+		status.NewerUF = !status.FromModel() && status.Lock.Revision > shipped.Revision
 		if err := status.compareLock(root, speckitVersion, openspecVersion); err != nil {
 			return nil, err
 		}
@@ -406,7 +463,8 @@ func (s *CustomizationStatus) compareLock(root *os.Root, speckitVersion, openspe
 	if err != nil {
 		return err
 	}
-	s.InstructionsChanged = hash != s.Lock.InstructionsSHA256
+	// A newer uf has other instructions; that is no reason to go back.
+	s.InstructionsChanged = hash != s.Lock.InstructionsSHA256 && !s.NewerUF
 	return nil
 }
 
@@ -444,18 +502,23 @@ func isCustomizable(path string) bool {
 	return strings.HasPrefix(path, commandsPrefix) || strings.HasPrefix(path, skillsPrefix)
 }
 
-var toolVersionPattern = regexp.MustCompile(`\d+\.\d+\.\d+`)
+// toolVersionPattern matches x.y.z with an optional pre-release or build
+// suffix, as npm (1.2.3-beta.1) and PyPI (1.2.3rc1, 1.2.3.dev0) write it.
+var toolVersionPattern = regexp.MustCompile(`\d+\.\d+\.\d+(?:[-+.]?[0-9A-Za-z]+)*`)
 
-// ParseToolVersion extracts the first x.y.z version from a tool's
-// --version output, or returns "".
+// ParseToolVersion extracts the first x.y.z version, with its suffix,
+// from a tool's --version output, or returns "".
 func ParseToolVersion(output string) string {
 	return toolVersionPattern.FindString(output)
 }
 
-// compareToolVersions returns 1, 0 or -1 for x.y.z versions a and b. A
-// part that is missing or not a number counts as 0.
+var versionNumbers = regexp.MustCompile(`^\d+\.\d+\.\d+`)
+
+// compareToolVersions returns 1, 0 or -1 for the numbers of the x.y.z
+// versions a and b, without their suffixes. A part that is missing
+// counts as 0.
 func compareToolVersions(a, b string) int {
-	pa, pb := strings.Split(a, "."), strings.Split(b, ".")
+	pa, pb := strings.Split(versionNumbers.FindString(a), "."), strings.Split(versionNumbers.FindString(b), ".")
 	part := func(p []string, i int) int {
 		if i >= len(p) {
 			return 0
@@ -486,7 +549,11 @@ func AcceptCustomizations(targetDir string, paths []string) error {
 	}
 	defer func() { _ = root.Close() }()
 
-	status, err := inspectCustomizations(root, "", "")
+	shipped, err := embeddedShippedSet()
+	if err != nil {
+		return err
+	}
+	status, err := inspectCustomizations(root, "", "", shipped)
 	if err != nil {
 		return err
 	}

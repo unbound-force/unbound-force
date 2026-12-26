@@ -47,17 +47,35 @@ date when:
 
 - `.uf/init.lock.json` does not exist yet,
 - a newer `specify` or `openspec` is installed than the lock records,
-- the `/uf.init` instructions changed, or
-- a file lacks a required rule or has one that belongs elsewhere.
+- the `/uf.init` instructions changed,
+- a file lacks a required rule or has one that belongs elsewhere, or
+- the supported tool versions are installed, and the files came from
+  a model run or from an older `uf` release.
 
-It generates fresh files in a temporary directory, runs `/uf.init`
-there through OpenCode with your configured model, and checks the
-result before copying it into the repo. This takes several minutes.
-When nothing changed, no model runs. Review the result with
-`git diff` and commit it together with the lock file.
+Each `uf` release supports one Speckit and one OpenSpec version and
+ships the finished files for that pair. What happens depends on the
+installed versions:
 
-If the run or a check fails, or OpenCode is missing, these files stay
-as they were and `uf init` exits 1. The refresh is skipped, with exit
+| Installed | `uf init` | `uf init --strict` |
+|---|---|---|
+| Both supported versions | Copies the shipped files | Copies the shipped files |
+| Another version of either | Runs a model | Exits 1 before changing any file |
+| Either is missing | Skips these files | Exits 1 before changing any file |
+
+Copying takes seconds, needs no OpenCode, and gives every repo the
+same files. A model run generates fresh files in a temporary
+directory, runs `/uf.init` there through OpenCode with your configured
+model, and checks the result before copying it into the repo. That
+takes several minutes. `uf init` prints the installed and the
+supported versions first. `uf setup` installs the supported versions
+when the tools are missing, and `uf doctor` shows them.
+
+When nothing changed, nothing is refreshed. Review a refresh with
+`git diff` and commit it together with the lock file. A repo whose
+files come from a newer `uf` is left alone; upgrade `uf` to match.
+
+If a model run or a check fails, or it needs OpenCode and that is
+missing, these files stay as they were and `uf init` exits 1. The refresh is skipped, with exit
 code 0, when `specify` or `openspec` is not installed, with
 `--divisor`, `--overrides` and `--stealth`, and when
 `setup.tools.<name>.method` is `skip` for `specify`, `openspec` or
@@ -79,6 +97,7 @@ uf init [flags]
 |------|------|---------|-------------|
 | `--force` | bool | `false` | Overwrite existing scaffold-managed files; per-developer override files are never modified, and edited Speckit and OpenSpec files are regenerated with our customizations unless accepted |
 | `--accept` | strings | none | Keep the edited Speckit or OpenSpec file at this path (repeatable); records it in `.uf/init.lock.json` and does nothing else |
+| `--strict` | bool | `false` | Exit 1 before changing any file unless the supported Speckit and OpenSpec versions are installed, and never run a model; cannot be combined with `--accept`, `--divisor`, `--overrides`, `--stealth` or `--check` |
 | `--divisor` | bool | `false` | Deploy only Divisor review agents and convention packs |
 | `--overrides` | bool | `false` | Create only the per-developer override stubs and the managed .gitignore block; mutually exclusive with --divisor, --force, --check, and --stealth |
 | `--lang` | string | `""` | Project language for convention pack (auto-detected from go.mod, package.json, etc. if omitted) |
@@ -101,6 +120,9 @@ uf init --divisor
 
 # Force-overwrite all files for a Go project
 uf init --force --lang go
+
+# In automation: fail fast instead of running a model
+uf init --strict
 
 # Seed only the per-developer override stubs plus the managed
 # .gitignore block (skips the asset walk, sub-tools, AGENTS.md
@@ -161,8 +183,8 @@ missing-reviewer advisories resume once the matrix validates.
 
 The `Customizations` group compares the Speckit and OpenSpec files
 with `.uf/init.lock.json`, without a model or network. It reports
-edited files, tool versions, changed instructions and broken rules as
-separate results. Drift warns; a file with a rule that belongs
+edited files, tool versions, changed instructions, unsupported tool
+versions, outdated shipped files and broken rules as separate results. Drift warns; a file with a rule that belongs
 elsewhere, or that lacks one after a refresh, fails. For example,
 `speckit.implement.md` fails if it says never to modify source code.
 

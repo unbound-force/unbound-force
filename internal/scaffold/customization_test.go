@@ -55,8 +55,11 @@ type fakeTools struct {
 	model func(dir string) error
 	// script, when set, is a second stock script specify writes.
 	script string
-	calls  []string
-	env    []string
+	// shipped is the set this uf ships.
+	shipped *shippedSet
+	strict  bool
+	calls   []string
+	env     []string
 }
 
 func writeTree(t *testing.T, dir, path, content string, mode os.FileMode) {
@@ -147,7 +150,8 @@ func (f *fakeTools) modelRuns() int {
 func (f *fakeTools) refresh(dir string, force bool) (bool, string, error) {
 	var out bytes.Buffer
 	ok, err := RefreshCustomizations(CustomizationOptions{
-		TargetDir: dir, Version: "1.2.3", Force: force, Stdout: &out,
+		TargetDir: dir, Version: "1.2.3", Force: force, Strict: f.strict, Stdout: &out,
+		shipped:   f.shipped,
 		ExecInDir: f.exec,
 		LookPath: func(name string) (string, error) {
 			if name == f.missing {
@@ -162,7 +166,7 @@ func (f *fakeTools) refresh(dir string, force bool) (bool, string, error) {
 func newFakeTools(t *testing.T) *fakeTools {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &fakeTools{t: t, speckit: "1.5.1", openspec: "1.14.1"}
+	return &fakeTools{t: t, speckit: "1.5.1", openspec: "1.14.1", shipped: unusedShippedSet()}
 }
 
 // refreshedRepo returns a repo after a successful first refresh.
@@ -191,9 +195,25 @@ func treeContent(t *testing.T, dir string) map[string]string {
 
 func inspect(t *testing.T, dir, speckit, openspec string) *CustomizationStatus {
 	t.Helper()
-	s, err := InspectCustomizations(dir, speckit, openspec)
+	return inspectShipped(t, dir, speckit, openspec, unusedShippedSet())
+}
+
+// unusedShippedSet supports versions that no test installs, which sends
+// refreshes to the model.
+func unusedShippedSet() *shippedSet {
+	return &shippedSet{SupportedTools: SupportedTools{Speckit: "9.9.9", OpenSpec: "9.9.9", Revision: 1}}
+}
+
+func inspectShipped(t *testing.T, dir, speckit, openspec string, shipped *shippedSet) *CustomizationStatus {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
 	if err != nil {
-		t.Fatalf("InspectCustomizations: %v", err)
+		t.Fatalf("open root: %v", err)
+	}
+	defer func() { _ = root.Close() }()
+	s, err := inspectCustomizations(root, speckit, openspec, shipped)
+	if err != nil {
+		t.Fatalf("inspect: %v", err)
 	}
 	return s
 }
@@ -505,7 +525,7 @@ func TestRefreshCustomizations_StopsWhenGitCannotTell(t *testing.T) {
 	writeTree(t, dir, planPath, "work in progress", 0o644)
 	refresh := func(force bool) (bool, error) {
 		return RefreshCustomizations(CustomizationOptions{
-			TargetDir: dir, Force: force, Stdout: io.Discard,
+			TargetDir: dir, Force: force, Stdout: io.Discard, shipped: f.shipped,
 			LookPath: func(string) (string, error) { return "x", nil },
 			ExecInDir: func(ctx context.Context, d string, env []string, name string, args ...string) ([]byte, error) {
 				if name == "git" && d == dir {
@@ -607,7 +627,7 @@ func TestRefreshCustomizations_ToolErrors(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f, dir := newFakeTools(t), t.TempDir()
 			ok, err := RefreshCustomizations(CustomizationOptions{
-				TargetDir: dir, Stdout: io.Discard,
+				TargetDir: dir, Stdout: io.Discard, shipped: f.shipped,
 				LookPath: func(string) (string, error) { return "x", nil },
 				ExecInDir: func(ctx context.Context, d string, env []string, name string, args ...string) ([]byte, error) {
 					if strings.HasPrefix(name+" "+strings.Join(args, " "), tt.fail) {
@@ -799,13 +819,28 @@ func TestCompareToolVersions_IsNumeric(t *testing.T) {
 	for _, tt := range []struct {
 		a, b string
 		want int
-	}{{"1.10.0", "1.9.9", 1}, {"1.2.3", "1.2.3", 0}, {"0.9.4", "1.0.0", -1}, {"1.0.0", "", 1}} {
+	}{{"1.10.0", "1.9.9", 1}, {"1.2.3", "1.2.3", 0}, {"0.9.4", "1.0.0", -1}, {"1.0.0", "", 1}, {"1.5.1-beta", "1.5.1", 0}, {"1.5.2rc1", "1.5.1", 1}} {
 		if got := compareToolVersions(tt.a, tt.b); got != tt.want {
 			t.Errorf("compareToolVersions(%q, %q) = %d, want %d", tt.a, tt.b, got, tt.want)
 		}
 	}
-	if got := ParseToolVersion("specify 1.5.1\n"); got != "1.5.1" {
-		t.Errorf("ParseToolVersion = %q, want 1.5.1", got)
+}
+
+func TestParseToolVersion(t *testing.T) {
+	for output, want := range map[string]string{
+		"specify 1.5.1\n":              "1.5.1",
+		"\x1b[32m1.5.1\x1b[0m":         "1.5.1",
+		"v1.5.1, built today":          "1.5.1",
+		"Version 1.5.1.":               "1.5.1",
+		"1.5.1-beta":                   "1.5.1-beta",
+		"1.5.1-rc.1+build5 (linux)":    "1.5.1-rc.1+build5",
+		"specify 1.5.1rc1":             "1.5.1rc1",
+		"specify 1.5.1.dev0":           "1.5.1.dev0",
+		"specify, version unknown 1.5": "",
+	} {
+		if got := ParseToolVersion(output); got != want {
+			t.Errorf("ParseToolVersion(%q) = %q, want %q", output, got, want)
+		}
 	}
 }
 

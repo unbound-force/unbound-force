@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -157,5 +158,68 @@ func TestRuleResults_AllPresent(t *testing.T) {
 	r := ruleResults(&scaffold.CustomizationStatus{Lock: &scaffold.CustomizationLock{}})
 	if len(r) != 1 || r[0].Severity != Pass {
 		t.Errorf("results = %+v, want one pass", r)
+	}
+}
+
+func TestCheckCustomizations_ShippedFiles(t *testing.T) {
+	supported, err := scaffold.SupportedToolVersions()
+	if err != nil {
+		t.Fatalf("SupportedToolVersions: %v", err)
+	}
+	pair := map[string]string{"specify": supported.Speckit, "openspec": supported.OpenSpec}
+	other := map[string]string{"specify": "1.4.8", "openspec": supported.OpenSpec}
+	tests := []struct {
+		name          string
+		lock          *scaffold.CustomizationLock
+		installed     map[string]string
+		versions      Severity
+		versionsMsg   string
+		files         Severity
+		filesMsg      string
+		noFilesResult bool
+	}{
+		{name: "current", lock: &scaffold.CustomizationLock{Source: "shipped", Revision: supported.Revision}, installed: pair,
+			versions: Pass, files: Pass, filesMsg: "current"},
+		{name: "unsupported version", lock: &scaffold.CustomizationLock{Source: "model"}, installed: other,
+			versions: Warn, versionsMsg: "Speckit 1.4.8 is installed, uf ships files for " + supported.Speckit,
+			files: Pass, filesMsg: "not used, files came from a model run"},
+		{name: "older revision", lock: &scaffold.CustomizationLock{Source: "shipped", Revision: supported.Revision - 1}, installed: pair,
+			versions: Pass, files: Warn, filesMsg: fmt.Sprintf("files are revision %d, uf ships revision %d", supported.Revision-1, supported.Revision)},
+		{name: "model files on supported versions", lock: &scaffold.CustomizationLock{}, installed: pair,
+			versions: Pass, files: Warn, filesMsg: "files came from a model run, shipped files are available"},
+		{name: "newer uf", lock: &scaffold.CustomizationLock{Source: "shipped", Revision: supported.Revision + 1}, installed: pair,
+			versions: Pass, files: Pass, filesMsg: fmt.Sprintf("a newer uf wrote revision %d, this uf has %d", supported.Revision+1, supported.Revision)},
+		{name: "no lock", installed: other, versions: Warn, noFilesResult: true},
+		{name: "tools missing", lock: &scaffold.CustomizationLock{Source: "shipped", Revision: supported.Revision},
+			versions: Pass, files: Pass, filesMsg: "current"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeRepoFile(t, dir, testImplement, "stock")
+			if tt.lock != nil {
+				tt.lock.SchemaVersion = 1
+				data, err := json.Marshal(tt.lock)
+				if err != nil {
+					t.Fatalf("marshal lock: %v", err)
+				}
+				writeRepoFile(t, dir, scaffold.CustomizationLockPath, string(data))
+			}
+			g := checkCustomizations(customizationOpts(dir, tt.installed))
+			if r := resultNamed(t, g, "supported versions"); r.Severity != tt.versions || !strings.Contains(r.Message, tt.versionsMsg) {
+				t.Errorf("supported versions = %+v, want severity %v and %q", r, tt.versions, tt.versionsMsg)
+			}
+			if tt.noFilesResult {
+				for _, r := range g.Results {
+					if r.Name == "shipped files" {
+						t.Errorf("unexpected result %+v without a lock", r)
+					}
+				}
+				return
+			}
+			if r := resultNamed(t, g, "shipped files"); r.Severity != tt.files || r.Message != tt.filesMsg {
+				t.Errorf("shipped files = %+v, want severity %v and %q", r, tt.files, tt.filesMsg)
+			}
+		})
 	}
 }

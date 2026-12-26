@@ -2,6 +2,7 @@ package doctor
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ func checkCustomizations(opts *Options) *CheckGroup {
 	if !status.Present {
 		return nil
 	}
-	results := append(lockResults(status), ruleResults(status)...)
+	results := slices.Concat(lockResults(status), shippedResults(status), ruleResults(status))
 	return &CheckGroup{Name: customizationsGroupName, Results: results}
 }
 
@@ -96,6 +97,46 @@ func lockResults(status *scaffold.CustomizationStatus) []CheckResult {
 		instructions.InstallHint = customizationsHint
 	}
 	return []CheckResult{edited, versions, instructions}
+}
+
+// shippedResults compares the tools and the lock with the files this uf
+// ships.
+func shippedResults(status *scaffold.CustomizationStatus) []CheckResult {
+	supported := status.SupportedTools
+	versions := CheckResult{
+		Name:     "supported versions",
+		Severity: Pass,
+		Message:  fmt.Sprintf("uf ships files for Speckit %s and OpenSpec %s", supported.Speckit, supported.OpenSpec),
+	}
+	var notes []string
+	for _, u := range status.Unsupported {
+		notes = append(notes, fmt.Sprintf("%s %s is installed, uf ships files for %s", u.Tool, u.Installed, u.Supported))
+	}
+	if len(notes) > 0 {
+		versions.Severity = Warn
+		versions.Message = strings.Join(notes, "; ")
+		versions.InstallHint = "Install the supported versions, or uf init needs a model"
+	}
+	if status.Lock == nil {
+		return []CheckResult{versions}
+	}
+
+	files := CheckResult{Name: "shipped files", Severity: Pass, Message: "current"}
+	switch {
+	case status.OlderRevision():
+		files.Severity = Warn
+		files.Message = fmt.Sprintf("files are revision %d, uf ships revision %d", status.Lock.Revision, supported.Revision)
+		files.InstallHint = customizationsHint
+	case status.FromModel() && status.Supported:
+		files.Severity = Warn
+		files.Message = "files came from a model run, shipped files are available"
+		files.InstallHint = customizationsHint
+	case status.FromModel():
+		files.Message = "not used, files came from a model run"
+	case status.NewerUF:
+		files.Message = fmt.Sprintf("a newer uf wrote revision %d, this uf has %d", status.Lock.Revision, supported.Revision)
+	}
+	return []CheckResult{versions, files}
 }
 
 // ruleResults reports one failure per broken rule. Without a lock the

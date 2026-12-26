@@ -74,6 +74,9 @@ internal/**/.specify/
 internal/**/openspec/
 # ...except the scaffold's embedded openspec assets, which are source
 !internal/scaffold/assets/openspec/
+# ...and the customized Speckit and OpenSpec files uf ships
+!internal/scaffold/shipped/.opencode/
+!internal/scaffold/shipped/.specify/
 
 *.log
 /unbound-force

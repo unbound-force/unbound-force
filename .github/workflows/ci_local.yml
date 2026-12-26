@@ -143,6 +143,38 @@ jobs:
       - name: Check council eval scenarios
         run: make eval-scenarios
 
+  shipped-files:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    name: Shipped Spec Files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+
+      # The versions come from the manifest, so an upgrade changes one file.
+      - name: Install the supported Speckit and OpenSpec
+        run: |
+          manifest=internal/scaffold/shipped/manifest.json
+          speckit=$(jq -er .speckit_version "$manifest")
+          openspec=$(jq -er .openspec_version "$manifest")
+          pipx install "specify-cli==${speckit}"
+          npm install -g --ignore-scripts "@fission-ai/openspec@${openspec}"
+
+      # Generates the stock files and compares. Runs no model.
+      - name: Compare the shipped files with the stock files
+        run: make check-shipped
+
   gaze-ai-report:
     name: Gaze AI Report
     needs: build-and-test
@@ -161,7 +193,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-and-test, plugin-tests, council-review-action-tests, eval-scenarios]
+    needs: [changes, build-and-test, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
     runs-on: ubuntu-latest
     steps:
       - name: Verify detection passed and the gated jobs it chose ran
@@ -172,6 +204,7 @@ jobs:
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
           COUNCIL_REVIEW_ACTION_TESTS: ${{ needs.council-review-action-tests.result }}
           EVAL_SCENARIOS: ${{ needs.eval-scenarios.result }}
+          SHIPPED_FILES: ${{ needs.shipped-files.result }}
         run: |
           if [ "$SCOPE" != success ]; then
             echo "::error::change detection did not succeed (result: $SCOPE)"
@@ -182,7 +215,7 @@ jobs:
             false) want=skipped ;;
             *) echo "::error::unexpected scope code '$CODE'"; exit 1 ;;
           esac
-          for pair in "build-and-test=$BUILD_AND_TEST" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS"; do
+          for pair in "build-and-test=$BUILD_AND_TEST" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
             if [ "${pair#*=}" != "$want" ]; then
               echo "::error::${pair%%=*} is ${pair#*=}, expected $want (code=$CODE)"
               exit 1

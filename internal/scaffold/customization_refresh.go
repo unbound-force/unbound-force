@@ -33,11 +33,21 @@ type CustomizationOptions struct {
 	TargetDir string
 	Version   string // uf version recorded in the lock
 	Force     bool   // Discard edits that were not accepted
+	Strict    bool   // Fail instead of running a model
 	Stdout    io.Writer
 	LookPath  func(string) (string, error)
 	// ExecInDir runs a command in dir with env added to the process
 	// environment, and returns its combined output.
 	ExecInDir func(ctx context.Context, dir string, env []string, name string, args ...string) ([]byte, error)
+	// shipped replaces the embedded shipped files in tests.
+	shipped *shippedSet
+}
+
+func (o *CustomizationOptions) shippedSet() (*shippedSet, error) {
+	if o.shipped != nil {
+		return o.shipped, nil
+	}
+	return embeddedShippedSet()
 }
 
 func (o *CustomizationOptions) defaults() {
@@ -76,9 +86,10 @@ type stagedFile struct {
 
 // RefreshCustomizations brings the repo's Speckit and OpenSpec files up
 // to the installed tool versions with our customizations applied, and
-// records them in the lock file. It returns true when it refreshed, and
-// does nothing when the lock still matches. On error the repo's files
-// are as they were.
+// records them in the lock file. On the supported versions it copies
+// the shipped files; on others it runs a model. It returns true when it
+// refreshed, and does nothing when the lock still matches. On error the
+// repo's files are as they were.
 func RefreshCustomizations(opts CustomizationOptions) (bool, error) {
 	opts.defaults()
 	ctx, cancel := context.WithTimeout(context.Background(), customizationTimeout)
@@ -88,32 +99,28 @@ func RefreshCustomizations(opts CustomizationOptions) (bool, error) {
 		opts.logf("\nSpeckit and OpenSpec customizations: skipped (%s)", reason)
 		return false, nil
 	}
-	speckit, err := opts.toolVersion(ctx, "specify")
+	speckit, openspec, err := opts.toolVersions(ctx)
 	if err != nil {
 		return false, err
 	}
-	openspec, err := opts.toolVersion(ctx, "openspec")
+	shipped, err := opts.shippedSet()
 	if err != nil {
 		return false, err
 	}
-	versions := CustomizationLock{UFVersion: opts.Version, SpeckitVersion: speckit, OpenSpecVersion: openspec}
 
 	root, err := os.OpenRoot(opts.TargetDir)
 	if err != nil {
 		return false, fmt.Errorf("open %s: %w", opts.TargetDir, err)
 	}
 	defer func() { _ = root.Close() }()
-	status, err := inspectCustomizations(root, speckit, openspec)
+	status, err := inspectCustomizations(root, speckit, openspec, shipped)
 	if err != nil {
 		return false, err
 	}
 
 	reasons := refreshReasons(status, opts.Force)
 	if len(reasons) == 0 {
-		opts.logf("\nSpeckit and OpenSpec customizations: up to date")
-		if edited := unacceptedEdits(status); len(edited) > 0 {
-			opts.logf("  edited: %s (keep with uf init --accept <path>, discard with --force)", strings.Join(edited, ", "))
-		}
+		opts.logUpToDate(status)
 		return false, nil
 	}
 	if err := opts.checkRefreshAllowed(ctx, status); err != nil {
@@ -121,19 +128,64 @@ func RefreshCustomizations(opts CustomizationOptions) (bool, error) {
 	}
 
 	opts.logf("\nRefreshing Speckit and OpenSpec files: %s", strings.Join(reasons, "; "))
-	if err := opts.apply(ctx, root, status, versions); err != nil {
-		return false, err
+	lock := &CustomizationLock{
+		SchemaVersion:   customizationLockSchema,
+		UFVersion:       opts.Version,
+		SpeckitVersion:  speckit,
+		OpenSpecVersion: openspec,
+		Files:           map[string]LockedFile{},
 	}
-	return true, nil
+	if status.Supported {
+		err = opts.installShipped(root, status, shipped, lock)
+	} else {
+		err = opts.installFromModel(ctx, root, status, shipped.SupportedTools, lock)
+	}
+	return err == nil, err
 }
 
-// apply stages, installs and locks the refreshed files.
-func (o *CustomizationOptions) apply(ctx context.Context, root *os.Root, status *CustomizationStatus, versions CustomizationLock) error {
-	files, lock, err := o.stage(ctx, root, status)
+func (o *CustomizationOptions) logUpToDate(status *CustomizationStatus) {
+	o.logf("\nSpeckit and OpenSpec customizations: up to date")
+	if edited := unacceptedEdits(status); len(edited) > 0 {
+		o.logf("  edited: %s (keep with uf init --accept <path>, discard with --force)", strings.Join(edited, ", "))
+	}
+	if status.NewerUF {
+		o.logf("  a newer uf wrote these files (revision %d, this uf has %d); upgrade uf",
+			status.Lock.Revision, status.SupportedTools.Revision)
+	}
+}
+
+// installShipped installs the files this uf ships. It runs no command.
+func (o *CustomizationOptions) installShipped(root *os.Root, status *CustomizationStatus, shipped *shippedSet, lock *CustomizationLock) error {
+	lock.Source, lock.Revision = sourceShipped, shipped.Revision
+	return o.apply(root, status, &stageResult{
+		stock: shipped.files, after: shipped.files, instructionsSHA256: shipped.instructionsSHA256,
+	}, lock)
+}
+
+// installFromModel customizes the installed tools' stock files with a
+// model and installs them. With Strict it fails instead.
+func (o *CustomizationOptions) installFromModel(ctx context.Context, root *os.Root, status *CustomizationStatus, supported SupportedTools, lock *CustomizationLock) error {
+	versions := fmt.Sprintf("Speckit %s and OpenSpec %s are installed; this uf ships files for Speckit %s and OpenSpec %s",
+		lock.SpeckitVersion, lock.OpenSpecVersion, supported.Speckit, supported.OpenSpec)
+	if o.Strict {
+		return errors.New("unsupported tool versions: " + versions)
+	}
+	o.logf("  %s", versions)
+	result, err := o.stage(ctx, root)
 	if err != nil {
 		return err
 	}
-	lock.UFVersion, lock.SpeckitVersion, lock.OpenSpecVersion = versions.UFVersion, versions.SpeckitVersion, versions.OpenSpecVersion
+	lock.Source = sourceModel
+	return o.apply(root, status, result, lock)
+}
+
+// apply installs and locks the refreshed files.
+func (o *CustomizationOptions) apply(root *os.Root, status *CustomizationStatus, result *stageResult, lock *CustomizationLock) error {
+	lock.InstructionsSHA256 = result.instructionsSHA256
+	files, err := selectFiles(root, result.stock, result.after, status, lock)
+	if err != nil {
+		return err
+	}
 	encoded, err := lock.encode()
 	if err != nil {
 		return err
@@ -150,8 +202,8 @@ func (o *CustomizationOptions) apply(ctx context.Context, root *os.Root, status 
 	return nil
 }
 
-// skipReason says why this repo has no customizations to refresh, or "".
-func (o *CustomizationOptions) skipReason() string {
+// optOut says which tool's config opts this repo out, or "".
+func (o *CustomizationOptions) optOut() string {
 	// Load returns compiled defaults when a config file is missing.
 	cfg, _ := config.Load(config.LoadOptions{ProjectDir: o.TargetDir})
 	for _, tool := range []string{"specify", "openspec", "opencode"} {
@@ -159,12 +211,29 @@ func (o *CustomizationOptions) skipReason() string {
 			return tool + " is set to method: skip"
 		}
 	}
+	return ""
+}
+
+// skipReason says why this repo has no customizations to refresh, or "".
+func (o *CustomizationOptions) skipReason() string {
+	if reason := o.optOut(); reason != "" {
+		return reason
+	}
 	for _, tool := range []string{"specify", "openspec"} {
 		if _, err := o.LookPath(tool); err != nil {
 			return tool + " not found"
 		}
 	}
 	return ""
+}
+
+// toolVersions returns the installed Speckit and OpenSpec versions.
+func (o *CustomizationOptions) toolVersions(ctx context.Context) (speckit, openspec string, err error) {
+	if speckit, err = o.toolVersion(ctx, "specify"); err != nil {
+		return "", "", err
+	}
+	openspec, err = o.toolVersion(ctx, "openspec")
+	return speckit, openspec, err
 }
 
 func (o *CustomizationOptions) toolVersion(ctx context.Context, tool string) (string, error) {
@@ -199,6 +268,22 @@ func refreshReasons(s *CustomizationStatus, force bool) []string {
 	for _, d := range s.Behind {
 		reasons = append(reasons, fmt.Sprintf("%s %s is installed, files are from %s", d.Tool, d.Installed, d.Locked))
 	}
+	if s.shippedFilesNewer() {
+		reasons = append(reasons, "newer shipped files are available")
+	}
+	// This uf cannot judge what a newer one wrote.
+	if !s.NewerUF {
+		reasons = append(reasons, contentReasons(s)...)
+	}
+	if edited := unacceptedEdits(s); force && len(edited) > 0 {
+		reasons = append(reasons, "discarding edits to "+strings.Join(edited, ", "))
+	}
+	return reasons
+}
+
+// contentReasons says where the files do not match what this uf writes.
+func contentReasons(s *CustomizationStatus) []string {
+	var reasons []string
 	if s.InstructionsChanged {
 		reasons = append(reasons, "the /uf.init instructions changed")
 	}
@@ -208,19 +293,19 @@ func refreshReasons(s *CustomizationStatus, force bool) []string {
 	if len(s.RuleProblems) > 0 {
 		reasons = append(reasons, fmt.Sprintf("%d rule check(s) fail", len(s.RuleProblems)))
 	}
-	if edited := unacceptedEdits(s); force && len(edited) > 0 {
-		reasons = append(reasons, "discarding edits to "+strings.Join(edited, ", "))
-	}
 	return reasons
 }
 
 // checkRefreshAllowed returns an error when a needed refresh would
-// downgrade files, lose edits, or cannot run a model.
+// downgrade files or lose edits.
 func (o *CustomizationOptions) checkRefreshAllowed(ctx context.Context, s *CustomizationStatus) error {
 	if len(s.Ahead) > 0 {
 		d := s.Ahead[0]
 		return fmt.Errorf("refresh customizations: %s %s is installed but the files are from %s; upgrade it first",
 			d.Tool, d.Installed, d.Locked)
+	}
+	if s.NewerUF && s.Supported {
+		return fmt.Errorf("refresh customizations: a newer uf wrote revision %d of these files; upgrade uf first", s.Lock.Revision)
 	}
 	for _, p := range s.RuleProblems {
 		if slices.Contains(s.Accepted, p.File) {
@@ -239,9 +324,6 @@ func (o *CustomizationOptions) checkRefreshAllowed(ctx context.Context, s *Custo
 			return fmt.Errorf("refresh customizations: it would overwrite edits to %s; keep them with uf init --accept <path> (or commit them when there is no %s yet), or discard them with --force",
 				strings.Join(edited, ", "), CustomizationLockPath)
 		}
-	}
-	if _, err := o.LookPath("opencode"); err != nil {
-		return errors.New("customizations pending: opencode not found; the Speckit and OpenSpec files were left as they are. Install it and run uf init again")
 	}
 	return nil
 }
@@ -300,56 +382,58 @@ func insideGitRepo(dir string) (bool, error) {
 	}
 }
 
-// stage builds the customized files in a temporary directory, checks
-// them, and returns what to install with a lock that lists them.
-func (o *CustomizationOptions) stage(ctx context.Context, root *os.Root, status *CustomizationStatus) ([]stagedFile, *CustomizationLock, error) {
+// stageResult holds generated files, keyed by path.
+type stageResult struct {
+	stock, after       map[string]stagedFile // before and after the model run
+	instructionsSHA256 string
+}
+
+// stage builds the customized files with a model in a temporary
+// directory and checks them. root is the repo they are for.
+func (o *CustomizationOptions) stage(ctx context.Context, root *os.Root) (*stageResult, error) {
+	if _, err := o.LookPath("opencode"); err != nil {
+		return nil, errors.New("customizations pending: opencode not found; the Speckit and OpenSpec files were left as they are. Install it and run uf init again")
+	}
 	prompt, promptHash, err := customizationInstructions()
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	dir, err := os.MkdirTemp("", "uf-init-")
 	if err != nil {
-		return nil, nil, fmt.Errorf("create staging directory: %w", err)
+		return nil, fmt.Errorf("create staging directory: %w", err)
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
 
 	if err := o.generateStock(ctx, dir); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	stock, err := snapshotStaging(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if err := prepareHeadless(root, dir, prompt); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	before, err := snapshotStaging(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	o.logf("  applying customizations with OpenCode (takes several minutes)...")
 	out, runErr := o.ExecInDir(ctx, dir, []string{headlessPermissions},
 		"opencode", "run", "--pure", "--dir", dir, "--title", "uf init customizations", "--command", "uf.init")
 	if runErr != nil {
-		return nil, nil, fmt.Errorf("customizations pending: opencode run failed: %w\n%s", runErr, textutil.TruncateOutput(out, 20))
+		return nil, fmt.Errorf("customizations pending: opencode run failed: %w\n%s", runErr, textutil.TruncateOutput(out, 20))
 	}
 	after, err := snapshotStaging(dir)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if problems := checkStaged(stock, before, after); len(problems) > 0 {
-		return nil, nil, fmt.Errorf("customizations pending: the result failed %d check(s):\n  %s\nThe last output was:\n%s",
+		return nil, fmt.Errorf("customizations pending: the result failed %d check(s):\n  %s\nThe last output was:\n%s",
 			len(problems), strings.Join(problems, "\n  "), textutil.TruncateOutput(out, 20))
 	}
-
-	lock := &CustomizationLock{
-		SchemaVersion:      customizationLockSchema,
-		InstructionsSHA256: promptHash,
-		Files:              map[string]LockedFile{},
-	}
-	files, err := selectFiles(root, stock, after, status, lock)
-	return files, lock, err
+	return &stageResult{stock: stock, after: after, instructionsSHA256: promptHash}, nil
 }
 
 // generateStock writes the installed tools' own files into dir.

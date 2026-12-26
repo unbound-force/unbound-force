@@ -94,6 +94,10 @@ type initParams struct {
 	version       string
 	stdout        io.Writer
 	accept        []string // record these edited files and do nothing else
+	strict        bool     // fail unless the supported tool versions are installed
+	// checkTools verifies the tool versions for strict (default:
+	// scaffold.CheckSupportedTools).
+	checkTools func(scaffold.CustomizationOptions) error
 	// refresh updates the customized Speckit and OpenSpec files after
 	// scaffolding (default: scaffold.RefreshCustomizations).
 	refresh func(scaffold.CustomizationOptions) (bool, error)
@@ -104,7 +108,33 @@ func (p initParams) partial() bool {
 	return p.overridesOnly || p.divisorOnly || p.check || p.stealth
 }
 
+// strictConflict returns an error when --strict is combined with a mode
+// that does not refresh the Speckit and OpenSpec files.
+func (p initParams) strictConflict() error {
+	if !p.strict {
+		return nil
+	}
+	for _, c := range []struct {
+		flag string
+		set  bool
+	}{
+		{"--accept", len(p.accept) > 0},
+		{"--divisor", p.divisorOnly},
+		{"--overrides", p.overridesOnly},
+		{"--stealth", p.stealth},
+		{"--check", p.check},
+	} {
+		if c.set {
+			return fmt.Errorf("--strict cannot be combined with %s", c.flag)
+		}
+	}
+	return nil
+}
+
 func runInit(p initParams) error {
+	if err := p.strictConflict(); err != nil {
+		return err
+	}
 	// Overrides-only mode is mutually exclusive with the other init
 	// modes (design D5): --divisor, --force, --check, and --stealth
 	// (whose skip surfaces would make --overrides a silent no-op).
@@ -136,6 +166,23 @@ func runInit(p initParams) error {
 		_, _ = fmt.Fprintf(p.stdout, "accepted: %s\n", strings.Join(p.accept, ", "))
 		return nil
 	}
+	customizations := scaffold.CustomizationOptions{
+		TargetDir: p.targetDir,
+		Version:   p.version,
+		Force:     p.force,
+		Strict:    p.strict,
+		Stdout:    p.stdout,
+	}
+	if p.strict {
+		checkTools := p.checkTools
+		if checkTools == nil {
+			checkTools = scaffold.CheckSupportedTools
+		}
+		// Before scaffolding, so a mismatch changes no file.
+		if err := checkTools(customizations); err != nil {
+			return fmt.Errorf("--strict: %w", err)
+		}
+	}
 	lang := p.lang
 	// If --lang was not provided, check config for a language preference.
 	if lang == "" {
@@ -164,12 +211,7 @@ func runInit(p initParams) error {
 	if refresh == nil {
 		refresh = scaffold.RefreshCustomizations
 	}
-	_, err = refresh(scaffold.CustomizationOptions{
-		TargetDir: p.targetDir,
-		Version:   p.version,
-		Force:     p.force,
-		Stdout:    p.stdout,
-	})
+	_, err = refresh(customizations)
 	return err
 }
 
@@ -212,11 +254,19 @@ etc. if not provided).
 Use --force to overwrite all files regardless of ownership.
 
 When the Speckit or OpenSpec files are older than the installed
-tools, or our customizations changed, init regenerates them and
-applies /uf.init through OpenCode, which takes several minutes and
-needs a model. It checks the result before changing the repo and
-exits non-zero if that fails. .uf/init.lock.json records the result;
-commit it. While it matches, no model runs.
+tools, or our customizations changed, init replaces them. Each uf
+release ships customized files for one Speckit and one OpenSpec
+version. With exactly those installed, init copies the files. With
+others it regenerates them and applies /uf.init through OpenCode,
+which takes several minutes and needs a model, and checks the result
+before changing the repo. It exits non-zero if that fails.
+.uf/init.lock.json records the result; commit it. While it matches,
+nothing is refreshed.
+
+Use --strict in automation: init then exits non-zero, before changing
+any file, unless the supported Speckit and OpenSpec versions are
+installed, and never runs a model. It cannot be combined with
+--accept, --divisor, --overrides, --stealth, or --check.
 
 Use --accept <path> to keep an edited Speckit or OpenSpec file: a
 refresh, even with --force, does not overwrite it.
@@ -241,6 +291,7 @@ are never modified. It cannot be combined with --divisor,
 			check, _ := cmd.Flags().GetBool("check")
 			lang, _ := cmd.Flags().GetString("lang")
 			accept, _ := cmd.Flags().GetStringSlice("accept")
+			strict, _ := cmd.Flags().GetBool("strict")
 			cwd, err := os.Getwd()
 			if err != nil {
 				return fmt.Errorf("get working directory: %w", err)
@@ -256,11 +307,13 @@ are never modified. It cannot be combined with --divisor,
 				version:       version,
 				stdout:        cmd.OutOrStdout(),
 				accept:        accept,
+				strict:        strict,
 			})
 		},
 	}
 	cmd.Flags().StringSlice("accept", nil, "Record an edited Speckit or OpenSpec file as intended (repeatable; does nothing else)")
 	cmd.Flags().Bool("force", false, "Overwrite all existing files")
+	cmd.Flags().Bool("strict", false, "Fail before any change unless the supported Speckit and OpenSpec versions are installed; never run a model")
 	cmd.Flags().Bool("divisor", false, "Deploy only Divisor review agents and convention packs")
 	cmd.Flags().Bool("stealth", false, "Scaffold locally without modifying tracked files or dirtying git (local-only)")
 	cmd.Flags().Bool("check", false, "Verify git-cleanliness without writing (requires --stealth)")
