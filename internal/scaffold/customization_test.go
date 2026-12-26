@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"os"
@@ -11,12 +12,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 const (
-	implementPath = commandsPrefix + "speckit.implement.md"
-	planPath      = commandsPrefix + "speckit.plan.md"
-	scriptPath    = ".specify/scripts/bash/common.sh"
+	implementPath    = commandsPrefix + "speckit.implement.md"
+	planPath         = commandsPrefix + "speckit.plan.md"
+	constitutionPath = commandsPrefix + "speckit.constitution.md"
+	scriptPath       = ".specify/scripts/bash/common.sh"
 )
 
 // goodText returns the text of every rule that belongs in path.
@@ -54,6 +58,13 @@ type fakeTools struct {
 	out               string // output of the last refresh
 	// model edits staging; nil applies every rule correctly.
 	model func(dir string) error
+	// modelOut is what the fake's opencode run reports as its combined
+	// output; the constructor defaults it to "model output", and a test
+	// overrides it — the early-stop scenario drives the finish-reason
+	// phrases through it (spec SC-FR-022). It is read after the model
+	// closure runs, so a scripted attempt entry can choose its own
+	// attempt's output.
+	modelOut string
 	// script, when set, is a second stock script specify writes.
 	script string
 	// shipped is the set this uf ships.
@@ -117,7 +128,8 @@ func (f *fakeTools) exec(_ context.Context, dir string, env []string, name strin
 		if model == nil {
 			model = f.applyRules
 		}
-		return []byte("model output"), model(dir)
+		err := model(dir)
+		return []byte(f.modelOut), err
 	}
 	for _, path := range ruleFiles() {
 		if path != taskstoissuesPath && strings.Contains(path, "speckit") == (name == "specify") {
@@ -148,6 +160,86 @@ func (f *fakeTools) modelRuns() int {
 	return n
 }
 
+// repairSidecar reads the repair sidecar a failed attempt wrote into
+// staging (design D3), failing the test when it is missing: the retry
+// only keeps the directory when the sidecar is there to read.
+func (f *fakeTools) repairSidecar(staging string) string {
+	f.t.Helper()
+	body, ok := f.repairSidecarOptional(staging)
+	if !ok {
+		f.t.Fatalf("staging %s holds no repair sidecar; only a repair attempt runs in a directory that has one", staging)
+	}
+	return body
+}
+
+// repairSidecarOptional reads the repair sidecar when the previous
+// failed attempt left one in staging, reporting whether it exists. It
+// generalizes the strict repairSidecar for the retry scenarios (tasks
+// 4.2-4.7): a repair attempt must find the sidecar, while a fresh
+// restart asserts the opposite — the failed-check list was not fed to
+// a run that never started (spec SC-FR-021).
+func (f *fakeTools) repairSidecarOptional(staging string) (string, bool) {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(staging, filepath.FromSlash(repairSidecarPath)))
+	if os.IsNotExist(err) {
+		return "", false
+	}
+	if err != nil {
+		f.t.Fatalf("read the repair sidecar: %v", err)
+	}
+	return string(data), true
+}
+
+// attemptScript returns the model closure for the retry scenario
+// tests — task 4.1's shared harness for tasks 4.2-4.7. Entry i of
+// script drives the (i+1)-th `opencode run`, so one entry states one
+// attempt's behavior: fail a check with edits, edit nothing, repair
+// from the sidecar, or return a transport error. The closure counts
+// its own runs — the count is per script, so each scenario assigns a
+// fresh one around its single refresh — and a run past the last entry
+// fails the test, so a retry loop that over-runs its attempt budget
+// cannot pass unnoticed. Entries receive the staging directory the
+// attempt runs in: a repair entry reads the sidecar the failed
+// attempt left there (repairSidecar); a fresh-restart entry can
+// assert none was fed (repairSidecarOptional).
+func (f *fakeTools) attemptScript(script ...func(staging string) error) func(staging string) error {
+	runs := 0
+	return func(staging string) error {
+		runs++
+		if runs > len(script) {
+			f.t.Fatalf("the model started attempt %d; the script covers %d attempt(s)", runs, len(script))
+		}
+		return script[runs-1](staging)
+	}
+}
+
+// withMaxAttempts substitutes the maxAttempts configuration point for
+// the rest of the test and restores the original value via t.Cleanup.
+// maxAttempts is deliberately a package-level var — the convention-pack
+// CS-007 variance documented at its declaration in
+// customization_refresh.go — so tests lower the attempt budget exactly
+// this way (spec SC-FR-024); production code treats it as fixed. The
+// variable is shared package state while substituted, so tests using
+// this helper must not run in parallel.
+func withMaxAttempts(t *testing.T, n int) {
+	t.Helper()
+	orig := maxAttempts
+	maxAttempts = n
+	t.Cleanup(func() { maxAttempts = orig })
+}
+
+// withCustomizationTimeout substitutes the customizationTimeout
+// configuration point for the rest of the test and restores the
+// original value via t.Cleanup — the same CS-007 variance and spec
+// SC-FR-024 contract as withMaxAttempts. The timeout-exhaustion test
+// (task 4.8) lowers it to drive the deadline path.
+func withCustomizationTimeout(t *testing.T, d time.Duration) {
+	t.Helper()
+	orig := customizationTimeout
+	customizationTimeout = d
+	t.Cleanup(func() { customizationTimeout = orig })
+}
+
 // refresh runs a refresh and leaves its output in f.out.
 func (f *fakeTools) refresh(dir string, force bool) (bool, error) {
 	var out bytes.Buffer
@@ -169,7 +261,7 @@ func (f *fakeTools) refresh(dir string, force bool) (bool, error) {
 func newFakeTools(t *testing.T) *fakeTools {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	return &fakeTools{t: t, speckit: "1.5.1", openspec: "1.14.1", shipped: unusedShippedSet()}
+	return &fakeTools{t: t, speckit: "1.5.1", openspec: "1.14.1", shipped: unusedShippedSet(), modelOut: "model output"}
 }
 
 // refreshedRepo returns a repo after a successful first refresh.
@@ -382,7 +474,7 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 			return nil
 		}
 	}
-	const failedCheck = "customizations pending: the result failed 1 check(s):\n  "
+	const failedCheck = "customizations pending: the result failed 1 check(s) after 3 attempt(s):\n  "
 	tests := []struct {
 		name  string
 		setup func(*fakeTools)
@@ -417,7 +509,12 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 		}, failedCheck + "notes.md: changed, but is not a customized file"},
 		{"file deleted", func(f *fakeTools) {
 			f.model = func(dir string) error {
-				return errors.Join(f.applyRules(dir), os.Remove(filepath.Join(dir, scriptPath)))
+				// The file is already gone on repair attempts; deleting
+				// it again must stay a no-op so the run still succeeds.
+				if err := os.Remove(filepath.Join(dir, scriptPath)); err != nil && !os.IsNotExist(err) {
+					return err
+				}
+				return f.applyRules(dir)
 			}
 		}, failedCheck + scriptPath + ": deleted"},
 		{"symlink added", func(f *fakeTools) {
@@ -443,6 +540,929 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 				t.Error("the repo's files changed")
 			}
 		})
+	}
+}
+
+// Task 3.1 (design D3): a failed attempt that made edits writes the
+// repair sidecar into the kept staging directory; the repair attempt
+// reads it there and reacts to it, and the sidecar never reaches edit
+// detection or install.
+func TestRefreshCustomizations_RepairSidecarDrivesTheSecondAttempt(t *testing.T) {
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	f.model = func(staging string) error {
+		if f.modelRuns() == 1 {
+			// The first attempt customizes every file but
+			// implementPath, so exactly one check fails and the run
+			// clearly made edits.
+			if err := f.applyRules(staging); err != nil {
+				return err
+			}
+			writeTree(f.t, staging, implementPath, stockText(implementPath, f.speckit), 0o644)
+			return nil
+		}
+		// The repair attempt reads the sidecar the failed attempt left
+		// in the reused directory and fixes what it names.
+		sidecar := f.repairSidecar(staging)
+		for _, want := range []string{
+			"The previous run failed these checks:",
+			"- " + implementPath + ": lacks the implementation guardrails",
+			"Fix only those, copying blocks word for word, and do not change stock lines.",
+		} {
+			if !strings.Contains(sidecar, want) {
+				f.t.Errorf("repair sidecar lacks %q:\n%s", want, sidecar)
+			}
+		}
+		writeTree(f.t, staging, implementPath, stockText(implementPath, f.speckit)+goodText(implementPath), 0o644)
+		return nil
+	}
+	ok, err := f.refresh(dir, false)
+	if err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	}
+	if f.modelRuns() != 2 {
+		t.Errorf("ran the model %d time(s), want 2", f.modelRuns())
+	}
+	if !strings.Contains(f.out, "repairing in place with 1 problems") {
+		t.Errorf("output lacks the repair announcement:\n%s", f.out)
+	}
+	if got := readTree(t, dir, implementPath); !strings.Contains(got, goodText(implementPath)) {
+		t.Errorf("the repaired customization was not installed: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(repairSidecarPath))); err == nil {
+		t.Error("the repair sidecar was installed into the repo")
+	}
+}
+
+// Task 3.1 (design D7): a repair-sidecar write failure is
+// environmental — it fails fast with its own error and is never
+// classified as a check failure for retry.
+func TestRefreshCustomizations_SidecarWriteFailureFailsFast(t *testing.T) {
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	f.model = func(staging string) error {
+		if err := f.applyRules(staging); err != nil {
+			return err
+		}
+		writeTree(f.t, staging, implementPath, stockText(implementPath, f.speckit), 0o644)
+		// .uf exists as a file, so the sidecar's directory cannot be
+		// created.
+		writeTree(f.t, staging, ".uf", "not a directory", 0o644)
+		return nil
+	}
+	before := treeContent(t, dir)
+	ok, err := f.refresh(dir, false)
+	if ok || err == nil || !strings.Contains(err.Error(), "create directory for repair sidecar") {
+		t.Fatalf("refresh = %v, %v; want false and a sidecar write error", ok, err)
+	}
+	if f.modelRuns() != 1 {
+		t.Errorf("ran the model %d time(s), want 1: a sidecar write failure must not retry", f.modelRuns())
+	}
+	if !maps.Equal(before, treeContent(t, dir)) {
+		t.Error("the repo's files changed")
+	}
+}
+
+// Task 3.2 (design D1): a no-edits failure discards the staging
+// directory and the next attempt runs in a fresh one, so leftover
+// files cannot leak into it. After exhaustion no staging directory
+// remains, so the deferred cleanup tracked the current one.
+func TestRefreshCustomizations_NoEditsRunRestartsInFreshStaging(t *testing.T) {
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	var staged []string
+	f.model = func(staging string) error {
+		staged = append(staged, staging)
+		return nil // no edits on every attempt
+	}
+	ok, err := f.refresh(dir, false)
+	if ok || err == nil {
+		t.Fatalf("refresh = %v, %v; want false and the exhaustion error", ok, err)
+	}
+	if len(staged) != maxAttempts {
+		t.Fatalf("the model ran in %d staging director(y/ies), want one per attempt (%d)", len(staged), maxAttempts)
+	}
+	for i := 1; i < len(staged); i++ {
+		if staged[i] == staged[i-1] {
+			t.Errorf("attempt %d reused the discarded staging %s; a fresh restart must pick a new temp path", i+1, staged[i])
+		}
+	}
+	if _, err := os.Stat(staged[0]); !os.IsNotExist(err) {
+		t.Errorf("the discarded staging %s still exists: %v", staged[0], err)
+	}
+	if _, err := os.Stat(staged[len(staged)-1]); !os.IsNotExist(err) {
+		t.Errorf("the last staging %s leaked; the deferred cleanup must track the current directory: %v", staged[len(staged)-1], err)
+	}
+	if !strings.Contains(f.out, "no edits — restarting with fresh staging") {
+		t.Errorf("output lacks the fresh-staging announcement:\n%s", f.out)
+	}
+}
+
+// Task 3.1 (design D3): the sidecar path joins the ignore set
+// snapshotStaging consults, so writing it never registers as an edit
+// for the next dispatch.
+func TestSnapshotStaging_IgnoresTheRepairSidecar(t *testing.T) {
+	dir := t.TempDir()
+	writeTree(t, dir, "a-file", "content", 0o644)
+	before, err := snapshotStaging(dir)
+	if err != nil {
+		t.Fatalf("snapshot: %v", err)
+	}
+	if err := writeRepairSidecar(dir, []string{"a.md: lacks the guardrails"}); err != nil {
+		t.Fatalf("write repair sidecar: %v", err)
+	}
+	after, err := snapshotStaging(dir)
+	if err != nil {
+		t.Fatalf("snapshot after the sidecar: %v", err)
+	}
+	if _, ok := after[repairSidecarPath]; ok {
+		t.Errorf("snapshot records the sidecar at %s", repairSidecarPath)
+	}
+	if hasEdits(before, after) {
+		t.Error("the sidecar registered as an edit; it must stay in the ignore set")
+	}
+}
+
+// Task 3.1 (spec SC-FR-021): the sidecar's rendering of the problems
+// list is bounded by the named constants.
+func TestRenderRepairSidecar_BoundedRendering(t *testing.T) {
+	numbered := func(n int) []string {
+		list := make([]string, n)
+		for i := range list {
+			list[i] = fmt.Sprintf("problem %d", i+1)
+		}
+		return list
+	}
+	long := func(n int) []string {
+		list := make([]string, n)
+		for i := range list {
+			list[i] = strings.Repeat("y", maxRepairProblemLen+50)
+		}
+		return list
+	}
+	tests := []struct {
+		name     string
+		problems []string
+		check    func(*testing.T, string)
+	}{
+		{"every problem is listed", []string{"a.md: lacks the guardrails", `b.md: stock line is missing or moved: "1. First step"`},
+			func(t *testing.T, body string) {
+				for _, want := range []string{
+					"The previous run failed these checks:",
+					"- a.md: lacks the guardrails",
+					`- b.md: stock line is missing or moved: "1. First step"`,
+					"Fix only those, copying blocks word for word, and do not change stock lines.",
+				} {
+					if !strings.Contains(body, want) {
+						t.Errorf("body lacks %q:\n%s", want, body)
+					}
+				}
+				if strings.Contains(body, "more failed checks") {
+					t.Errorf("a short list was cut:\n%s", body)
+				}
+			}},
+		{"the count cap cuts the list", numbered(maxRepairProblems + 5),
+			func(t *testing.T, body string) {
+				if got := strings.Count(body, "\n- "); got != maxRepairProblems {
+					t.Errorf("listed %d problem(s), want %d", got, maxRepairProblems)
+				}
+				if !strings.Contains(body, "+5 more failed checks") {
+					t.Errorf("body lacks the cut marker:\n%s", body)
+				}
+			}},
+		{"a long problem is truncated on a rune boundary", []string{strings.Repeat("€", 600)},
+			func(t *testing.T, body string) {
+				if !utf8.ValidString(body) {
+					t.Errorf("truncation split a multi-byte rune: %q", body)
+				}
+				if want := maxRepairProblemLen / utf8.RuneLen('€'); strings.Count(body, "€") != want {
+					t.Errorf("kept %d rune(s), want %d", strings.Count(body, "€"), want)
+				}
+			}},
+		{"the byte cap bounds the body", long(maxRepairProblems * 2),
+			func(t *testing.T, body string) {
+				if len(body) > repairSidecarMaxBytes {
+					t.Errorf("body is %d bytes, want at most %d", len(body), repairSidecarMaxBytes)
+				}
+				if !strings.Contains(body, "more failed checks") {
+					t.Errorf("body lacks the cut marker:\n%s", body)
+				}
+				if got := strings.Count(body, "\n- "); got >= maxRepairProblems {
+					t.Errorf("listed %d problem(s); the byte cap must cut before the count cap", got)
+				}
+			}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.check(t, renderRepairSidecar(tt.problems))
+		})
+	}
+}
+
+// Task 3.3 (design D5, spec SC-FR-022): the note that leads the
+// exhaustion error names the early stop when the final attempt made no
+// edits, and the `length` finish reason reaches the note only through
+// the two exact case-sensitive phrases — a bare "length" never does,
+// and edits suppress the note entirely.
+func TestEarlyStopDetail_NoteAndFinishReasonSuffix(t *testing.T) {
+	before := map[string]stagedFile{"a.md": {path: "a.md", data: []byte("stock"), mode: 0o644}}
+	edited := map[string]stagedFile{"a.md": {path: "a.md", data: []byte("customized"), mode: 0o644}}
+	const note = "model made no edits (likely stopped early)"
+	const withReason = note + " — finish reason: length"
+	tests := []struct {
+		name  string
+		out   []byte
+		after map[string]stagedFile
+		want  string
+	}{
+		{"no edits without a finish reason", []byte("model output"), before, note},
+		{"backticked reason phrase", []byte("stopped with reason `length`"), before, withReason},
+		{"finish_reason phrase", []byte("run ended: finish_reason: length"), before, withReason},
+		{"bare length does not trigger", []byte("counted the length of 6 paths"), before, note},
+		{"case-folded phrases do not trigger", []byte("Reason `Length`, FINISH_REASON: LENGTH"), before, note},
+		{"edits suppress the note even with the phrase", []byte("stopped with reason `length`"), edited, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := earlyStopDetail(tt.out, []string{"a.md: lacks the guardrails"}, before, tt.after); got != tt.want {
+				t.Errorf("earlyStopDetail = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}
+
+// Task 4.1: the attempt script runs one entry per model attempt, in
+// order — here a passing run then a transport failure — proving the
+// per-attempt dispatch and the call count the retry scenarios assert
+// against.
+func TestAttemptScript_RunsEntriesInAttemptOrder(t *testing.T) {
+	f := newFakeTools(t)
+	var ran []int
+	f.model = f.attemptScript(
+		func(string) error { ran = append(ran, 1); return nil },
+		func(string) error { ran = append(ran, 2); return errors.New("no credentials") },
+	)
+	dir := t.TempDir()
+	run := func() ([]byte, error) {
+		return f.exec(t.Context(), dir, nil, "opencode", "run", "--dir", dir, "--command", "uf.init")
+	}
+	out, err := run()
+	if err != nil {
+		t.Fatalf("first scripted attempt: %v", err)
+	}
+	if string(out) != "model output" {
+		t.Errorf("first attempt output = %q, want the fake runner's fixed output", out)
+	}
+	if _, err := run(); err == nil || err.Error() != "no credentials" {
+		t.Errorf("second attempt error = %v, want the scripted transport error", err)
+	}
+	if !slices.Equal(ran, []int{1, 2}) {
+		t.Errorf("the entries ran in order %v, want [1 2]", ran)
+	}
+	if got := f.modelRuns(); got != 2 {
+		t.Errorf("modelRuns() = %d, want 2", got)
+	}
+}
+
+// Task 4.1 (spec SC-FR-024): the configuration-point helpers
+// substitute the package-level vars for the test's duration and
+// restore them when it ends. The restoration check runs from a
+// cleanup registered before the helpers, so it fires after theirs —
+// cleanups run in reverse registration order.
+func TestWithConfigurationPoints_SubstituteAndRestore(t *testing.T) {
+	attempts, timeout := maxAttempts, customizationTimeout
+	t.Cleanup(func() {
+		if maxAttempts != attempts {
+			t.Errorf("maxAttempts = %d after the test, want %d restored", maxAttempts, attempts)
+		}
+		if customizationTimeout != timeout {
+			t.Errorf("customizationTimeout = %v after the test, want %v restored", customizationTimeout, timeout)
+		}
+	})
+	withMaxAttempts(t, 1)
+	withCustomizationTimeout(t, time.Nanosecond)
+	if maxAttempts != 1 {
+		t.Errorf("maxAttempts = %d, want the substituted 1", maxAttempts)
+	}
+	if customizationTimeout != time.Nanosecond {
+		t.Errorf("customizationTimeout = %v, want the substituted 1ns", customizationTimeout)
+	}
+}
+
+// Task 4.1: the sidecar read generalizes for the retry scenarios — a
+// fresh staging reports no sidecar, a written one reads back, and the
+// strict repairSidecar returns what the optional read found.
+func TestRepairSidecarReads_PresentAndAbsent(t *testing.T) {
+	f := newFakeTools(t)
+	dir := t.TempDir()
+	if _, ok := f.repairSidecarOptional(dir); ok {
+		t.Error("an empty staging reported a repair sidecar")
+	}
+	if err := writeRepairSidecar(dir, []string{"a.md: lacks the guardrails"}); err != nil {
+		t.Fatalf("write repair sidecar: %v", err)
+	}
+	body, ok := f.repairSidecarOptional(dir)
+	if !ok {
+		t.Fatal("the written sidecar was not found")
+	}
+	if !strings.Contains(body, "- a.md: lacks the guardrails") {
+		t.Errorf("sidecar = %q, want the listed problem", body)
+	}
+	if got := f.repairSidecar(dir); got != body {
+		t.Errorf("repairSidecar = %q, want the optional read's %q", got, body)
+	}
+}
+
+// Task 4.2 (spec SC-FR-021, repaired scenario): a first attempt that
+// made edits but failed exactly one check repairs in place — the
+// second attempt runs in the same staging directory, reads the
+// failed-check list from the repair sidecar, fixes that one check
+// without breaking the others, and passes, so the refreshed files
+// install and the lock records their hashes.
+func TestRefreshCustomizations_RepairedAttemptInstallsFiles(t *testing.T) {
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The first attempt customizes every rule file but
+			// implementPath, so exactly one check fails and the run
+			// clearly made edits.
+			if err := f.applyRules(staging); err != nil {
+				return err
+			}
+			writeTree(f.t, staging, implementPath, stockText(implementPath, f.speckit), 0o644)
+			return nil
+		},
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The repair attempt must find the sidecar the failed
+			// attempt left in the reused directory; it carries the
+			// failed-check list the retry is fed.
+			sidecar := f.repairSidecar(staging)
+			want := "- " + implementPath + ": lacks the implementation guardrails"
+			if !strings.Contains(sidecar, want) {
+				t.Errorf("repair sidecar lacks %q:\n%s", want, sidecar)
+			}
+			// Fix only the named check; the files the failed attempt
+			// already customized keep their customizations.
+			writeTree(f.t, staging, implementPath, stockText(implementPath, f.speckit)+goodText(implementPath), 0o644)
+			return nil
+		},
+	)
+	ok, err := f.refresh(dir, false)
+	if err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	}
+	if got := f.modelRuns(); got != 2 {
+		t.Errorf("ran the model %d time(s), want 2", got)
+	}
+	if len(staged) != 2 {
+		t.Fatalf("the scripted attempts ran in %d staging director(y/ies), want 2", len(staged))
+	}
+	if staged[1] != staged[0] {
+		t.Errorf("the repair attempt ran in %s, but the failed attempt ran in %s; a repair must reuse the staging directory", staged[1], staged[0])
+	}
+	if !strings.Contains(f.out, "repairing in place with 1 problems") {
+		t.Errorf("output lacks the repair announcement:\n%s", f.out)
+	}
+	// THEN: uf init installs the refreshed files — the repaired file
+	// and a file only the failed attempt customized both carry the new
+	// stock plus their customizations — and the lock records their
+	// hashes.
+	for _, path := range []string{implementPath, planPath} {
+		if got, want := readTree(t, dir, path), stockText(path, f.speckit)+goodText(path); got != want {
+			t.Errorf("%s = %q, want the refreshed file installed as %q", path, got, want)
+		}
+	}
+	s := inspect(t, dir, f.speckit, f.openspec)
+	if s.Lock == nil {
+		t.Fatalf("the lock is missing after the refresh")
+	}
+	if s.Lock.SpeckitVersion != f.speckit {
+		t.Errorf("the lock records Speckit %s, want %s", s.Lock.SpeckitVersion, f.speckit)
+	}
+	for _, path := range ruleFiles() {
+		locked, ok := s.Lock.Files[path]
+		if !ok {
+			t.Errorf("the lock does not record %s", path)
+			continue
+		}
+		if want := sha256Hex([]byte(readTree(t, dir, path))); locked.SHA256 != want {
+			t.Errorf("the lock records %s with hash %s, want the installed content's %s", path, locked.SHA256, want)
+		}
+	}
+	if len(s.Edited)+len(s.Behind)+len(s.Ahead)+len(s.RuleProblems) != 0 || s.InstructionsChanged {
+		t.Errorf("status after refresh = %+v, want no drift", s)
+	}
+}
+
+// Task 4.3 (spec SC-FR-021, no-edits scenario): a first attempt that
+// made no edits is never repaired in place — the retry discards the
+// failed staging directory, restarts from freshly generated stock in a
+// new one, and feeds no failed-check list to the model. The fresh
+// second attempt customizes correctly and passes, so the refreshed
+// files install.
+func TestRefreshCustomizations_NoEditsRestartInstallsFiles(t *testing.T) {
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The model runs but stops without editing any file, so
+			// the checks report the missing rules and the dispatch
+			// sees no edits.
+			return nil
+		},
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The restart must be fresh: the failed-check list was
+			// not fed to a run that never started — no repair sidecar
+			// exists — and the new staging directory holds newly
+			// generated stock, not the failed attempt's files.
+			if _, ok := f.repairSidecarOptional(staging); ok {
+				t.Errorf("the fresh staging %s holds a repair sidecar; a no-edits restart must not feed the failed-check list", staging)
+			}
+			if got, want := readTree(t, staging, planPath), stockText(planPath, f.speckit); got != want {
+				t.Errorf("the fresh staging holds %q for %s, want the regenerated stock %q", got, planPath, want)
+			}
+			return f.applyRules(staging)
+		},
+	)
+	ok, err := f.refresh(dir, false)
+	if err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	}
+	if got := f.modelRuns(); got != 2 {
+		t.Errorf("ran the model %d time(s), want 2", got)
+	}
+	if len(staged) != 2 {
+		t.Fatalf("the scripted attempts ran in %d staging director(y/ies), want 2", len(staged))
+	}
+	if staged[1] == staged[0] {
+		t.Errorf("the fresh attempt ran in %s, the same directory as the failed attempt; a no-edits restart must pick a new temp path", staged[1])
+	}
+	if !strings.Contains(f.out, "no edits — restarting with fresh staging") {
+		t.Errorf("output lacks the fresh-staging announcement:\n%s", f.out)
+	}
+	// Neither the discarded directory nor the one the files were
+	// installed from leaks.
+	for i, staging := range staged {
+		if _, err := os.Stat(staging); !os.IsNotExist(err) {
+			t.Errorf("attempt %d's staging %s leaked: %v", i+1, staging, err)
+		}
+	}
+	// THEN: uf init installs the refreshed files the fresh second
+	// attempt customized.
+	for _, path := range []string{implementPath, planPath} {
+		if got, want := readTree(t, dir, path), stockText(path, f.speckit)+goodText(path); got != want {
+			t.Errorf("%s = %q, want the refreshed file installed as %q", path, got, want)
+		}
+	}
+}
+
+// Task 4.4 (spec SC-FR-023, exhaustion scenario): a refresh where
+// every attempt fails its checks exhausts the lowered attempt budget
+// — both attempts edit files, so the loop stays in repair-in-place
+// mode — and the error names the exhaustion: the check count, the
+// attempt count, the rendered problems list and the run's output
+// tail. The repo's files and lock stay exactly as before the refresh
+// and no staging directory leaks.
+func TestRefreshCustomizations_ExhaustedAttemptsChangeNothing(t *testing.T) {
+	// GIVEN: a lowered attempt budget and a repo needing a refresh
+	// where every attempt fails its checks.
+	withMaxAttempts(t, 2)
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	before := treeContent(t, dir)
+	// Exactly one check fails on every attempt: implementPath keeps
+	// its stock text and never gains the implementation guardrails.
+	const problem = implementPath + ": lacks the implementation guardrails"
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The first attempt customizes every rule file but
+			// implementPath, so exactly one check fails and the run
+			// clearly made edits.
+			if err := f.applyRules(staging); err != nil {
+				return err
+			}
+			writeTree(t, staging, implementPath, stockText(implementPath, f.speckit), 0o644)
+			return nil
+		},
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The repair attempt must run in the reused directory and
+			// find the sidecar the failed attempt left there — the
+			// retry was fed the failed-check list — but its fix is
+			// wrong: a note instead of the guardrails the sidecar
+			// names, so the same check fails again.
+			sidecar := f.repairSidecar(staging)
+			if want := "- " + problem; !strings.Contains(sidecar, want) {
+				t.Errorf("repair sidecar lacks %q:\n%s", want, sidecar)
+			}
+			wrongFix := stockText(implementPath, f.speckit) +
+				"\nstill lacks the required guardrails\n"
+			writeTree(t, staging, implementPath, wrongFix, 0o644)
+			return nil
+		},
+	)
+
+	// WHEN: uf init exhausts its attempts.
+	ok, err := f.refresh(dir, false)
+
+	// THEN: the refresh fails and the error names the exhaustion —
+	// the check count, the attempt count, the problems list and the
+	// run's output tail. Every attempt made edits, so the early-stop
+	// note never leads the error (spec SC-FR-022's edited-failure
+	// shape).
+	if ok || err == nil {
+		t.Fatalf("refresh = %v, %v; want false and the exhaustion error", ok, err)
+	}
+	wantErr := "customizations pending: the result failed 1 check(s) after 2 attempt(s):\n  " +
+		problem + "\nThe last output was:\nmodel output"
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("error = %q, want it to contain %q", err, wantErr)
+	}
+	for _, want := range []string{
+		"attempt 1/2 failed: " + problem,
+		"repairing in place with 1 problems",
+		"attempt 2/2 failed: " + problem,
+	} {
+		if !strings.Contains(f.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, f.out)
+		}
+	}
+	// The repo's files and lock are exactly as before the refresh:
+	// nothing was installed.
+	if !maps.Equal(before, treeContent(t, dir)) {
+		t.Error("the repo's files and lock changed; an exhausted refresh must leave the repo as it was")
+	}
+	// The model ran exactly the attempts the budget allows — both in
+	// the same kept staging directory, since each attempt made edits —
+	// and the deferred cleanup leaves no staging directory behind.
+	if got := f.modelRuns(); got != 2 {
+		t.Errorf("ran the model %d time(s), want exactly 2: exhaustion stops after the budget's last attempt", got)
+	}
+	if len(staged) != 2 {
+		t.Fatalf("the scripted attempts ran in %d staging director(y/ies), want 2", len(staged))
+	}
+	if staged[1] != staged[0] {
+		t.Errorf("the repair attempt ran in %s, but the failed attempt ran in %s; a repair must reuse the staging directory", staged[1], staged[0])
+	}
+	if _, err := os.Stat(staged[0]); !os.IsNotExist(err) {
+		t.Errorf("the staging %s leaked after exhaustion: %v", staged[0], err)
+	}
+}
+
+// Task 4.5 (spec SC-FR-022, early-stop scenario): a refresh where every
+// attempt finishes without editing any file exhausts the lowered budget,
+// and the error leads with the early-stop diagnostic — the primary cause
+// "model made no edits (likely stopped early)" with the `length` finish
+// reason appended, which the retry loop detects in the run's captured
+// output through either of the two exact case-sensitive phrases — before
+// the exhaustion framing, the problems list and the output tail. The
+// repo's files and lock stay exactly as before the refresh, the model
+// runs exactly the budgeted attempts, and no staging directory leaks.
+// Task 3.3 pins the pure earlyStopDetail; this test pins the end-to-end
+// error composition through stage's retry loop.
+func TestRefreshCustomizations_EarlyStopSurfacesInTheExhaustionError(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+	}{
+		{"backticked reason phrase", "run stopped with reason `length` before editing anything"},
+		{"finish_reason phrase", "run ended early: finish_reason: length"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// GIVEN: a lowered attempt budget and a repo needing a refresh
+			// where every attempt finishes without editing any file, so the
+			// checks keep failing — and the run's captured output carries
+			// the `length` finish reason in one of its two exact forms.
+			withMaxAttempts(t, 2)
+			f, dir := refreshedRepo(t)
+			f.speckit = "1.6.0"
+			f.modelOut = tt.out
+			before := treeContent(t, dir)
+			var staged []string
+			noEdits := func(staging string) error {
+				staged = append(staged, staging)
+				return nil // the run finishes but edits nothing
+			}
+			f.model = f.attemptScript(noEdits, noEdits)
+
+			// WHEN: uf init exhausts its attempts.
+			ok, err := f.refresh(dir, false)
+
+			// THEN: the refresh fails and the error leads with the
+			// early-stop primary cause plus the finish-reason suffix,
+			// followed by the exhaustion framing, the problems list and
+			// the run's output tail (spec SC-FR-022). The failed-check
+			// count is the rule set's, so only the framing — not the
+			// count — is pinned.
+			if ok || err == nil {
+				t.Fatalf("refresh = %v, %v; want false and the exhaustion error", ok, err)
+			}
+			msg := err.Error()
+			const lead = "customizations pending: model made no edits (likely stopped early) — finish reason: length; the result failed "
+			if !strings.HasPrefix(msg, lead) {
+				t.Errorf("error = %q, want it to lead with %q", msg, lead)
+			}
+			if !strings.Contains(msg, " check(s) after 2 attempt(s):\n  ") {
+				t.Errorf("error = %q, want the exhaustion framing for 2 attempts", msg)
+			}
+			if want := "\n  " + implementPath + ": lacks the implementation guardrails"; !strings.Contains(msg, want) {
+				t.Errorf("error lacks the failed-check entry %q:\n%s", want, msg)
+			}
+			if want := "\nThe last output was:\n" + tt.out; !strings.Contains(msg, want) {
+				t.Errorf("error lacks the run's output tail %q:\n%s", want, msg)
+			}
+			// The repo's files and lock are exactly as before the refresh:
+			// nothing was installed.
+			if !maps.Equal(before, treeContent(t, dir)) {
+				t.Error("the repo's files and lock changed; an exhausted refresh must leave the repo as it was")
+			}
+			// The model ran exactly the attempts the budget allows — the
+			// script's two entries also fail the test on a third run — each
+			// in its own fresh staging directory, and neither leaks: the
+			// fresh restart removes the first, the deferred cleanup the
+			// last.
+			if got := f.modelRuns(); got != 2 {
+				t.Errorf("ran the model %d time(s), want exactly 2: exhaustion stops after the budget's last attempt", got)
+			}
+			if len(staged) != 2 {
+				t.Fatalf("the scripted attempts ran in %d staging director(y/ies), want 2", len(staged))
+			}
+			for i, staging := range staged {
+				if _, err := os.Stat(staging); !os.IsNotExist(err) {
+					t.Errorf("attempt %d's staging %s leaked: %v", i+1, staging, err)
+				}
+			}
+		})
+	}
+}
+
+// Task 4.6 (spec SC-FR-023, transport scenario): a refresh whose
+// model run fails outright — a transport failure such as bad
+// credentials — fails fast with that error and never retries,
+// whatever the budget is: under the production attempt budget the
+// model runs exactly once (the single-entry script also fails the
+// test on a second run), the error carries the "opencode run
+// failed" wrap with the run's output tail and keeps the transport
+// error in its chain, and no per-attempt retry announcement fires —
+// a transport failure is not a check failure, so logAttemptFailure
+// never runs. The repo's files and lock stay exactly as before the
+// refresh and no staging directory leaks.
+func TestRefreshCustomizations_TransportFailureDoesNotRetry(t *testing.T) {
+	// GIVEN: a repo needing a refresh whose model run fails
+	// outright.
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	before := treeContent(t, dir)
+	transportErr := errors.New("exit status 1: missing credentials")
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The run fails before any check could run.
+			return transportErr
+		},
+	)
+
+	// WHEN: uf init runs.
+	ok, err := f.refresh(dir, false)
+
+	// THEN: the refresh fails fast with the transport wrap and the
+	// run's output tail, the transport error stays in the chain, and
+	// the model ran exactly once — the production budget was never
+	// spent on a transport failure, and a second run would also trip
+	// the script's over-run guard.
+	if ok || err == nil {
+		t.Fatalf("refresh = %v, %v; want false and the transport error", ok, err)
+	}
+	wantErr := "customizations pending: opencode run failed: " + transportErr.Error() + "\nmodel output"
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("error = %q, want it to contain %q", err, wantErr)
+	}
+	if !errors.Is(err, transportErr) {
+		t.Errorf("error = %q, want the transport error %q in the chain", err, transportErr)
+	}
+	if got := f.modelRuns(); got != 1 {
+		t.Errorf("ran the model %d time(s), want exactly 1: a transport failure fails fast regardless of the budget", got)
+	}
+	// A transport failure is not a check failure, so no retry
+	// announcement fires — that log only runs after a successful
+	// model run whose checks failed — and the model-run announcement
+	// appears exactly once: no second attempt even started.
+	if announce := fmt.Sprintf("attempt 1/%d failed", maxAttempts); strings.Contains(f.out, announce) {
+		t.Errorf("output announces a check failure %q that a transport error never was:\n%s", announce, f.out)
+	}
+	if got := strings.Count(f.out, "applying customizations with OpenCode"); got != 1 {
+		t.Errorf("the model-run announcement fired %d time(s), want exactly 1:\n%s", got, f.out)
+	}
+	// The repo's files and lock are exactly as before the refresh:
+	// nothing was installed.
+	if !maps.Equal(before, treeContent(t, dir)) {
+		t.Error("the repo's files and lock changed; a transport failure must leave the repo as it was")
+	}
+	// The staging directory the failed run used is cleaned up:
+	// nothing leaks.
+	if len(staged) != 1 {
+		t.Fatalf("the scripted attempt ran in %d staging director(y/ies), want 1", len(staged))
+	}
+	if _, serr := os.Stat(staged[0]); !os.IsNotExist(serr) {
+		t.Errorf("the staging %s leaked after the transport failure: %v", staged[0], serr)
+	}
+}
+
+// Task 4.7 (spec SC-FR-023, re-break scenario — the design's Risks call it
+// "second run re-breaks a fixed line"): a repair that fixes the failed
+// check but breaks a different one is still a failed attempt — the loop
+// does not succeed. The first attempt edits files and fails exactly check
+// A, so the retry repairs in place and feeds the sidecar's failed-check
+// list to the model; the repair entry reads that sidecar, fixes A, and
+// breaks check B — the constitution guardrails on a different rule file.
+// The lowered budget exhausts on the re-broken attempt: the error's
+// exhaustion framing names the check the last attempt actually failed
+// (B, never the repaired A), the repo's files and lock stay exactly as
+// before the refresh, the model runs exactly the budgeted attempts in the
+// one kept staging directory — the re-break happened with edits present,
+// so the dispatch never switched to a fresh restart — and no staging
+// directory leaks.
+func TestRefreshCustomizations_ReBreakExhaustsAndNamesTheNewCheck(t *testing.T) {
+	// GIVEN: a lowered attempt budget and a repo needing a refresh whose
+	// repair trades one broken check for another.
+	withMaxAttempts(t, 2)
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	before := treeContent(t, dir)
+	// Check A names the implementation guardrails on implementPath; check
+	// B — the one the repair breaks instead — names the constitution
+	// guardrails on a different single-rule file, so exactly one check
+	// fails per attempt and the two problems never collide.
+	problemA := implementPath + ": lacks the implementation guardrails"
+	problemB := constitutionPath + ": lacks the constitution guardrails"
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The first attempt customizes every rule file but
+			// implementPath, so exactly check A fails and the run
+			// clearly made edits.
+			if err := f.applyRules(staging); err != nil {
+				return err
+			}
+			writeTree(t, staging, implementPath, stockText(implementPath, f.speckit), 0o644)
+			return nil
+		},
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The repair attempt must run in the reused directory and
+			// find the sidecar naming check A — the retry was fed the
+			// failed-check list — but its fix overshoots: implementPath
+			// gains the guardrails A names while the constitution file
+			// loses its own, so exactly check B fails this time.
+			sidecar := f.repairSidecar(staging)
+			if want := "- " + problemA; !strings.Contains(sidecar, want) {
+				t.Errorf("repair sidecar lacks %q:\n%s", want, sidecar)
+			}
+			writeTree(t, staging, implementPath, stockText(implementPath, f.speckit)+goodText(implementPath), 0o644)
+			writeTree(t, staging, constitutionPath, stockText(constitutionPath, f.speckit), 0o644)
+			return nil
+		},
+	)
+
+	// WHEN: uf init exhausts its attempts on the re-broken check.
+	ok, err := f.refresh(dir, false)
+
+	// THEN: the refresh fails and the error's exhaustion framing names
+	// the check the LAST attempt failed — B, the broken one — never the
+	// repaired A. Every attempt made edits, so the early-stop note never
+	// leads the error (spec SC-FR-022's edited-failure shape).
+	if ok || err == nil {
+		t.Fatalf("refresh = %v, %v; want false and the exhaustion error", ok, err)
+	}
+	wantErr := "customizations pending: the result failed 1 check(s) after 2 attempt(s):\n  " +
+		problemB + "\nThe last output was:\nmodel output"
+	if !strings.Contains(err.Error(), wantErr) {
+		t.Errorf("error = %q, want it to contain %q", err, wantErr)
+	}
+	if strings.Contains(err.Error(), problemA) {
+		t.Errorf("error = %q, names the repaired check %q; exhaustion must name the check the last attempt actually failed", err, problemA)
+	}
+	for _, want := range []string{
+		"attempt 1/2 failed: " + problemA,
+		"repairing in place with 1 problems",
+		"attempt 2/2 failed: " + problemB,
+	} {
+		if !strings.Contains(f.out, want) {
+			t.Errorf("output lacks %q:\n%s", want, f.out)
+		}
+	}
+	if strings.Contains(f.out, "no edits — restarting with fresh staging") {
+		t.Errorf("output announces a fresh restart, but the failed attempt made edits; repair mode must hold:\n%s", f.out)
+	}
+	// The repo's files and lock are exactly as before the refresh:
+	// nothing was installed.
+	if !maps.Equal(before, treeContent(t, dir)) {
+		t.Error("the repo's files and lock changed; an exhausted refresh must leave the repo as it was")
+	}
+	// The model ran exactly the attempts the budget allows — the second
+	// in the same kept staging directory as the first, since the failed
+	// attempt made edits and the re-break kept it that way — and the
+	// deferred cleanup leaves no staging directory behind.
+	if got := f.modelRuns(); got != 2 {
+		t.Errorf("ran the model %d time(s), want exactly 2: exhaustion stops after the budget's last attempt", got)
+	}
+	if len(staged) != 2 {
+		t.Fatalf("the scripted attempts ran in %d staging director(y/ies), want 2", len(staged))
+	}
+	if staged[1] != staged[0] {
+		t.Errorf("the repair attempt ran in %s, but the failed attempt ran in %s; a repair must reuse the staging directory", staged[1], staged[0])
+	}
+	if _, err := os.Stat(staged[0]); !os.IsNotExist(err) {
+		t.Errorf("the staging %s leaked after exhaustion: %v", staged[0], err)
+	}
+}
+
+// Task 4.8 (spec SC-FR-024, timeout scenario): a refresh whose model run
+// blocks past the lowered customizationTimeout budget fails with
+// context.DeadlineExceeded — whether the deadline fires mid-run or at the
+// loop-top gate, both paths converge on the ctx error, so the assertion
+// checks the chain rather than the wrap — the repo's files and lock stay
+// exactly as before the refresh, and no staging temp directory leaks: the
+// single deferred removal covers the current attempt's directory (design
+// D6). The temp root is scoped to this test through TMPDIR, so the glob
+// proves every staging directory the timed-out refresh created is gone —
+// including one staged before the first attempt, which no scripted entry
+// ever sees. The single scripted attempt doubles as the budget guard: a
+// loop that started another attempt once the deadline had fired would
+// trip the script's over-run check (spec SC-FR-024, budget respected).
+// The substitution's restoration is pinned by
+// TestWithConfigurationPoints_SubstituteAndRestore (task 4.1) and is not
+// restated here.
+func TestRefreshCustomizations_DeadlineExhaustionChangesNothing(t *testing.T) {
+	// GIVEN: a repo needing a refresh whose model run blocks past the
+	// lowered budget. The scoped temp root is prepared after the first,
+	// successful refresh, so that refresh's staging never enters it.
+	f, dir := refreshedRepo(t)
+	f.speckit = "1.6.0"
+	tmp := t.TempDir()
+	t.Setenv("TMPDIR", tmp)
+	// The budget is tiny and the fake run blocks three budgets, so
+	// whenever the entry runs the deadline always fires while it is
+	// still blocked.
+	const (
+		budget = 100 * time.Millisecond
+		hang   = 3 * budget
+	)
+	withCustomizationTimeout(t, budget)
+	before := treeContent(t, dir)
+	var staged []string
+	f.model = f.attemptScript(
+		func(staging string) error {
+			staged = append(staged, staging)
+			// The run blocks past the deadline and edits nothing, so
+			// the attempt cannot pass its checks either.
+			time.Sleep(hang)
+			return nil
+		},
+	)
+
+	// WHEN: the deadline fires while the model run is blocked.
+	ok, err := f.refresh(dir, false)
+
+	// THEN: the refresh fails with the deadline in the error chain.
+	if ok || err == nil {
+		t.Fatalf("refresh = %v, %v; want false and the deadline error", ok, err)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %q, want context.DeadlineExceeded in the chain", err)
+	}
+	// The repo's files and lock are exactly as before the refresh:
+	// nothing was installed.
+	if !maps.Equal(before, treeContent(t, dir)) {
+		t.Error("the repo's files and lock changed; a timed-out refresh must leave the repo as it was")
+	}
+	// No staging temp directory leaked: every directory the refresh
+	// created is gone. The glob over the scoped root also covers a
+	// directory staged before the first attempt — a case the recorded
+	// paths cannot see.
+	leftovers, globErr := filepath.Glob(filepath.Join(tmp, "uf-init-*"))
+	if globErr != nil {
+		t.Fatalf("glob the scoped temp root: %v", globErr)
+	}
+	if len(leftovers) != 0 {
+		t.Errorf("the timed-out refresh leaked staging director(y/ies): %v", leftovers)
+	}
+	for i, staging := range staged {
+		if _, serr := os.Stat(staging); !os.IsNotExist(serr) {
+			t.Errorf("attempt %d's staging %s leaked: %v", i+1, staging, serr)
+		}
 	}
 }
 
