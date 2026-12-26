@@ -76,9 +76,12 @@ func TestRefreshCustomizations_InstallsShippedFiles(t *testing.T) {
 		writeTree(t, dir, ".specify/templates/plan-template.md", "my template", 0o644)
 		writeTree(t, dir, ".specify/memory/constitution.md", "my constitution", 0o644)
 		writeTree(t, dir, "openspec/config.yaml", "my config", 0o644)
-		ok, out, err := f.refresh(dir, false)
-		if err != nil || !ok {
-			t.Fatalf("repo %d: refresh = %v, %v; want true, nil\n%s", i, ok, err, out)
+		ok, err := f.refresh(dir, false)
+		if err != nil {
+			t.Fatalf("repo %d: refresh error = %v, want none\n%s", i, err, f.out)
+		}
+		if !ok || f.modelRuns() != 0 {
+			t.Errorf("repo %d: refresh = %v after %d model run(s), want true without one", i, ok, f.modelRuns())
 		}
 		for path, want := range map[string]string{
 			planPath:                              string(f.shipped.files[planPath].data),
@@ -98,8 +101,8 @@ func TestRefreshCustomizations_InstallsShippedFiles(t *testing.T) {
 		if reasons := refreshReasons(s, true); len(reasons) != 0 {
 			t.Errorf("repo %d: still needs a refresh: %v", i, reasons)
 		}
-		if ok, out, err := f.refresh(dir, true); ok || err != nil || !strings.Contains(out, "up to date") {
-			t.Errorf("repo %d: second refresh = %v, %v, %q; want nothing to do", i, ok, err, out)
+		if ok, err := f.refresh(dir, true); ok || err != nil || !strings.Contains(f.out, "up to date") {
+			t.Errorf("repo %d: second refresh = %v, %v, %q; want nothing to do", i, ok, err, f.out)
 		}
 	}
 	info, err := os.Stat(filepath.Join(dirs[0], scriptPath))
@@ -125,11 +128,8 @@ func TestRefreshCustomizations_ShippedNeedsOnlyVersions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("refresh: %v", err)
 	}
-	if !refreshed {
-		t.Error("refreshed = false for a repo without a lock")
-	}
-	if want := []string{"specify --version", "openspec --version"}; !slices.Equal(f.calls, want) {
-		t.Errorf("ran %v, want %v", f.calls, want)
+	if want := []string{"specify --version", "openspec --version"}; !refreshed || !slices.Equal(f.calls, want) {
+		t.Errorf("refreshed = %v after running %v, want true after %v", refreshed, f.calls, want)
 	}
 }
 
@@ -141,13 +141,20 @@ func TestRefreshCustomizations_ShippedTriggers(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f, dir := supportedTools(t), t.TempDir()
-			if _, _, err := f.refresh(dir, false); err != nil {
+			first, err := f.refresh(dir, false)
+			if err != nil {
 				t.Fatalf("first refresh: %v", err)
 			}
+			if !first {
+				t.Fatalf("first refresh = %v, want true", first)
+			}
 			changeLock(t, dir, change)
-			ok, out, err := f.refresh(dir, false)
-			if !ok || err != nil || !strings.Contains(out, "newer shipped files are available") {
-				t.Errorf("refresh = %v, %v, %q; want the shipped files installed", ok, err, out)
+			ok, err := f.refresh(dir, false)
+			if err != nil {
+				t.Fatalf("refresh error = %v, want none", err)
+			}
+			if !ok || !strings.Contains(f.out, "newer shipped files are available") {
+				t.Errorf("refresh = %v, %q; want the shipped files installed", ok, f.out)
 			}
 			if s := inspectShipped(t, dir, f.speckit, f.openspec, f.shipped); s.Lock.Source != "shipped" || s.Lock.Revision != 3 {
 				t.Errorf("lock = %+v, want revision 3", s.Lock)
@@ -158,25 +165,30 @@ func TestRefreshCustomizations_ShippedTriggers(t *testing.T) {
 
 func TestRefreshCustomizations_ShippedKeepsEdits(t *testing.T) {
 	f, dir := supportedTools(t), t.TempDir()
-	if _, _, err := f.refresh(dir, false); err != nil {
+	first, err := f.refresh(dir, false)
+	if err != nil {
 		t.Fatalf("first refresh: %v", err)
+	}
+	if !first {
+		t.Fatalf("first refresh = %v, want true", first)
 	}
 	edited := readTree(t, dir, planPath) + "\nour note\n"
 	writeTree(t, dir, planPath, edited, 0o644)
 	changeLock(t, dir, func(l *CustomizationLock) { l.Revision = 2 })
 	before := treeContent(t, dir)
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath) {
-		t.Errorf("refresh = %v, %v; want the edited file to stop it", ok, err)
+	ok, err := f.refresh(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath) {
+		t.Errorf("refresh error = %v, want the edited file to stop it", err)
 	}
-	if !maps.Equal(before, treeContent(t, dir)) {
-		t.Error("a refused refresh changed files")
+	if ok || !maps.Equal(before, treeContent(t, dir)) {
+		t.Errorf("refresh = %v, want false and unchanged files", ok)
 	}
 
 	if err := AcceptCustomizations(dir, []string{planPath}); err != nil {
 		t.Fatalf("accept: %v", err)
 	}
 	writeTree(t, dir, implementPath, "edited", 0o644)
-	if ok, _, err := f.refresh(dir, true); !ok || err != nil {
+	if ok, err := f.refresh(dir, true); !ok || err != nil {
 		t.Fatalf("forced refresh = %v, %v; want true, nil", ok, err)
 	}
 	if got := readTree(t, dir, planPath); got != edited {
@@ -190,8 +202,12 @@ func TestRefreshCustomizations_ShippedKeepsEdits(t *testing.T) {
 func TestRefreshCustomizations_NewerUF(t *testing.T) {
 	setup := func(t *testing.T) (*fakeTools, string) {
 		f, dir := supportedTools(t), t.TempDir()
-		if _, _, err := f.refresh(dir, false); err != nil {
+		first, err := f.refresh(dir, false)
+		if err != nil {
 			t.Fatalf("first refresh: %v", err)
+		}
+		if !first {
+			t.Fatalf("first refresh = %v, want true", first)
 		}
 		// The newer uf has other instructions and rules.
 		writeTree(t, dir, implementPath, "new guardrails", 0o644)
@@ -207,9 +223,12 @@ func TestRefreshCustomizations_NewerUF(t *testing.T) {
 			f, dir := setup(t)
 			f.speckit = speckit
 			before := treeContent(t, dir)
-			ok, out, err := f.refresh(dir, false)
-			if ok || err != nil || !strings.Contains(out, "a newer uf wrote these files (revision 4, this uf has 3)") {
-				t.Errorf("refresh = %v, %v, %q; want nothing done and the newer uf named", ok, err, out)
+			ok, err := f.refresh(dir, false)
+			if err != nil {
+				t.Fatalf("refresh error = %v, want none", err)
+			}
+			if ok || !strings.Contains(f.out, "a newer uf wrote these files (revision 4, this uf has 3)") {
+				t.Errorf("refresh = %v, %q; want nothing done and the newer uf named", ok, f.out)
 			}
 			if !maps.Equal(before, treeContent(t, dir)) {
 				t.Error("files changed")
@@ -219,7 +238,7 @@ func TestRefreshCustomizations_NewerUF(t *testing.T) {
 	t.Run("forced over an edit", func(t *testing.T) {
 		f, dir := setup(t)
 		writeTree(t, dir, scriptPath, "edited", 0o755)
-		if ok, _, err := f.refresh(dir, true); ok || err == nil || !strings.Contains(err.Error(), "upgrade uf first") {
+		if ok, err := f.refresh(dir, true); ok || err == nil || !strings.Contains(err.Error(), "upgrade uf first") {
 			t.Errorf("refresh = %v, %v; want older files refused", ok, err)
 		}
 	})
@@ -229,30 +248,38 @@ func TestRefreshCustomizations_NewerUF(t *testing.T) {
 func TestRefreshCustomizations_ShippedNeverDowngrades(t *testing.T) {
 	f := supportedTools(t)
 	dir := t.TempDir()
-	if _, _, err := f.refresh(dir, false); err != nil {
+	first, err := f.refresh(dir, false)
+	if err != nil {
 		t.Fatalf("first refresh: %v", err)
+	}
+	if !first {
+		t.Fatalf("first refresh = %v, want true", first)
 	}
 	changeLock(t, dir, func(l *CustomizationLock) { l.Source, l.Revision, l.SpeckitVersion = sourceModel, 0, "1.6.0" })
 	before := treeContent(t, dir)
-	if ok, _, err := f.refresh(dir, false); ok || err != nil {
-		t.Errorf("refresh = %v, %v; want false, nil", ok, err)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
 	}
-	if !maps.Equal(before, treeContent(t, dir)) {
-		t.Error("files changed")
+	if ok || !maps.Equal(before, treeContent(t, dir)) {
+		t.Errorf("refresh = %v, want false and unchanged files", ok)
 	}
 }
 
 func TestRefreshCustomizations_FallbackNamesVersions(t *testing.T) {
 	f, dir := supportedTools(t), t.TempDir()
 	f.speckit, f.missing = "1.4.8", ""
-	ok, out, err := f.refresh(dir, false)
-	if !ok || err != nil || f.modelRuns() != 1 {
-		t.Fatalf("refresh = %v, %v after %d model run(s); want one model run", ok, err, f.modelRuns())
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
+	}
+	if !ok || f.modelRuns() != 1 {
+		t.Errorf("refresh = %v after %d model run(s), want true after one", ok, f.modelRuns())
 	}
 	want := "Speckit 1.4.8 and OpenSpec 1.14.1 are installed; this uf ships files for Speckit 1.5.1 and OpenSpec 1.14.1\n" +
 		"  applying customizations with OpenCode (takes several minutes)"
-	if !strings.Contains(out, want) {
-		t.Errorf("output lacks %q:\n%s", want, out)
+	if !strings.Contains(f.out, want) {
+		t.Errorf("output lacks %q:\n%s", want, f.out)
 	}
 	if s := inspectShipped(t, dir, f.speckit, f.openspec, f.shipped); s.Lock.Source != "model" || s.Lock.Revision != 0 {
 		t.Errorf("lock = %+v, want source model", s.Lock)
@@ -260,7 +287,7 @@ func TestRefreshCustomizations_FallbackNamesVersions(t *testing.T) {
 
 	f, dir = supportedTools(t), t.TempDir()
 	f.speckit, f.missing, f.strict = "1.5.1-beta", "", true
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "Speckit 1.5.1-beta") || f.modelRuns() != 0 {
+	if ok, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "Speckit 1.5.1-beta") || f.modelRuns() != 0 {
 		t.Errorf("strict refresh = %v, %v after %d model run(s); want an error and no model", ok, err, f.modelRuns())
 	}
 }
@@ -425,8 +452,11 @@ func TestShippedFiles_AreCurrent(t *testing.T) {
 		t.Errorf("%s; run make ship-spec-files", p)
 	}
 	v, err := SupportedToolVersions()
-	if err != nil || v != set.SupportedTools {
-		t.Errorf("SupportedToolVersions = %+v, %v; want %+v", v, err, set.SupportedTools)
+	if err != nil {
+		t.Fatalf("SupportedToolVersions: %v", err)
+	}
+	if v != set.SupportedTools {
+		t.Errorf("SupportedToolVersions = %+v, want %+v", v, set.SupportedTools)
 	}
 }
 
@@ -444,8 +474,15 @@ func generateOptions(f *fakeTools, dir string) CustomizationOptions {
 
 func TestGenerateShippedFiles(t *testing.T) {
 	f, dir := newFakeTools(t), t.TempDir()
-	if _, _, err := GenerateShippedFiles(generateOptions(f, dir)); err == nil || !strings.Contains(err.Error(), "source checkout") {
+	got, changed, err := GenerateShippedFiles(generateOptions(f, dir))
+	if err == nil || !strings.Contains(err.Error(), "source checkout") {
 		t.Errorf("outside the checkout: error = %v, want it refused", err)
+	}
+	if got != (SupportedTools{}) {
+		t.Errorf("outside the checkout: versions = %+v, want none", got)
+	}
+	if changed || f.modelRuns() != 0 {
+		t.Errorf("outside the checkout: changed = %v after %d model run(s), want nothing done", changed, f.modelRuns())
 	}
 	writeTree(t, dir, ShippedDir+"/manifest.json", "{}", 0o644)
 	writeTree(t, dir, ShippedDir+"/.opencode/commands/gone.md", "removed upstream", 0o644)
@@ -527,11 +564,11 @@ func TestCheckShippedFiles(t *testing.T) {
 		f := supportedTools(t)
 		tt.change(f)
 		got, err := CheckShippedFiles(generateOptions(f, t.TempDir()))
-		if err != nil || !slices.Equal(got, tt.want) {
-			t.Errorf("%s: problems = %q, %v; want %q", name, got, err, tt.want)
+		if err != nil {
+			t.Fatalf("%s: error = %v, want none", name, err)
 		}
-		if f.modelRuns() != 0 {
-			t.Errorf("%s: ran a model", name)
+		if !slices.Equal(got, tt.want) || f.modelRuns() != 0 {
+			t.Errorf("%s: problems = %q after %d model run(s), want %q without one", name, got, f.modelRuns(), tt.want)
 		}
 		// CI has no OpenCode, and specify init insists on it otherwise.
 		if !slices.ContainsFunc(f.calls, func(c string) bool {
@@ -562,6 +599,28 @@ func TestSameGenerated(t *testing.T) {
 	} {
 		if got := sameGenerated(tt.path, []byte(old), []byte(tt.content)); got != tt.want {
 			t.Errorf("%s: sameGenerated = %v, want %v", name, got, tt.want)
+		}
+	}
+}
+
+func TestCustomizationStatus_Origin(t *testing.T) {
+	for name, tt := range map[string]struct {
+		lock                 *CustomizationLock
+		wantModel, wantOlder bool
+	}{
+		"no lock":        {nil, false, false},
+		"from a model":   {&CustomizationLock{Source: sourceModel}, true, false},
+		"without source": {&CustomizationLock{}, true, false},
+		"older revision": {&CustomizationLock{Source: sourceShipped, Revision: 2}, false, true},
+		"same revision":  {&CustomizationLock{Source: sourceShipped, Revision: 3}, false, false},
+		"newer revision": {&CustomizationLock{Source: sourceShipped, Revision: 4}, false, false},
+	} {
+		s := &CustomizationStatus{Lock: tt.lock, SupportedTools: SupportedTools{Revision: 3}}
+		if got := s.FromModel(); got != tt.wantModel {
+			t.Errorf("%s: FromModel = %v, want %v", name, got, tt.wantModel)
+		}
+		if got := s.OlderRevision(); got != tt.wantOlder {
+			t.Errorf("%s: OlderRevision = %v, want %v", name, got, tt.wantOlder)
 		}
 	}
 }

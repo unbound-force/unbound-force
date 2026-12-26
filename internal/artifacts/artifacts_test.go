@@ -47,7 +47,9 @@ func TestFindArtifacts_SkipsNonJSON(t *testing.T) {
 	// Write a non-JSON file
 	_ = os.WriteFile(filepath.Join(dir, "readme.md"), []byte("# hello"), 0644) //nolint:errcheck // test setup
 	// Write a valid artifact
-	_ = artifacts.WriteArtifact(dir, "gaze", "quality-report", "r1", map[string]string{}) //nolint:errcheck // test setup
+	if err := artifacts.WriteArtifact(dir, "gaze", "quality-report", "r1", map[string]string{}); err != nil {
+		t.Fatalf("WriteArtifact: %v", err)
+	}
 
 	paths, err := artifacts.FindArtifacts(dir, "quality-report")
 	if err != nil {
@@ -60,10 +62,15 @@ func TestFindArtifacts_SkipsNonJSON(t *testing.T) {
 
 func TestReadEnvelope_ValidFile(t *testing.T) {
 	dir := t.TempDir()
-	_ = artifacts.WriteArtifact(dir, "divisor", "review-verdict", "v1", map[string]string{"decision": "approve"}) //nolint:errcheck // test setup
+	if err := artifacts.WriteArtifact(dir, "divisor", "review-verdict", "v1", map[string]string{"decision": "approve"}); err != nil {
+		t.Fatalf("WriteArtifact: %v", err)
+	}
 
 	// Find the written file
-	paths, _ := artifacts.FindArtifacts(dir, "review-verdict")
+	paths, err := artifacts.FindArtifacts(dir, "review-verdict")
+	if err != nil {
+		t.Fatalf("FindArtifacts: %v", err)
+	}
 	if len(paths) == 0 {
 		t.Fatal("no artifact found")
 	}
@@ -275,12 +282,18 @@ func TestWriteArtifact_CustomHero(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	paths, _ := artifacts.FindArtifacts(dir, "quality-report")
+	paths, err := artifacts.FindArtifacts(dir, "quality-report")
+	if err != nil {
+		t.Fatalf("FindArtifacts: %v", err)
+	}
 	if len(paths) != 1 {
 		t.Fatal("expected 1 artifact")
 	}
 
-	env, _ := artifacts.ReadEnvelope(paths[0])
+	env, err := artifacts.ReadEnvelope(paths[0])
+	if err != nil {
+		t.Fatalf("ReadEnvelope: %v", err)
+	}
 	if env.Hero != "gaze" {
 		t.Errorf("Hero = %q, want gaze", env.Hero)
 	}

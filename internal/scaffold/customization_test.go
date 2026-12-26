@@ -51,6 +51,7 @@ type fakeTools struct {
 	speckit, openspec string
 	missing           string // tool that LookPath does not find
 	uncommitted       string // git diff output
+	out               string // output of the last refresh
 	// model edits staging; nil applies every rule correctly.
 	model func(dir string) error
 	// script, when set, is a second stock script specify writes.
@@ -147,7 +148,8 @@ func (f *fakeTools) modelRuns() int {
 	return n
 }
 
-func (f *fakeTools) refresh(dir string, force bool) (bool, string, error) {
+// refresh runs a refresh and leaves its output in f.out.
+func (f *fakeTools) refresh(dir string, force bool) (bool, error) {
 	var out bytes.Buffer
 	ok, err := RefreshCustomizations(CustomizationOptions{
 		TargetDir: dir, Version: "1.2.3", Force: force, Strict: f.strict, Stdout: &out,
@@ -160,7 +162,8 @@ func (f *fakeTools) refresh(dir string, force bool) (bool, string, error) {
 			return "/bin/" + name, nil
 		},
 	})
-	return ok, out.String(), err
+	f.out = out.String()
+	return ok, err
 }
 
 func newFakeTools(t *testing.T) *fakeTools {
@@ -173,7 +176,7 @@ func newFakeTools(t *testing.T) *fakeTools {
 func refreshedRepo(t *testing.T) (*fakeTools, string) {
 	t.Helper()
 	f, dir := newFakeTools(t), t.TempDir()
-	if ok, _, err := f.refresh(dir, false); err != nil || !ok {
+	if ok, err := f.refresh(dir, false); err != nil || !ok {
 		t.Fatalf("first refresh = %v, %v; want true, nil", ok, err)
 	}
 	f.calls = nil
@@ -232,12 +235,12 @@ func TestRefreshCustomizations_FirstRun(t *testing.T) {
 		stagedConfig = readTree(t, staging, "opencode.json")
 		return f.applyRules(staging)
 	}
-	ok, out, err := f.refresh(dir, false)
-	if err != nil || !ok {
-		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
 	}
-	if !strings.Contains(out, "no .uf/init.lock.json yet") {
-		t.Errorf("output does not give the reason:\n%s", out)
+	if !ok || !strings.Contains(f.out, "no .uf/init.lock.json yet") {
+		t.Errorf("refresh = %v, want true and the reason in the output:\n%s", ok, f.out)
 	}
 	if want := stockText(planPath, "1.5.1") + goodText(planPath); readTree(t, dir, planPath) != want {
 		t.Errorf("plan command was not refreshed and customized: %q", readTree(t, dir, planPath))
@@ -294,18 +297,18 @@ func TestRefreshCustomizations_SecondRunChangesNothing(t *testing.T) {
 	for _, force := range []bool{false, true} {
 		f, dir := refreshedRepo(t)
 		before := treeContent(t, dir)
-		ok, out, err := f.refresh(dir, force)
-		if err != nil || ok {
-			t.Errorf("force=%v: refresh = %v, %v; want false, nil", force, ok, err)
+		ok, err := f.refresh(dir, force)
+		if err != nil {
+			t.Fatalf("refresh error = %v, want none", err)
+		}
+		if ok || !strings.Contains(f.out, "up to date") {
+			t.Errorf("force=%v: refresh = %v, output %q; want false and up to date", force, ok, f.out)
 		}
 		if f.modelRuns() != 0 {
 			t.Errorf("force=%v: ran the model %d time(s), want 0", force, f.modelRuns())
 		}
 		if !maps.Equal(before, treeContent(t, dir)) {
 			t.Errorf("force=%v: files changed", force)
-		}
-		if !strings.Contains(out, "up to date") {
-			t.Errorf("force=%v: output = %q, want up to date", force, out)
 		}
 	}
 }
@@ -354,12 +357,12 @@ func TestRefreshCustomizations_Triggers(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f, dir := refreshedRepo(t)
 			tt.change(t, f, dir)
-			ok, out, err := f.refresh(dir, tt.force)
-			if err != nil || !ok {
-				t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+			ok, err := f.refresh(dir, tt.force)
+			if err != nil {
+				t.Fatalf("refresh error = %v, want none", err)
 			}
-			if !strings.Contains(out, tt.reason) {
-				t.Errorf("output lacks %q:\n%s", tt.reason, out)
+			if !ok || !strings.Contains(f.out, tt.reason) {
+				t.Errorf("refresh = %v, want true and %q in the output:\n%s", ok, tt.reason, f.out)
 			}
 			s := inspect(t, dir, f.speckit, f.openspec)
 			if len(refreshReasons(s, true)) != 0 {
@@ -429,12 +432,12 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 			f.speckit = "1.6.0"
 			tt.setup(f)
 			before := treeContent(t, dir)
-			ok, _, err := f.refresh(dir, false)
-			if err == nil || ok {
-				t.Fatalf("refresh = %v, %v; want false and an error", ok, err)
+			ok, err := f.refresh(dir, false)
+			if err == nil {
+				t.Fatalf("refresh = %v without an error, want %q", ok, tt.want)
 			}
-			if !strings.Contains(err.Error(), tt.want) {
-				t.Errorf("error = %q, want it to contain %q", err, tt.want)
+			if ok || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("refresh = %v, %v; want false and %q", ok, err, tt.want)
 			}
 			if !maps.Equal(before, treeContent(t, dir)) {
 				t.Error("the repo's files changed")
@@ -446,8 +449,12 @@ func TestRefreshCustomizations_FailuresLeaveTheRepoAlone(t *testing.T) {
 func TestRefreshCustomizations_OlderToolAloneIsNotAnError(t *testing.T) {
 	f, dir := refreshedRepo(t)
 	f.speckit = "1.4.0"
-	if ok, _, err := f.refresh(dir, false); ok || err != nil {
-		t.Errorf("refresh = %v, %v; want false, nil", ok, err)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
+	}
+	if ok || f.modelRuns() != 0 {
+		t.Errorf("refresh = %v after %d model run(s), want nothing done", ok, f.modelRuns())
 	}
 }
 
@@ -456,14 +463,21 @@ func TestRefreshCustomizations_Edits(t *testing.T) {
 	edited := readTree(t, dir, planPath) + "\nour own note\n"
 	writeTree(t, dir, planPath, edited, 0o644)
 
-	ok, out, err := f.refresh(dir, false)
-	if ok || err != nil || !strings.Contains(out, "edited: "+planPath) {
-		t.Errorf("with nothing to refresh: %v, %v, output %q; want false, nil and the file named", ok, err, out)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
+	}
+	if ok || !strings.Contains(f.out, "edited: "+planPath) {
+		t.Errorf("with nothing to refresh: %v, output %q; want false and the file named", ok, f.out)
 	}
 
 	f.speckit = "1.6.0"
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath) {
+	ok, err = f.refresh(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath) {
 		t.Errorf("error = %v, want the edited file to block the refresh", err)
+	}
+	if ok || f.modelRuns() != 0 {
+		t.Errorf("refresh = %v after %d model run(s), want nothing done", ok, f.modelRuns())
 	}
 	if got := readTree(t, dir, planPath); got != edited {
 		t.Errorf("edited file changed: %q", got)
@@ -472,9 +486,12 @@ func TestRefreshCustomizations_Edits(t *testing.T) {
 	if err := AcceptCustomizations(dir, []string{"./" + planPath}); err != nil {
 		t.Fatalf("AcceptCustomizations: %v", err)
 	}
-	ok, out, err = f.refresh(dir, true)
-	if !ok || err != nil || !strings.Contains(out, "kept accepted edits: "+planPath) {
-		t.Fatalf("forced refresh = %v, %v, output %q; want true, nil and the kept file named", ok, err, out)
+	ok, err = f.refresh(dir, true)
+	if err != nil {
+		t.Fatalf("forced refresh error = %v, want none", err)
+	}
+	if !ok || !strings.Contains(f.out, "kept accepted edits: "+planPath) {
+		t.Errorf("forced refresh = %v, output %q; want true and the kept file named", ok, f.out)
 	}
 	if got := readTree(t, dir, planPath); got != edited {
 		t.Errorf("accepted file changed: %q", got)
@@ -494,12 +511,12 @@ func TestRefreshCustomizations_AcceptedFileThatBreaksARuleStops(t *testing.T) {
 		t.Fatalf("AcceptCustomizations: %v", err)
 	}
 	writeTree(t, dir, implementPath, "nothing", 0o644)
-	ok, _, err := f.refresh(dir, true)
-	if ok || err == nil || !strings.Contains(err.Error(), "accepted file "+implementPath) {
+	ok, err := f.refresh(dir, true)
+	if err == nil || !strings.Contains(err.Error(), "accepted file "+implementPath) {
 		t.Errorf("error = %v, want the accepted file named", err)
 	}
-	if f.modelRuns() != 0 {
-		t.Error("ran the model before noticing")
+	if ok || f.modelRuns() != 0 {
+		t.Errorf("refresh = %v after %d model run(s), want it to stop before the model", ok, f.modelRuns())
 	}
 }
 
@@ -508,13 +525,17 @@ func TestRefreshCustomizations_FirstRunKeepsUncommittedEdits(t *testing.T) {
 	writeTree(t, dir, ".git/HEAD", "", 0o644)
 	f.uncommitted = "warning: LF will be replaced\n" + planPath + "\n"
 	writeTree(t, dir, planPath, "work in progress", 0o644)
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath+"; keep them") {
+	ok, err := f.refresh(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "overwrite edits to "+planPath+"; keep them") {
 		t.Errorf("error = %v, want it to name only %s", err, planPath)
+	}
+	if ok || f.modelRuns() != 0 {
+		t.Errorf("refresh = %v after %d model run(s), want nothing done", ok, f.modelRuns())
 	}
 	if got := readTree(t, dir, planPath); got != "work in progress" {
 		t.Errorf("uncommitted edit was lost: %q", got)
 	}
-	if ok, _, err := f.refresh(dir, true); !ok || err != nil {
+	if ok, err := f.refresh(dir, true); !ok || err != nil {
 		t.Errorf("forced refresh = %v, %v; want true, nil", ok, err)
 	}
 }
@@ -536,15 +557,22 @@ func TestRefreshCustomizations_StopsWhenGitCannotTell(t *testing.T) {
 		})
 	}
 	ok, err := refresh(false)
+	if err == nil {
+		t.Fatalf("refresh = %v without an error, want it to stop", ok)
+	}
 	want := "refresh customizations: check for uncommitted edits (--force skips this check): git diff: exit status 128\nfatal: broken"
-	if ok || err == nil || err.Error() != want {
+	if ok || err.Error() != want {
 		t.Errorf("refresh = %v, %v; want false and %q", ok, err, want)
 	}
 	if got := readTree(t, dir, planPath); got != "work in progress" || f.modelRuns() != 0 {
 		t.Errorf("plan command = %q after %d model run(s), want it untouched", got, f.modelRuns())
 	}
-	if ok, err := refresh(true); !ok || err != nil {
-		t.Errorf("forced refresh = %v, %v; want true, nil", ok, err)
+	ok, err = refresh(true)
+	if err != nil {
+		t.Errorf("forced refresh error = %v, want none", err)
+	}
+	if !ok {
+		t.Errorf("forced refresh = %v, want true", ok)
 	}
 }
 
@@ -595,16 +623,22 @@ func TestRefreshCustomizations_Skipped(t *testing.T) {
 	for _, tool := range []string{"specify", "openspec"} {
 		f, dir := newFakeTools(t), t.TempDir()
 		f.missing = tool
-		ok, out, err := f.refresh(dir, false)
-		if ok || err != nil || !strings.Contains(out, "skipped ("+tool+" not found)") {
-			t.Errorf("without %s: %v, %v, output %q; want a skip", tool, ok, err, out)
+		ok, err := f.refresh(dir, false)
+		if err != nil {
+			t.Fatalf("refresh error = %v, want none", err)
+		}
+		if ok || !strings.Contains(f.out, "skipped ("+tool+" not found)") {
+			t.Errorf("without %s: %v, output %q; want a skip", tool, ok, f.out)
 		}
 	}
 	f, dir := newFakeTools(t), t.TempDir()
 	writeTree(t, dir, ".uf/config.yaml", "setup:\n  tools:\n    opencode:\n      method: skip\n", 0o644)
-	ok, out, err := f.refresh(dir, false)
-	if ok || err != nil || !strings.Contains(out, "skipped (opencode is set to method: skip)") {
-		t.Errorf("opted out: %v, %v, output %q; want a skip", ok, err, out)
+	ok, err := f.refresh(dir, false)
+	if err != nil {
+		t.Fatalf("refresh error = %v, want none", err)
+	}
+	if ok || !strings.Contains(f.out, "skipped (opencode is set to method: skip)") {
+		t.Errorf("opted out: %v, output %q; want a skip", ok, f.out)
 	}
 	if len(f.calls) != 0 {
 		t.Errorf("commands ran after opting out: %v", f.calls)
@@ -636,7 +670,10 @@ func TestRefreshCustomizations_ToolErrors(t *testing.T) {
 					return f.exec(ctx, d, env, name, args...)
 				},
 			})
-			if ok || err == nil || !strings.Contains(err.Error(), tt.want) {
+			if err == nil {
+				t.Fatalf("refresh = %v without an error, want %q", ok, tt.want)
+			}
+			if ok || !strings.Contains(err.Error(), tt.want) {
 				t.Errorf("refresh = %v, %v; want false and %q", ok, err, tt.want)
 			}
 		})
@@ -646,11 +683,12 @@ func TestRefreshCustomizations_ToolErrors(t *testing.T) {
 func TestRefreshCustomizations_InvalidOpencodeConfig(t *testing.T) {
 	f, dir := newFakeTools(t), t.TempDir()
 	writeTree(t, dir, "opencode.json", "{", 0o644)
-	if ok, _, err := f.refresh(dir, false); ok || err == nil || !strings.Contains(err.Error(), "parse opencode.json") {
+	ok, err := f.refresh(dir, false)
+	if err == nil || !strings.Contains(err.Error(), "parse opencode.json") {
 		t.Errorf("error = %v, want a parse error", err)
 	}
-	if f.modelRuns() != 0 {
-		t.Error("ran the model with an unknown configuration")
+	if ok || f.modelRuns() != 0 {
+		t.Errorf("refresh = %v after %d model run(s), want it to stop before the model", ok, f.modelRuns())
 	}
 }
 
@@ -764,8 +802,12 @@ func TestInspectCustomizations_RejectsBadLock(t *testing.T) {
 	} {
 		dir := t.TempDir()
 		writeTree(t, dir, CustomizationLockPath, tt.lock, 0o644)
-		if s, err := InspectCustomizations(dir, "", ""); err == nil || !strings.Contains(err.Error(), tt.want) || s != nil {
-			t.Errorf("%s: got %v, %v; want nil and an error with %q", name, s, err, tt.want)
+		s, err := InspectCustomizations(dir, "", "")
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: error = %v, want one with %q", name, err, tt.want)
+		}
+		if s != nil {
+			t.Errorf("%s: status = %+v, want none", name, s)
 		}
 	}
 }
