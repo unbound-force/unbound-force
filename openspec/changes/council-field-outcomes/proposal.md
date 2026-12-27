@@ -54,7 +54,7 @@ fleet checkouts are the durable source.
   `lookup-failed` instead of failing the run, and a rate limit
   ends lookups for the run (design D8; amended 2026-12-26 after
   a rate limit left the telemetry store's nightly collect with
-  no report, jflowers/get-out#53).
+  no report).
 - An offline test runs the join and labelling against recorded
   fixtures, with no GitHub or model calls.
 

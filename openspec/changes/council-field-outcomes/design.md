@@ -133,8 +133,8 @@ artifacts.
 
 Amended 2026-12-26: the telemetry store's nightly collect on
 mini1 wrote no report because one lookup hit the GitHub GraphQL
-rate limit, which the whole agent fleet shares
-(jflowers/get-out#53), and the log said only
+rate limit, which the whole agent fleet shares, and the log
+said only
 `gh api graphql: exit status 1`.
 
 - **Reason kept.** `ghLookup` reads gh's stdout and stderr
