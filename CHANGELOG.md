@@ -1979,6 +1979,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-keep-speckit-files: `uf init` no longer fails in a fresh
+  clone of a repo that ignores `.specify/scripts` but commits its
+  customized Speckit commands. The missing scripts made it run a
+  first-time `specify init`, which put stock files over them, and
+  the refresh then stopped with "it would overwrite edits". It now
+  runs `specify init --here --integration none` there, which
+  leaves those files alone. A locked script whose lint fixes
+  restore the locked bytes now counts as a missing fix rather
+  than a user edit, so the refresh restores what the keep mode
+  rewrote instead of stopping. (Closes: #1783, Docs: #1787)
 - review-dispatch-dedup-inherited-runs: `plan_review_dispatch` now
   drops an agent's second run when both runs inherit the parent
   session's model with the same variant. On a matrix whose profiles

@@ -12323,6 +12323,61 @@ func TestInitSubTools_OpenSpecKeepsInstalledFiles(t *testing.T) {
 	}
 }
 
+// The speckit analog of the test above: a repo can commit its
+// speckit commands and ignore .specify/scripts, so a fresh clone
+// has the commands and no scripts directory. A plain init would
+// put stock files over the customized ones.
+func TestInitSubTools_SpecifyKeepsInstalledFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		want string
+	}{
+		{"speckit command", ".opencode/commands/speckit.plan.md",
+			"specify init --here --integration none --offline --force"},
+		{"other command", ".opencode/commands/opsx-apply.md",
+			"specify init --here --integration opencode --offline --force"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Glob characters in the path must stay literal.
+			dir := filepath.Join(t.TempDir(), "repo[1]")
+			path := filepath.Join(dir, filepath.FromSlash(tc.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte("customized"), 0o644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			rec := &scaffoldCmdRecorder{errors: map[string]error{}}
+			results := initSubTools(&Options{
+				TargetDir:    dir,
+				LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+				ExecCmd:      rec.execCmd,
+				ExecCmdInDir: rec.execCmdInDir,
+			})
+
+			var inits []string
+			for _, call := range rec.calls {
+				if strings.HasPrefix(call, "specify init") {
+					inits = append(inits, call)
+				}
+			}
+			if len(inits) != 1 || inits[0] != tc.want {
+				t.Errorf("specify init calls = %q, want only %q", inits, tc.want)
+			}
+			action := ""
+			for _, r := range results {
+				if r.name == ".specify/" {
+					action = r.action
+				}
+			}
+			if action != "initialized" {
+				t.Errorf(".specify/ action = %q, want %q", action, "initialized")
+			}
+		})
+	}
+}
+
 func TestInitSubTools_OpenSpecSkipped(t *testing.T) {
 	dir := t.TempDir()
 	// Create openspec/config.yaml — should skip openspec init with

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -72,6 +73,9 @@ type fakeTools struct {
 	strict  bool
 	calls   []string
 	env     []string
+	// mu guards calls: initSubTools runs its sub-tools in separate
+	// goroutines, so exec appends from several of them at once.
+	mu sync.Mutex
 }
 
 func writeTree(t *testing.T, dir, path, content string, mode os.FileMode) {
@@ -110,7 +114,9 @@ func (f *fakeTools) applyRules(dir string) error {
 }
 
 func (f *fakeTools) exec(_ context.Context, dir string, env []string, name string, args ...string) ([]byte, error) {
+	f.mu.Lock()
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
+	f.mu.Unlock()
 	version := map[string]string{"specify": f.speckit, "openspec": f.openspec}[name]
 	switch {
 	case name == "git" && args[0] == "diff":
@@ -131,9 +137,14 @@ func (f *fakeTools) exec(_ context.Context, dir string, env []string, name strin
 		err := model(dir)
 		return []byte(f.modelOut), err
 	}
-	for _, path := range ruleFiles() {
-		if path != taskstoissuesPath && strings.Contains(path, "speckit") == (name == "specify") {
-			writeTree(f.t, dir, path, stockText(path, version), 0o644)
+	// The keep-mode invocations — `--integration none` and `--tools
+	// none` (issue #1783) — write no agent files, so the customized
+	// commands already in the repo stay as they are.
+	if !slices.Contains(args, "none") {
+		for _, path := range ruleFiles() {
+			if path != taskstoissuesPath && strings.Contains(path, "speckit") == (name == "specify") {
+				writeTree(f.t, dir, path, stockText(path, version), 0o644)
+			}
 		}
 	}
 	if name == "specify" {
@@ -143,7 +154,11 @@ func (f *fakeTools) exec(_ context.Context, dir string, env []string, name strin
 		}
 		writeTree(f.t, dir, ".specify/integration.json", version, 0o644)
 		writeTree(f.t, dir, ".specify/templates/plan-template.md", "stock template", 0o644)
-		writeTree(f.t, dir, ".specify/memory/constitution.md", "stock constitution", 0o644)
+		// --force merge semantics keep user-owned memory; only a missing
+		// one is created (verified against specify 1.5.1).
+		if _, err := os.Stat(filepath.Join(dir, ".specify", "memory", "constitution.md")); err != nil {
+			writeTree(f.t, dir, ".specify/memory/constitution.md", "stock constitution", 0o644)
+		}
 	} else {
 		writeTree(f.t, dir, "openspec/config.yaml", "stock config", 0o644)
 	}
@@ -256,6 +271,28 @@ func (f *fakeTools) refresh(dir string, force bool) (bool, error) {
 	})
 	f.out = out.String()
 	return ok, err
+}
+
+// execInTarget adapts f.exec to scaffold.Options.ExecCmdInDir, which
+// carries no context or environment.
+func (f *fakeTools) execInTarget(dir, name string, args ...string) ([]byte, error) {
+	return f.exec(context.Background(), dir, nil, name, args...)
+}
+
+// initSubToolsIn runs uf init's sub-tool phase over dir with the fake
+// tools. cmd/unbound-force's init runs this phase and then
+// RefreshCustomizations; the keeper tests exercise the pair the same
+// way, with stand-ins that overwrite files like the real tools.
+func (f *fakeTools) initSubToolsIn(dir string) []subToolResult {
+	return initSubTools(&Options{
+		TargetDir: dir,
+		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/bin/specify", "openspec": "/bin/openspec"}),
+		ExecCmd: func(name string, args ...string) ([]byte, error) {
+			f.t.Errorf("ExecCmd ran for %s; sub-tools must run in the target directory", name)
+			return nil, errors.New("ExecCmd is not wired for sub-tool init")
+		},
+		ExecCmdInDir: f.execInTarget,
+	})
 }
 
 func newFakeTools(t *testing.T) *fakeTools {
@@ -402,6 +439,322 @@ func TestRefreshCustomizations_SecondRunChangesNothing(t *testing.T) {
 		if !maps.Equal(before, treeContent(t, dir)) {
 			t.Errorf("force=%v: files changed", force)
 		}
+	}
+}
+
+// changedFiles lists the paths whose content differs between two
+// treeContent snapshots, including files only one of them has.
+func changedFiles(before, after map[string]string) []string {
+	var out []string
+	for p, content := range before {
+		if after[p] != content {
+			out = append(out, p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// tracked drops the paths under the given directory prefixes from
+// a snapshot: a repo that ignores those directories does not track
+// what the sub-tool inits create there.
+func tracked(files map[string]string, prefixes ...string) map[string]string {
+	out := maps.Clone(files)
+	for p := range out {
+		for _, prefix := range prefixes {
+			if strings.HasPrefix(p, prefix) {
+				delete(out, p)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// inspectEmbedded inspects a repo against the real embedded
+// shipped set, at the supported versions.
+func inspectEmbedded(t *testing.T, dir string) *CustomizationStatus {
+	t.Helper()
+	set, err := embeddedShippedSet()
+	if err != nil {
+		t.Fatalf("embedded shipped set: %v", err)
+	}
+	return inspectShipped(t, dir, "1.5.1", "1.14.1", set)
+}
+
+// customShippedSet builds a shipped set for the supported versions
+// whose files the fake tools can reproduce: rule-complete commands,
+// the fixed lint script, and the .specify/ state the keep mode
+// rewrites. The real embedded set cannot serve the speckit keeper
+// scenario because its stock script preimage is not derivable
+// hermetically; here the pair is pinned by fixScriptLint itself.
+func customShippedSet(t *testing.T) *shippedSet {
+	t.Helper()
+	_, hash, err := customizationInstructions()
+	if err != nil {
+		t.Fatalf("instructions: %v", err)
+	}
+	files := map[string]stagedFile{}
+	for _, path := range ruleFiles() {
+		files[path] = stagedFile{
+			path: path,
+			data: []byte(stockText(path, "1.5.1") + goodText(path)),
+			mode: os.FileMode(0o644),
+		}
+	}
+	for path, content := range map[string]string{
+		scriptPath:                            "#!/bin/sh\n# 1.5.1\n",
+		lintScriptPath:                        lintedScript,
+		".specify/integration.json":           "1.5.1",
+		".specify/templates/plan-template.md": "stock template",
+	} {
+		mode := os.FileMode(0o644)
+		if strings.HasSuffix(path, ".sh") {
+			mode = os.FileMode(0o755)
+		}
+		files[path] = stagedFile{path: path, data: []byte(content), mode: mode}
+	}
+	return &shippedSet{
+		SupportedTools:     SupportedTools{Speckit: "1.5.1", OpenSpec: "1.14.1", Revision: 1},
+		instructionsSHA256: hash,
+		files:              files,
+	}
+}
+
+// TestUfInit_KeepsOpenSpecFilesWhenOpenspecDirIsIgnored runs the
+// sub-tool phase and the customizations refresh back to back, the
+// way cmd/unbound-force's init does, over a repo that commits its
+// customized OpenSpec files and ignores openspec/ — issue #1783's
+// keeper scenario (acceptance criteria 1, 3, and 5). The stand-ins
+// overwrite files like the real tools, so a regression to the
+// first-time invocation puts stock over the customized files and
+// fails the content assertions.
+func TestUfInit_KeepsOpenSpecFilesWhenOpenspecDirIsIgnored(t *testing.T) {
+	f := newFakeTools(t)
+	f.shipped = nil // the real embedded shipped files
+	dir := t.TempDir()
+	if ok, err := f.refresh(dir, false); err != nil || !ok {
+		t.Fatalf("build: refresh = %v, %v; want true, nil", ok, err)
+	}
+	// The keeper repo commits .opencode/dcp.jsonc, so the sub-tool
+	// phase must find it already configured.
+	writeTree(t, dir, ".opencode/dcp.jsonc", dcpConfigContent, 0o644)
+	f.calls = nil
+	before := tracked(treeContent(t, dir), "openspec/")
+
+	f.initSubToolsIn(dir)
+	if ok, err := f.refresh(dir, false); err != nil || ok {
+		t.Fatalf("refresh after init = %v, %v; want false, nil (up to date)", ok, err)
+	}
+	if !strings.Contains(f.out, "up to date") {
+		t.Errorf("refresh output %q, want up to date", f.out)
+	}
+	if !slices.Contains(f.calls, "openspec init --tools none") {
+		t.Errorf("calls = %q, want the keep-mode openspec init", f.calls)
+	}
+	if slices.Contains(f.calls, "openspec init --tools opencode") {
+		t.Error("openspec ran a first-time init over the customized files")
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "specify init") {
+			t.Errorf("specify ran (%s); .specify/scripts exists so it must not", call)
+		}
+	}
+	set, err := embeddedShippedSet()
+	if err != nil {
+		t.Fatalf("embedded shipped set: %v", err)
+	}
+	for _, path := range []string{
+		".opencode/commands/opsx-apply.md",
+		".opencode/commands/opsx-propose.md",
+		".opencode/skills/openspec-propose/SKILL.md",
+		".opencode/commands/speckit.plan.md",
+		scriptPath,
+	} {
+		if got, want := readTree(t, dir, path), string(set.files[path].data); got != want {
+			t.Errorf("%s was left stock or changed; want the shipped content", path)
+		}
+	}
+	if got := changedFiles(before, tracked(treeContent(t, dir), "openspec/")); len(got) > 0 {
+		t.Errorf("the first uf init changed tracked files: %v", got)
+	}
+
+	f.calls = nil
+	before2 := tracked(treeContent(t, dir), "openspec/")
+	f.initSubToolsIn(dir)
+	if ok, err := f.refresh(dir, false); err != nil || ok {
+		t.Fatalf("second refresh = %v, %v; want false, nil", ok, err)
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "openspec init") || strings.HasPrefix(call, "specify init") {
+			t.Errorf("second run re-ran a sub-tool init: %s", call)
+		}
+	}
+	if got := changedFiles(before2, tracked(treeContent(t, dir), "openspec/")); len(got) > 0 {
+		t.Errorf("the second uf init changed files: %v", got)
+	}
+}
+
+// TestUfInit_UserEditStillBlocksTheRefresh: with a refresh needed
+// (the /uf.init instructions changed, as they do on a uf upgrade),
+// a real user edit stops it, names only the edited file, and
+// survives (issue #1783, acceptance criterion 2).
+func TestUfInit_UserEditStillBlocksTheRefresh(t *testing.T) {
+	f := newFakeTools(t)
+	f.shipped = nil
+	dir := t.TempDir()
+	if ok, err := f.refresh(dir, false); err != nil || !ok {
+		t.Fatalf("build: refresh = %v, %v; want true, nil", ok, err)
+	}
+	s := inspectEmbedded(t, dir)
+	s.Lock.InstructionsSHA256 = strings.Repeat("0", 64)
+	data, err := s.Lock.encode()
+	if err != nil {
+		t.Fatalf("encode lock: %v", err)
+	}
+	writeTree(t, dir, CustomizationLockPath, string(data), 0o644)
+
+	const edited = ".opencode/commands/opsx-apply.md"
+	writeTree(t, dir, edited, readTree(t, dir, edited)+"\n<!-- my tweak -->\n", 0o644)
+
+	f.calls = nil
+	f.initSubToolsIn(dir)
+	ok, err := f.refresh(dir, false)
+	if err == nil {
+		t.Fatalf("refresh = %v, want the overwrite-edits error", ok)
+	}
+	if !strings.Contains(err.Error(), "it would overwrite edits to "+edited) {
+		t.Errorf("error = %v, want it to name %s", err, edited)
+	}
+	for _, other := range []string{"opsx-propose", "speckit.plan", "openspec-propose"} {
+		if strings.Contains(err.Error(), other) {
+			t.Errorf("error = %v, names %s which the user did not edit", err, other)
+		}
+	}
+	if !strings.Contains(readTree(t, dir, edited), "<!-- my tweak -->") {
+		t.Error("the user edit did not survive")
+	}
+	if !slices.Contains(f.calls, "openspec init --tools none") {
+		t.Errorf("calls = %q, want the keep-mode openspec init", f.calls)
+	}
+}
+
+// TestUfInit_StillSetsUpARepoWithNoOpenSpecFiles: a repo with no
+// OpenSpec or Speckit files yet still gets the first-time
+// invocations, and the refresh installs the customized shipped
+// content over the stock the stand-ins wrote (issue #1783,
+// acceptance criterion 4).
+func TestUfInit_StillSetsUpARepoWithNoOpenSpecFiles(t *testing.T) {
+	f := newFakeTools(t)
+	f.shipped = nil
+	dir := t.TempDir()
+
+	f.initSubToolsIn(dir)
+	for _, want := range []string{
+		"openspec init --tools opencode",
+		"specify init --here --integration opencode --offline --force",
+	} {
+		if !slices.Contains(f.calls, want) {
+			t.Errorf("calls = %q, want %s", f.calls, want)
+		}
+	}
+	ok, err := f.refresh(dir, false)
+	if err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil", ok, err)
+	}
+	if !strings.Contains(f.out, "no .uf/init.lock.json yet") {
+		t.Errorf("refresh output %q, want the first-run reason", f.out)
+	}
+	set, err := embeddedShippedSet()
+	if err != nil {
+		t.Fatalf("embedded shipped set: %v", err)
+	}
+	for _, path := range []string{
+		".opencode/commands/opsx-apply.md",
+		".opencode/skills/openspec-propose/SKILL.md",
+		".opencode/commands/speckit.plan.md",
+		scriptPath,
+	} {
+		if got, want := readTree(t, dir, path), string(set.files[path].data); got != want {
+			t.Errorf("%s = %q, want the customized shipped content over the stock", path, got)
+		}
+	}
+	for _, path := range []string{CustomizationLockPath, "openspec/config.yaml", ".opencode/dcp.jsonc"} {
+		if _, err := os.Stat(filepath.Join(dir, filepath.FromSlash(path))); err != nil {
+			t.Errorf("%s: %v", path, err)
+		}
+	}
+}
+
+// TestUfInit_KeepsSpeckitFilesWhenScriptsDirIsIgnored is the
+// speckit analog of the keeper scenario: a repo that commits its
+// customized speckit commands and ignores .specify/scripts. Keep
+// mode writes the stock scripts; the refresh must classify them as
+// missing shellcheck fixes and restore them (issue #1783,
+// acceptance criteria 1, 3, and 5).
+func TestUfInit_KeepsSpeckitFilesWhenScriptsDirIsIgnored(t *testing.T) {
+	f := newFakeTools(t)
+	f.script = unlintedScript
+	f.shipped = customShippedSet(t)
+	dir := t.TempDir()
+	if ok, err := f.refresh(dir, false); err != nil || !ok {
+		t.Fatalf("build: refresh = %v, %v; want true, nil", ok, err)
+	}
+	// The keeper repo commits .opencode/dcp.jsonc, so the sub-tool
+	// phase must find it already configured.
+	writeTree(t, dir, ".opencode/dcp.jsonc", dcpConfigContent, 0o644)
+	// This repo tracks openspec/ and its own constitution; only
+	// .specify/scripts is ignored.
+	writeTree(t, dir, "openspec/config.yaml", "my config", 0o644)
+	writeTree(t, dir, ".specify/memory/constitution.md", "my constitution", 0o644)
+	if err := os.RemoveAll(filepath.Join(dir, ".specify", "scripts")); err != nil {
+		t.Fatalf("remove .specify/scripts: %v", err)
+	}
+	f.calls = nil
+	before := tracked(treeContent(t, dir), ".specify/scripts/")
+
+	f.initSubToolsIn(dir)
+	want := "specify init --here --integration none --offline --force"
+	if !slices.Contains(f.calls, want) {
+		t.Errorf("calls = %q, want %s", f.calls, want)
+	}
+	for _, call := range f.calls {
+		if strings.Contains(call, "--integration opencode") {
+			t.Errorf("specify ran a first-time init over the customized commands: %s", call)
+		}
+	}
+	ok, err := f.refresh(dir, false)
+	if err != nil || !ok {
+		t.Fatalf("refresh = %v, %v; want true, nil (the fix restored)", ok, err)
+	}
+	if !strings.Contains(f.out, "shellcheck fixes are missing from "+lintScriptPath) {
+		t.Errorf("refresh output %q, want the script-fix reason for %s", f.out, lintScriptPath)
+	}
+	if got := readTree(t, dir, lintScriptPath); got != lintedScript {
+		t.Errorf("%s = %q, want the lint-fixed content", lintScriptPath, got)
+	}
+	if got := changedFiles(before, tracked(treeContent(t, dir), ".specify/scripts/")); len(got) > 0 {
+		t.Errorf("keep mode plus refresh changed files: %v", got)
+	}
+
+	f.calls = nil
+	before2 := tracked(treeContent(t, dir), ".specify/scripts/")
+	f.initSubToolsIn(dir)
+	if ok, err := f.refresh(dir, false); err != nil || ok {
+		t.Fatalf("second refresh = %v, %v; want false, nil", ok, err)
+	}
+	for _, call := range f.calls {
+		if strings.HasPrefix(call, "specify init") {
+			t.Errorf("second run re-ran specify init: %s", call)
+		}
+	}
+	if got := changedFiles(before2, tracked(treeContent(t, dir), ".specify/scripts/")); len(got) > 0 {
+		t.Errorf("the second uf init changed files: %v", got)
 	}
 }
 

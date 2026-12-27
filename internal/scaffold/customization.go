@@ -441,10 +441,21 @@ func (s *CustomizationStatus) compareLock(root *os.Root, speckitVersion, openspe
 			return err
 		}
 		switch {
-		case data == nil || sha256Hex(data) != f.SHA256:
+		case data == nil:
 			s.Edited = append(s.Edited, path)
-		case !f.Accepted && isSpeckitScript(path) && string(fixScriptLint(data)) != string(data):
+		case sha256Hex(data) == f.SHA256:
+			if !f.Accepted && isSpeckitScript(path) && string(fixScriptLint(data)) != string(data) {
+				s.ScriptFixes = append(s.ScriptFixes, path)
+			}
+		case isSpeckitScript(path) && !f.Accepted && sha256Hex(fixScriptLint(data)) == f.SHA256:
+			// uf init's own keep-mode `specify init --integration none`
+			// writes this stock script over the locked, fixed one when a
+			// fresh clone lacks .specify/scripts. Content that fixes back
+			// to the locked bytes is not a user edit: a refresh restores
+			// the fixed version instead of stopping.
 			s.ScriptFixes = append(s.ScriptFixes, path)
+		default:
+			s.Edited = append(s.Edited, path)
 		}
 		if f.Accepted {
 			s.Accepted = append(s.Accepted, path)

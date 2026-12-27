@@ -3,6 +3,7 @@ package scaffold
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -114,6 +115,36 @@ func TestInspectCustomizations_ScriptFixesSkipEditedAndAccepted(t *testing.T) {
 	}
 	if reasons := refreshReasons(inspect(t, dir, "", ""), false); strings.Join(reasons, "") != "" {
 		t.Errorf("accepted script: refresh reasons = %v, want none", reasons)
+	}
+}
+
+// A fresh clone of a repo that ignores .specify/scripts gets the
+// stock scripts from uf init's own keep-mode `specify init`
+// (issue #1783). Stock content whose lint fixes restore the locked
+// bytes is not a user edit: it classifies as a missing fix, so a
+// refresh restores the fixed script instead of stopping.
+func TestInspectCustomizations_StockScriptIsAFixNotAnEdit(t *testing.T) {
+	_, dir := refreshedRepo(t)
+	// The lock holds the fixed script; the disk holds its stock form.
+	s := inspect(t, dir, "", "")
+	s.Lock.Files[scriptPath] = LockedFile{SHA256: sha256Hex([]byte(lintedScript))}
+	data, err := s.Lock.encode()
+	if err != nil {
+		t.Fatalf("encode lock: %v", err)
+	}
+	writeTree(t, dir, CustomizationLockPath, string(data), 0o644)
+	writeTree(t, dir, scriptPath, unlintedScript, 0o755)
+
+	s = inspect(t, dir, "", "")
+	if !slices.Equal(s.ScriptFixes, []string{scriptPath}) {
+		t.Errorf("ScriptFixes = %v, want [%s]", s.ScriptFixes, scriptPath)
+	}
+	if len(s.Edited) != 0 {
+		t.Errorf("Edited = %v, want none", s.Edited)
+	}
+	want := "shellcheck fixes are missing from " + scriptPath
+	if reasons := refreshReasons(s, false); !slices.Contains(reasons, want) {
+		t.Errorf("refresh reasons = %v, want %q", reasons, want)
 	}
 }
 
