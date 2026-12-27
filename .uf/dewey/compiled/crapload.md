@@ -1,10 +1,11 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:28:20Z
+compiled_at: 2026-12-27T23:15:01Z
 compiled_by: dewey-distill-auto
 sources:
   - ci-1
   - gaze-20261116T182130-jay-flowers
+  - gaze-reporter-20261224T184134-jay-flowers
 topic: crapload
 synthesis_model: gpt-6.2-sol
 ---
@@ -73,6 +74,15 @@ Use `--baseline-root /home/maburgha/GIT/ProdSec/uf-unbound-force` to normalize t
 Regenerating the baseline instead would rewrite `.gaze/baseline.json` and dirty the working tree mid-review. [gaze-20261116T182130-jay-flowers]
 The comparison still reported main-vs-baseline drift after path normalization. [gaze-20261116T182130-jay-flowers]
 A Markdown-only diff with no `.go` changes cannot change Go CRAP scores, so classify regressions in that comparison as pre-existing baseline drift, not branch-caused regressions. [gaze-20261116T182130-jay-flowers]
+
+### CLI fallback for nested reviews
+
+In a nested opencode session at subagent depth 1, the Task tool cannot spawn `gaze-reporter` for review-council Phase 1b Gaze quality analysis; it fails with “Subagent depth limit reached (1).” [gaze-reporter-20261224T184134-jay-flowers]
+Use `gaze report ./... --format=markdown` instead to render the full informational report—CRAP summary, top offenders, quadrant distribution, quality, classification, and health—without an external `--ai` adapter. [gaze-reporter-20261224T184134-jay-flowers]
+If `coverage.out` already exists, pass `--coverprofile=coverage.out` to skip the internal `go test` run entirely and save minutes. [gaze-reporter-20261224T184134-jay-flowers]
+
+During the 2026-12-24 review of `opsx/review-pr-ci-gaze-report`, the local report covered 608 functions, with an average CRAP score of 5.8 and a CRAPload of 28. [gaze-reporter-20261224T184134-jay-flowers]
+The report served as an informational baseline for the review: the diff's TypeScript and test-file changes left all top CRAP offenders (`Run`, `merge`, and `configureOpencodeJSON`) untouched, and all were pre-existing. [gaze-reporter-20261224T184134-jay-flowers]
 
 ## History
 
