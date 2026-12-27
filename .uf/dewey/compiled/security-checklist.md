@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T10:00:54Z
+compiled_at: 2026-12-27T23:36:18Z
 compiled_by: dewey-distill-auto
 sources:
   - security-20260512T201635-jay-flowers
@@ -48,6 +48,7 @@ sources:
   - shell-injection-20261110T233152-jay-flowers
   - shell-safety-20261110T185010-jay-flowers
   - traversal-guard-20261206T230230-jay-flowers
+  - injection-safety-20261110T152107-jay-flowers
 topic: security-checklist
 synthesis_model: gpt-6.2-sol
 ---
@@ -91,6 +92,12 @@ Git trailers:
   insertion (blocks newline/colon/metacharacter injection); extraction is
   explicit — strip after the last `/`, then after the first `@` — with an
   `unknown-model` fallback (.opencode/lib/uf-workflow-types.ts:98-125).
+
+Structured configuration splices:
+- When splicing user-controlled strings into structured configuration, encode every value instead of quoting it by hand; `internal/scaffold` uses `jsonString`, backed by `json.Encoder` with `SetEscapeHTML(false)`. [injection-safety-20261110T152107-jay-flowers]
+- Encoding keeps version text in a single escaped JSON string, preventing it from introducing a duplicate key that could downgrade a security pin. [injection-safety-20261110T152107-jay-flowers]
+- Search for splice anchors only in the fixed, embedded tool-owned bytes so user content cannot shift the splice boundaries. [injection-safety-20261110T152107-jay-flowers]
+- Render merged keys in sorted order so byte-identity skip logic and merge idempotence hold across repeated runs. [injection-safety-20261110T152107-jay-flowers]
 
 Shell:
 - Workflows pass secrets via `env:` bindings, never `${{ }}` interpolation
