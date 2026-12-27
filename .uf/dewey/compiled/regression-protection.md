@@ -1,7 +1,7 @@
 ---
 topic: regression-protection
 tier: draft
-compiled_at: 2026-12-21T09:27:30Z
+compiled_at: 2026-12-27T23:26:51Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -21,6 +21,7 @@ sources:
   - test-quality-20261110T195038-jay-flowers
   - regression-protection-20261218T194846-jay-flowers
   - regression-protection-20261219T233815-jay-flowers
+  - ci-cd-20261222T222501-jay-flowers
 ---
 
 # regression-protection
@@ -46,6 +47,8 @@ A cross-component timing invariant is only as well protected as its least-tested
 The `uf_finale_ci_poll` watch defaults through `args.timeoutMinutes ?? 15`, not a Zod default; tests that supplied `timeoutMinutes` used an explicit 1, leaving the required default path untested [regression-protection-20261218T194846-jay-flowers]. The `IDLE_DEFERRAL_CAP_MS` tests referenced the symbol and advanced fake timers by 900_000 ms, which checked only an upper bound [regression-protection-20261218T194846-jay-flowers]. Raising the watch default or lowering the cap toward its spec-permitted 300_000 ms floor could leave all suites green while the unattended finale failed during the CI watch with `kind: idle` [regression-protection-20261218T194846-jay-flowers].
 
 Pin each timing value in its owning suite and document the inequalities: `idle_timeout` plus the cap must exceed the default watch, and the wall clock must exceed the watch plus the step margin [regression-protection-20261218T194846-jay-flowers]. Alternatively, enforce the budget in the tool by clamping its wait to the remaining delegation time and returning a resumable failure envelope, following DE-005/DE-006 [regression-protection-20261218T194846-jay-flowers].
+
+When raising or lowering a task or fixture timeout, grep the repository for every statement of the duration range it defines, not just the config file and the CI job that enforces it [ci-cd-20261222T222501-jay-flowers]. Treat duration figures in suite READMEs, quickstarts, and research notes as downstream consumers of the timeout constant [ci-cd-20261222T222501-jay-flowers]. The `eval-council-timeout` change raised `timeout_seconds` from 5400 to 9000 and updated the CHANGELOG, the workflow comment, and the spec 037 contract, but `.eval/council/README.md` still said “each takes 30 to 90 minutes,” the range defined by the old timeout [ci-cd-20261222T222501-jay-flowers].
 
 ## Re-audit coverage at final head
 
