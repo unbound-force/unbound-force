@@ -1969,6 +1969,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-keep-openspec-files: `uf init` no longer fails in a fresh
+  clone of a repo that ignores `openspec/` but commits its
+  customized OpenSpec commands and skills. The missing
+  `openspec/config.yaml` made it run a first-time `openspec
+  init`, which put stock files over them, and the refresh then
+  stopped with "it would overwrite edits". It now runs `openspec
+  init --tools none` there, which leaves those files alone.
 - sibling-evidence-overlay-ssh: `clone-on-review` siblings now work
   in stealth-overlay checkouts, where `.uf` is a symlink, and when git
   rewrites GitHub HTTPS URLs to SSH through `url.<base>.insteadOf`.
