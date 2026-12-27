@@ -1,13 +1,14 @@
 ---
 topic: opencode-v2-migration
 tier: draft
-compiled_at: 2026-12-20T20:34:43Z
+compiled_at: 2026-12-27T23:25:34Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
   - opencode-v2-migration-20261102T003406-jay-flowers
   - opencode-v2-migration-20261102T005727-jay-flowers
   - opencode-v2-migration-20261102T005730-jay-flowers
+  - upgrade-paths-20261102T005735-jay-flowers
 ---
 
 # opencode-v2-migration
@@ -17,6 +18,8 @@ sources:
 Keep the canonical branch on the old-version config shape during the dual-runtime period: OpenCode v2 normalizes it in memory without rewriting source files [opencode-v2-migration-20261102T005730-jay-flowers]. Land new entrypoints incrementally through ordinary short-lived feature branches, with one source exporting both styles, for example `{ ...Plugin.define({ id, setup }), server() }` [opencode-v2-migration-20261102T005730-jay-flowers]. This keeps old-version contributors and downstream scaffold consumers working without a long-lived migration branch, and lets contributors choose when to switch binaries [opencode-v2-migration-20261102T005730-jay-flowers].
 
 Audit unpinned installers before setting the cutover timeline: `uf setup` installs the latest OpenCode unpinned through `internal/setup/setup.go`, so downstream machines can receive the new major immediately [opencode-v2-migration-20261102T003406-jay-flowers, opencode-v2-migration-20261102T005730-jay-flowers]. Land dual-entry compatibility and version-gated scaffold emission before promoting the new major or flipping the installer default, using the existing runtime version probe to select the emitted config [opencode-v2-migration-20261102T003406-jay-flowers, opencode-v2-migration-20261102T005730-jay-flowers].
+
+The migration umbrella issue unbound-force/unbound-force#797 identifies the hard deadline: an unpinned installer distributes OpenCode v2 as soon as upstream ships it, even without a separate installer promotion [upgrade-paths-20261102T005735-jay-flowers]. Audit every install-latest path first and treat it as a sequencing constraint: the plugin port and scaffold dual-emission must land before those paths can deliver the new major [upgrade-paths-20261102T005735-jay-flowers].
 
 ## Installer Rollout and Observability
 
