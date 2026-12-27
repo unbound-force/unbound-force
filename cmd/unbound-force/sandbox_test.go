@@ -415,7 +415,11 @@ func TestNewSandboxInitCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"init", "--image", "alpine"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxInitCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox init error: %v", err)
 	}
 }
@@ -426,7 +430,11 @@ func TestNewSandboxCreateCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"create", "--image", "alpine", "--uidmap=false"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxCreateCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox create error: %v", err)
 	}
 }
@@ -437,7 +445,11 @@ func TestNewSandboxStopCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"stop"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxStopCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox stop error: %v", err)
 	}
 }
@@ -450,7 +462,10 @@ func TestNewSandboxAttachCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"attach"})
-	err := root.Execute()
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxAttachCmd built", ran.CommandPath())
+	}
 	if err == nil || !strings.Contains(err.Error(), "opencode not found") {
 		t.Fatalf("err = %v, want opencode not found", err)
 	}
@@ -462,7 +477,11 @@ func TestNewSandboxExtractCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"extract", "--yes"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxExtractCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox extract error: %v", err)
 	}
 }
@@ -473,7 +492,11 @@ func TestNewSandboxStatusCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"status"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxStatusCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox status error: %v", err)
 	}
 }

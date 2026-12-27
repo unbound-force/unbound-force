@@ -103,7 +103,11 @@ func TestNewGatewayCmd_NoPanicOnExecute(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"gateway", "--help"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newGatewayCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Fatalf("unexpected error executing --help: %v", err)
 	}
 }
@@ -113,7 +117,11 @@ func TestNewGatewayCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"gateway", "--port", "53147", "--detach=false"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newGatewayCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected gateway start error: %v", err)
 	}
 }
@@ -123,7 +131,11 @@ func TestNewGatewayStopCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"stop"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newGatewayStopCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected gateway stop error: %v", err)
 	}
 }
@@ -133,7 +145,11 @@ func TestNewGatewayStatusCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"status"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newGatewayStatusCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected gateway status error: %v", err)
 	}
 }

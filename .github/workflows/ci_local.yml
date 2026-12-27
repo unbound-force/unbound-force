@@ -4,8 +4,9 @@
 # ========
 # Project-specific checks that cannot be delegated to
 # org-infra reusable workflows: build, test with race
-# detection, coverage ratchet enforcement, and a push-to-main
-# gaze AI quality report.
+# detection, coverage ratchet enforcement, the CRAP gate (whole-repo
+# CRAPload, GazeCRAPload and contract coverage limits, no AI), and a
+# push-to-main gaze AI quality report.
 
 name: Local CI
 
@@ -175,6 +176,54 @@ jobs:
       - name: Compare the shipped files with the stock files
         run: make check-shipped
 
+  # Enforces the whole-repo CRAPload, GazeCRAPload and contract
+  # coverage limits on every code PR, before merge, from the coverage
+  # build-and-test made. No AI and no secrets, so fork and Dependabot
+  # PRs run it too. The limits live in the Makefile (crap-gate); the
+  # Gaze AI Report below repeats them on push for reading.
+  crap-gate:
+    needs: [changes, build-and-test]
+    if: needs.changes.outputs.code == 'true'
+    name: CRAP Gate
+    runs-on: ubuntu-latest
+    env:
+      GOTOOLCHAIN: auto
+      # Same gaze release the Gaze AI Report's reusable workflow installs
+      # (its gaze-version default at the pinned v2.9.0), so both score alike.
+      GAZE_VERSION: v2.9.0
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Download coverage
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: coverage-out
+          path: .
+
+      - name: Install gaze
+        run: |
+          go install github.com/unbound-force/gaze/v2/cmd/gaze@"$GAZE_VERSION"
+          gaze --version
+
+      - name: Enforce the CRAP limits
+        run: make crap-gate
+
+      - name: Upload gaze report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: crap-gate-report
+          path: .gaze/report.json
+          if-no-files-found: ignore
+
   gaze-ai-report:
     name: Gaze AI Report
     needs: build-and-test
@@ -184,6 +233,7 @@ jobs:
     uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@732223b8df104eb507c051069ad4e2a43d1ec213  # v2.9.0
     with:
       coverage-artifact: coverage-out
+      # Keep equal to the CRAP_GATE_* limits in the Makefile.
       max-crapload: 30
       max-gaze-crapload: 12
       min-contract-coverage: 55
@@ -193,7 +243,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-and-test, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
+    needs: [changes, build-and-test, crap-gate, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
     runs-on: ubuntu-latest
     steps:
       - name: Verify detection passed and the gated jobs it chose ran
@@ -201,6 +251,7 @@ jobs:
           SCOPE: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           BUILD_AND_TEST: ${{ needs.build-and-test.result }}
+          CRAP_GATE: ${{ needs.crap-gate.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
           COUNCIL_REVIEW_ACTION_TESTS: ${{ needs.council-review-action-tests.result }}
           EVAL_SCENARIOS: ${{ needs.eval-scenarios.result }}
@@ -215,7 +266,7 @@ jobs:
             false) want=skipped ;;
             *) echo "::error::unexpected scope code '$CODE'"; exit 1 ;;
           esac
-          for pair in "build-and-test=$BUILD_AND_TEST" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
+          for pair in "build-and-test=$BUILD_AND_TEST" "crap-gate=$CRAP_GATE" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
             if [ "${pair#*=}" != "$want" ]; then
               echo "::error::${pair%%=*} is ${pair#*=}, expected $want (code=$CODE)"
               exit 1
