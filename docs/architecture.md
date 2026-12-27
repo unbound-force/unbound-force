@@ -320,7 +320,9 @@ Each sub-tool init is optional. If the tool is not
 installed, that step is silently skipped.
 
 `specify init` and `openspec init` run in the repo only the first
-time. Later updates, including with `--force`, go through the
+time. If the repo ignores `openspec/` but commits its OpenSpec
+commands or skills, a fresh clone gets `openspec init --tools
+none`, which creates `openspec/` and keeps those files. Later updates, including with `--force`, go through the
 refresh described in [uf init](cli-reference.md#uf-init).
 
 ### MCP Configuration

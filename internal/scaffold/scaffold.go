@@ -2699,6 +2699,14 @@ type simpleTool struct {
 	args      []string // extra args after "init"
 	forceFlag string   // flag appended on force re-init (empty = none)
 	refreshed bool     // never re-init in place: it would drop customizations
+
+	// installed are globs (relative to TargetDir) for the agent files
+	// the tool's init writes. When one matches but the sentinel is
+	// missing, as in a fresh clone of a repo that ignores the
+	// sentinel's directory, init runs with keepArgs instead of args so
+	// it leaves those files alone.
+	installed []string
+	keepArgs  []string
 }
 
 // simpleTools defines Group B tools. Each entry maps a tool
@@ -2707,16 +2715,21 @@ type simpleTool struct {
 // an optional forceFlag appended on force re-initialization.
 var simpleTools = []simpleTool{
 	{"replicator", ".uf/replicator", ".uf/replicator/",
-		"Replicator workspace", nil, "", false},
+		"Replicator workspace", nil, "", false, nil, nil},
 	{"specify", filepath.Join(".specify", "scripts"), ".specify/",
 		"Speckit framework",
 		[]string{"--here", "--integration", "opencode", "--offline", "--force"},
-		"", true},
+		"", true, nil, nil},
 	{"openspec", filepath.Join("openspec", "config.yaml"),
 		"openspec/", "OpenSpec framework",
-		[]string{"--tools", "opencode"}, "", true},
+		[]string{"--tools", "opencode"}, "", true,
+		[]string{
+			filepath.Join(".opencode", "commands", "opsx-*.md"),
+			filepath.Join(".opencode", "skills", "openspec-*", "SKILL.md"),
+		},
+		[]string{"--tools", "none"}},
 	{"gaze", filepath.Join(".opencode", "agents", "gaze-reporter.md"),
-		"gaze", "Gaze integration", nil, "--force", false},
+		"gaze", "Gaze integration", nil, "--force", false, nil, nil},
 }
 
 // initSubTools initializes sub-tools after file scaffolding.
@@ -2924,6 +2937,18 @@ func initDewey(opts *Options, logf func(string, ...interface{})) []subToolResult
 	return results
 }
 
+// anyInstalled reports whether a file under dir matches one of globs.
+func anyInstalled(dir string, globs []string) bool {
+	for _, g := range globs {
+		// The patterns are constants, so Glob can't fail on a bad one;
+		// dir is matched separately so its own characters stay literal.
+		if m, err := fs.Glob(os.DirFS(dir), filepath.ToSlash(g)); err == nil && len(m) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // initSimpleTool initializes a single sub-tool by checking a
 // sentinel path and running "<name> init [args...]". When the
 // sentinel already exists and Force is false, no command runs and
@@ -2946,7 +2971,11 @@ func initSimpleTool(opts *Options, tool simpleTool, logf func(string, ...interfa
 	}
 
 	logf("  Initializing %s...\n", tool.label)
-	args := append([]string{"init"}, tool.args...)
+	toolArgs := tool.args
+	if !sentinelExists && anyInstalled(opts.TargetDir, tool.installed) {
+		toolArgs = tool.keepArgs
+	}
+	args := append([]string{"init"}, toolArgs...)
 
 	// On force re-init (sentinel existed), append the tool's force
 	// flag so the sub-tool also re-initializes. First-time init
