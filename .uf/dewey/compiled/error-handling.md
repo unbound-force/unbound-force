@@ -1,7 +1,7 @@
 ---
 topic: error-handling
 tier: draft
-compiled_at: 2026-12-20T20:21:57Z
+compiled_at: 2026-12-27T23:15:25Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -18,6 +18,7 @@ sources:
   - quickfetch-failed-run-logs-test-sets-tmpdir-t-20261115T005205-jay-flowers
   - seam-testing-20261107T160715-jay-flowers
   - test-infrastructure-20261102T212344-jay-flowers
+  - dependency-management-20261107T180030-jay-flowers
 ---
 
 # error-handling
@@ -34,9 +35,13 @@ To verify entry-point compatibility, run the real CLI file as a subprocess on th
 
 When a refresh helper finds user-authored data to preserve but cannot find the structural anchor needed to reinsert it, warn in the refresh output or fail the sub-tool rather than silently returning the shipped file unchanged [error-handling-20261107T180009-jay-flowers]. In unbound-force PR #957, `preservePluginDevDependencies` relied on the `overrides` anchor in the shipped `.opencode/package.json`; if a layout change moved or renamed that anchor, the refresh could silently drop the user's `devDependencies`, leaving a broken `make plugin-test` as the first visible symptom and Git as the only recovery path [error-handling-20261107T180009-jay-flowers]. Test that an anchor miss with data to preserve produces a warning or failure, rather than enshrining the unchanged shipped file as the expected result [error-handling-20261107T180009-jay-flowers].
 
+In the unbound-force stop-shipping-plugin-lock design D2a, `uf init` preserves a target’s existing `devDependencies` on refresh by having `preservePluginDevDependencies` reinsert them in sorted order before `overrides` [dependency-management-20261107T180030-jay-flowers].
+
 ## Keep runtime gates and recovery guidance aligned
 
 When a migration replaces a tracked lockfile with lockless installation, revalidate the accepted runtime matrix for every consumer class, including existing targets that retain dependency constraints the fresh scaffold no longer ships [error-handling-20261107T163859-jay-flowers]. In PR #957, fresh scaffolds shipped without `devDependencies`, but `preservePluginDevDependencies` retained the Vitest 5 pair in existing targets; lockless `npm install --omit=dev` still built the dev-dependency ideal tree and crashed on npm 10.9.9, the npm bundled with Node 22 [error-handling-20261107T163859-jay-flowers]. Meanwhile, `uf doctor` accepted npm 10–11, and the shipped remediation recommended npm 10 and told users to retry the same failing command [error-handling-20261107T163903-jay-flowers, error-handling-20261107T164841-jay-flowers]. The working workaround, `npx -y npm@11.6.2`, appeared only in the source repository’s Makefile, CI workflow, and `AGENTS.md`, none of which was deployed to scaffolded targets [error-handling-20261107T163903-jay-flowers, error-handling-20261107T164841-jay-flowers].
+
+In a lockless install, `--omit=dev` skips writing dev dependencies to `node_modules`, not resolving them [dependency-management-20261107T180030-jay-flowers]. When npm 10.9.9’s Arborist builds the lockless Vitest 5 peer graph, it crashes with `Cannot read properties of null (reading 'edgesOut')` [dependency-management-20261107T180030-jay-flowers]. Design D2a keeps `devDependencies` out of scaffolded manifests and has `uf doctor` warn on npm 10 when the target manifest declares them [dependency-management-20261107T180030-jay-flowers]. Repository-side installs pin npm 11 with `PLUGIN_TEST_NPM=npx -y npm@11.6.2` because the repository’s own dev manifest needs the full dependency graph [dependency-management-20261107T180030-jay-flowers].
 
 Treat the accepted runtime range, printed remediation, and supported workaround as one consumer-facing contract: ship the workaround in the recovery and version-gate messages, or exclude the runtime that needs it [error-handling-20261107T163903-jay-flowers]. When a runtime floor or install strategy changes, search the shipped guidance for stale advice and update all affected surfaces in the same change, including the remediation constants in `plugin_activation.go`, the doctor `InstallHints` in `internal/doctor/checks.go`, the risk register, and the `CHANGELOG` rollout guidance [error-handling-20261107T163859-jay-flowers, error-handling-20261107T164841-jay-flowers]. Update any spec scenario that pins the remediation wording, such as `SC-FR-004` for offline install failure, alongside the code [error-handling-20261107T164841-jay-flowers].
 
