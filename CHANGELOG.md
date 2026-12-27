@@ -6,6 +6,24 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-pr-quality-gates: `/uf.review-pr` no longer approves over a
+  failing quality gate or without delivering the Gaze report. The
+  review-dispatch plugin keeps every `fetch_gaze_ci_report` result
+  for its PR and head SHA, and `dispatch_review_runs` puts it (or
+  the note saying why it is absent) into `divisor-gaze-testing`'s
+  prompt itself, fetching it when it holds none or only a retryable
+  one, and refusing a caller's report for another head SHA. The
+  model no longer copies it into `gaze_ci_report`. A new
+  `assess_quality_gates` tool, run as Step 5.5 in full and light
+  mode, reads the gate checks on the head (Gaze and vibe-check by
+  default, or `.uf/quality-gates.yaml`) and turns APPROVE into
+  REQUEST CHANGES when one fails, unless Gaze's own threshold
+  lines show a whole-repo limit the base already broke with the
+  head no worse. Missing, running, cancelled and skipped gates are
+  reported as not measured, an unreadable gate set turns an
+  approval into INCONCLUSIVE, and the posted review carries the
+  tool's `### Quality Gates` section. Step 3a no longer calls a
+  failing quality gate pre-existing. (#1793)
 - field-outcomes-backfill: `field-outcomes backfill` picks out the
   council dispatch and feedback-triage artifacts that a
   dispatcher's own dispatched runs left in its checkouts, by

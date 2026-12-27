@@ -403,7 +403,14 @@ no-op), CI Gaze report fetching (`fetch_gaze_ci_report`): bound
 to the frozen PR head SHA, `divisor-gaze-testing` receives the
 report CI already produced for that SHA (never one from another
 SHA) or a tool-rendered "Gaze data is unavailable: <reason>"
-note, non-blocking, and headless flags: `--body-only` (every
+note, non-blocking (the plugin keeps the fetch result per PR and
+head SHA and `dispatch_review_runs` delivers it itself, fetching it
+when needed), quality gates (`assess_quality_gates`, Step 5.5 in
+both modes: a Gaze or vibe-check check, or one named in
+`.uf/quality-gates.yaml`, failing on the head turns an approval
+into REQUEST CHANGES unless Gaze's own threshold lines show the
+head no worse than a base already over the limit; missing,
+running and cancelled gates are reported as not measured), and headless flags: `--body-only` (every
 finding in
 the review body with a hidden `uf-finding` id marker)
 and `--result <path>` (verdict, findings with stable
