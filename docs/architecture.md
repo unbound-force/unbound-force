@@ -322,7 +322,10 @@ installed, that step is silently skipped.
 `specify init` and `openspec init` run in the repo only the first
 time. If the repo ignores `openspec/` but commits its OpenSpec
 commands or skills, a fresh clone gets `openspec init --tools
-none`, which creates `openspec/` and keeps those files. Later updates, including with `--force`, go through the
+none`, which creates `openspec/` and keeps those files. If the
+repo ignores `.specify/scripts` but commits its Speckit commands,
+a fresh clone gets `specify init --here --integration none`,
+which recreates the scripts and keeps the commands. Later updates, including with `--force`, go through the
 refresh described in [uf init](cli-reference.md#uf-init).
 
 ### MCP Configuration

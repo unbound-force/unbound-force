@@ -2719,7 +2719,9 @@ var simpleTools = []simpleTool{
 	{"specify", filepath.Join(".specify", "scripts"), ".specify/",
 		"Speckit framework",
 		[]string{"--here", "--integration", "opencode", "--offline", "--force"},
-		"", true, nil, nil},
+		"", true,
+		[]string{filepath.Join(".opencode", "commands", "speckit.*.md")},
+		[]string{"--here", "--integration", "none", "--offline", "--force"}},
 	{"openspec", filepath.Join("openspec", "config.yaml"),
 		"openspec/", "OpenSpec framework",
 		[]string{"--tools", "opencode"}, "", true,
@@ -2951,6 +2953,10 @@ func anyInstalled(dir string, globs []string) bool {
 
 // initSimpleTool initializes a single sub-tool by checking a
 // sentinel path and running "<name> init [args...]". When the
+// sentinel is missing but the tool's installed files are there,
+// as in a fresh clone of a repo that ignores the sentinel's
+// directory, init runs with keepArgs, which must leave those
+// files alone. When the
 // sentinel already exists and Force is false, no command runs and
 // the result uses action "already configured". When Force is true
 // and the sentinel exists, the tool is re-initialized with its
