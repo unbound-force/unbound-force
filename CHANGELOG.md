@@ -6,6 +6,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- field-outcomes-backfill: `field-outcomes backfill` picks out the
+  council dispatch and feedback-triage artifacts that a
+  dispatcher's own dispatched runs left in its checkouts, by
+  matching each artifact's checkout, PR number and time to a run
+  from the dispatch log (`auto <task> <owner/repo#N> → <ws>`) or
+  the run records. Artifacts from interactive work stay out, and
+  the summary counts every skip by reason. With `-out` it stages
+  the kept artifacts and a `.uf/provenance.json` per checkout for
+  a telemetry store; without it, it is a dry run. (Spec:
+  openspec/changes/field-outcomes-backfill)
 - init-retry-model-run: `uf init` now retries the customization
   model run when its checks fail, up to three attempts in all:
   it repairs in place when the model made edits, and restarts

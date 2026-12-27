@@ -6,9 +6,14 @@
 //	field-outcomes collect [-owner O] [-schemas DIR] [-out DIR] DIR...
 //	field-outcomes merge [-out DIR] DATASET.jsonl...
 //	field-outcomes report DATASET.jsonl
+//	field-outcomes backfill -root DIR -host NAME -from T -to T
+//	    [-log FILE] [-state FILE]... [-out DIR] [flags]
 //
 // collect reads artifacts and looks up filed issues with gh; merge and
-// report work offline. It writes only under -out.
+// report work offline. backfill picks out the artifacts of a
+// dispatcher's own dispatched runs for a telemetry store
+// (openspec/changes/field-outcomes-backfill). They write only under
+// -out.
 package main
 
 import (
@@ -22,6 +27,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/unbound-force/unbound-force/internal/fieldoutcomes"
 )
@@ -35,19 +41,25 @@ const (
 )
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, deps{lookup: ghLookup, repoOf: gitRepo}))
+	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, deps{
+		lookup: ghLookup, repoOf: gitRepo, remoteOf: gitRemote, now: time.Now,
+	}))
 }
 
 // deps holds the parts of collect that reach outside the process.
 type deps struct {
 	lookup fieldoutcomes.IssueLookup
 	repoOf func(checkout string) string
+	// remoteOf and now serve backfill's provenance files.
+	remoteOf func(checkout string) string
+	now      func() time.Time
 }
 
 const usage = `usage:
   field-outcomes collect [-owner O] [-schemas DIR] [-out DIR] DIR...
   field-outcomes merge [-out DIR] DATASET.jsonl...
-  field-outcomes report DATASET.jsonl`
+  field-outcomes report DATASET.jsonl
+  field-outcomes backfill -root DIR -host NAME -from T -to T [-log FILE] [-state FILE]... [-out DIR] [flags]`
 
 // run dispatches a subcommand; stdout, stderr and deps are injected
 // for testing.
@@ -64,6 +76,8 @@ func run(args []string, stdout, stderr io.Writer, d deps) int {
 		err = runMerge(args[1:], stdout)
 	case "report":
 		err = runReport(args[1:], stdout)
+	case "backfill":
+		err = runBackfill(args[1:], stdout, d)
 	default:
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -181,6 +195,18 @@ func write(dir string, rows []fieldoutcomes.Row, skips fieldoutcomes.Skips) erro
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// gitRemote returns a checkout's upstream remote URL, else its
+// origin's, else "".
+func gitRemote(checkout string) string {
+	for _, remote := range []string{"upstream", "origin"} {
+		out, err := exec.Command("git", "-C", checkout, "remote", "get-url", remote).Output()
+		if err == nil && strings.TrimSpace(string(out)) != "" {
+			return strings.TrimSpace(string(out))
+		}
+	}
+	return ""
 }
 
 // gitRepo returns a checkout's owner/name from its upstream remote,

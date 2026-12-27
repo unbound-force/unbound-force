@@ -1,0 +1,8 @@
+[
+  {"Task":"review","Repo":"acme/widget","Num":"12","Dir":"/w/acme@two/widget","Workspace":"acme@two","machine":"worker1","StartedAt":"2026-12-09T14:05:20Z","Auto":"true"},
+  {"Task":"feedback","Repo":"acme/widget","Num":"11","Dir":"ROOT/acme@one/widget","Workspace":"acme@one","StartedAt":"2026-12-09T14:05:30.5Z","finished_at":"2026-12-09T14:20:00Z","Auto":true},
+  {"Task":"review","Repo":"acme/widget","Num":"14","Dir":"ROOT/acme@one/widget","Workspace":"acme@one","StartedAt":"2026-12-12T15:00:00Z","finished_at":"2026-12-12T15:30:00Z","Auto":"true"},
+  {"Task":"review","Repo":"acme/widget","Num":"15","Dir":"ROOT/acme@one/widget","Workspace":"acme@one","StartedAt":"2026-12-12T16:00:00Z","Auto":false},
+  {"Task":"review","Repo":"acme/widget","Num":"x","Dir":"ROOT/acme@one/widget","Workspace":"acme@one","StartedAt":"2026-12-12T16:00:00Z","Auto":"true"},
+  {"Task":"review","Repo":"acme/widget","Num":16,"Dir":"ROOT/acme@one/widget","Workspace":"acme@one","StartedAt":"2026-12-12T17:00:00Z","Auto":"true"}
+]
