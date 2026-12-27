@@ -1,7 +1,7 @@
 ---
 topic: scaffold-mirrors
 tier: draft
-compiled_at: 2026-12-20T20:41:37Z
+compiled_at: 2026-12-27T23:33:45Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -42,6 +42,7 @@ sources:
   - scaffold-twin-contract-20261102T011852-jay-flowers
   - spec-review-20261028T165920-jay-flowers
   - test-quality-20261214T000520-jay-flowers
+  - scaffold-drift-20261224T184130-jay-flowers
 ---
 
 # scaffold-mirrors
@@ -72,9 +73,13 @@ For deployed agents, review the canonical permission block, mode, and hidden fla
 
 The test does not walk `.opencode/lib/`: repo-local CLI files such as `instruction-lint.ts`, `tool-inventory.ts`, and `cli-common.ts` do not need mirrors, while `internal/scaffold/assets/opencode/lib/` mirrors the 14 plugin-support modules [scaffold-mirrors-20261108T213309-jay-flowers].
 
+Files under `.opencode/test/` are not mirrored and do not need syncing [scaffold-drift-20261224T184130-jay-flowers].
+
 Use the blob check as direct review evidence, and use `make check` and green CI as independent enforcement evidence for the pairs covered by drift and command-contract tests [scaffold-mirrors-20261106T235847-jay-flowers, scaffold-mirrors-20261107T191434-jay-flowers, scaffold-mirrors-20261110T165458-jay-flowers]. The header check still works when reviewers cannot run the suite or when coverage for a particular pair is uncertain [scaffold-mirrors-20261107T195540-jay-flowers, scaffold-mirrors-20261110T165458-jay-flowers].
 
 For a scaffolded command, copy the canonical file to its embedded path byte for byte; if a fix starts on the embedded side, update the canonical copy too [review-pr-marker-fix-20260929T203856-jay-flowers, scaffold-sync-20261215T192928-jay-flowers]. The `$ARGUMENTS` fix touched 14 files across seven command pairs, and `go test ./internal/scaffold -run TestEmbeddedAssets` provided a focused drift check when the full `make check` hit a pre-existing `TestStealthInit` failure from a missing `specify` binary [scaffold-sync-20261215T192928-jay-flowers].
+
+`TestEmbeddedAssets_MatchSource` and `TestSCFR001_CanonicalAssetSurfaceMatchesMirrors` enforce byte parity for `.opencode/plugins/*/index.ts` and `.opencode/commands/*.md` at the phase gates [scaffold-drift-20261224T184130-jay-flowers]. When a mirror is out of sync, the failing test prints the exact fix command, for example `cp .opencode/plugins/review-dispatch/index.ts internal/scaffold/assets/opencode/plugins/review-dispatch/index.ts` [scaffold-drift-20261224T184130-jay-flowers]. In a repo with `internal/scaffold/assets/`, give every delegated task that edits a mirrored asset the exact `cp` command and the drift-test verification command up front rather than assuming the agent will discover the mirror rule [scaffold-drift-20261224T184130-jay-flowers]. During the `opsx/review-pr-ci-gaze-report` change on 2026-12-24, a Phase 1 plugin edit missed its mirror and cost one delegated fix iteration at the checkpoint; all later gates stayed green after those commands were included in each affected delegation [scaffold-drift-20261224T184130-jay-flowers].
 
 A parity check cannot catch a required entry removed from the constant that supplies both the generated text and the expected result [test-quality-20261214T000520-jay-flowers]. For spec-mandated values, add exact whole-line membership checks beside parity: `assertRegionCarriesRuntimePaths` independently pins `.uf/gateway.pid`, `.uf/replicator/replicator.log`, and `.opencode/undefined/` for SC-FR-013, rejecting negated, partial, or suffixed matches [test-quality-20261214T000520-jay-flowers]. Likewise, test a provenance record against the artifact it claims to describe: compare `plugin-package-provenance.json` entries directly with the `package.json` override pins, as `TestPluginPackageInputs_ApprovedMaintenanceProvenance` does, rather than relying on separate literal expectations that can stay green while the record goes stale [provenance-drift-20261110T190809-jay-flowers].
 
