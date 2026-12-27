@@ -1,7 +1,7 @@
 ---
 topic: review-tooling
 tier: draft
-compiled_at: 2026-12-20T20:40:49Z
+compiled_at: 2026-12-27T23:32:26Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -31,6 +31,27 @@ sources:
   - seam-verification-20261206T235006-jay-flowers
   - seam-verification-20261207T011524-jay-flowers
   - tool-extraction-20261102T031531-jay-flowers
+  - issue-triage-20261102T014948-jay-flowers
+  - issue-triage-20261102T021520-jay-flowers
+  - issue-triage-20261102T021959-jay-flowers
+  - issue-triage-20261102T022012-jay-flowers
+  - issue-triage-20261102T023552-jay-flowers
+  - issue-triage-20261102T025514-jay-flowers
+  - issue-triage-20261102T025518-jay-flowers
+  - issue-triage-20261102T025522-jay-flowers
+  - issue-triage-20261102T025709-jay-flowers
+  - issue-triage-20261102T025711-jay-flowers
+  - issue-triage-20261102T025831-jay-flowers
+  - issue-triage-20261102T035607-jay-flowers
+  - issue-triage-20261102T044025-jay-flowers
+  - issue-triage-20261102T044028-jay-flowers
+  - issue-triage-20261102T052520-jay-flowers
+  - operational-documentation-20261110T190807-jay-flowers
+  - path-containment-20261108T224011-jay-flowers
+  - review-dispatch-20261101T215708-jay-flowers
+  - review-dispatch-20261220T014726-jay-flowers
+  - security-remediation-20261110T200532-jay-flowers
+  - unbound-force-20261220T220226-jay-flowers
 ---
 
 # review-tooling
@@ -51,11 +72,17 @@ When both files in a byte-identical scaffold pair are modified in the same Git d
 
 When removing a shared artifact, search across packages and configuration for every derived literal—install commands, version pins, and remediation text—and add equality or consumer-output tests for mirrors that are synchronized only by comments [review-dispatch-20261107T180025-jay-flowers]. PR #957 pinned the Makefile and CI security-scan npm versions with `TestPluginTestNpmPin_MatchesSecurityScan`, but left the identical remediation strings in `internal/scaffold/plugin_activation.go` and `internal/doctor/checks.go` without a mutual equality test; doctor’s own tests do not prevent drift on the scaffold side [review-dispatch-20261107T180025-jay-flowers].
 
+## Keep runbook verification in sync with overrides
+
+When a runbook compensates for a tooling blind spot, update its verification recipe in the same change that expands the set it checks; uf doctor’s manifest-install check, for example, ignores `package.json` `overrides` [operational-documentation-20261110T190807-jay-flowers]. For a new pinned override, update both package manifests, the provenance record and pinning test, and every runbook enumeration: the advisory paragraph, provenance list, rollback note, manual verification command, and expected-versions sentence [operational-documentation-20261110T190807-jay-flowers, security-remediation-20261110T200532-jay-flowers]. Search the runbook for existing override names to catch commands that look like examples: PR #1026 added the `effect` override at `4.0.0-beta.103` for `GHSA-chp3-j5qr-2vfr` but left `npm ls zod toml` unable to confirm it [security-remediation-20261110T200532-jay-flowers].
+
 ## Verify convention claims against the rule and live code
 
 Read the entire cited rule in the convention pack before declaring a threshold unwritten; if a trusted fact block disagrees with the pack on disk, use the pack text [feedback-triage-20261106T184052-jay-flowers]. In PR #948, searches for “threshold,” “three,” and “occurrence” missed `default.md` rule CS-004 because it mandates extraction for identical or nearly identical logic in “more than two locations” [feedback-triage-20261106T184052-jay-flowers].
 
 For a “last remaining violation” claim, search repository-wide and read each hit in context before counting executable call sites [issue-triage-20261102T000956-jay-flowers]. A search for `Fscanln` found a live call in `internal/sandbox/sandbox.go` and a comment in `cmd/unbound-force/sandbox.go` explaining why the call is banned; only the former counted [issue-triage-20261102T000956-jay-flowers].
+
+Compare formatting checks against clean HEAD before attributing package-wide results to a feature change [unbound-force-20261220T220226-jay-flowers]. In unbound-force, `gofmt -l internal/schemas/` reports `internal/schemas/types.go` even at clean HEAD because of two trailing blank lines, and `.golangci.yml` deliberately leaves the gofmt linter disabled, so CI can pass [unbound-force-20261220T220226-jay-flowers]. If a task expects no formatting output, verify which flagged files the task touched rather than fixing unrelated baseline drift in the feature PR [unbound-force-20261220T220226-jay-flowers].
 
 ## Separate issue validity, current status, and the proposed remedy
 
@@ -63,9 +90,29 @@ Verify bug-report evidence at both the pinned commit and current HEAD: “accura
 
 When an issue asks for parity with a sibling, check the cited precedent and nearby commands at HEAD; a stale implementation pattern can invalidate the proposed remedy without invalidating the gap [issue-triage-20261102T035559-jay-flowers, issue-triage-20261102T035602-jay-flowers]. Issue #652 correctly identified missing progress tracking and step-level resumability in `uf.review-pr.md`, but the cited in-file checklist had already been removed from `uf.unleash.md`; the current pattern uses durable checkpoint state and `get_progress`, with TodoWrite as a recommended display aid that never overrides durable state [issue-triage-20261102T035559-jay-flowers, issue-triage-20261102T035602-jay-flowers].
 
+Use `uf.review-council.md` as the progress-tracking exemplar: call `get_progress` on startup, checkpoint each step, and call `clear_progress` on completion; update the command’s scaffold mirror under `internal/scaffold/assets/opencode/commands/` in the same change [issue-triage-20261102T035607-jay-flowers].
+
 Check hard-coded inventories in issue prose and acceptance criteria against both the canonical registry and the live files [issue-triage-20261102T034232-jay-flowers]. Issue #660 named five Divisor reviewers, but `.uf/reviewer-capabilities.yaml` registered six, and the omitted divisor-architect had the same boilerplate; the content agents were correctly excluded [issue-triage-20261102T034232-jay-flowers].
 
+Recheck every consumer, binary, package, and document cited in an issue’s motivation, and look for later removal changes before weighing that motivation [issue-triage-20261102T052520-jay-flowers]. Issue #558 remained a valid provenance-vocabulary enhancement because the artifact envelope, Gaze report schema, and Dewey search-result provenance fields still diverged, even though the cited Mx F and Muti-Mind orchestration and `VISION.md` were gone [issue-triage-20261102T052520-jay-flowers].
+
 Use semantic Dewey search alongside title-keyword duplicate searches to find scope overlaps and in-flight work [issue-triage-20261102T015041-jay-flowers, issue-triage-20261102T043648-jay-flowers]. Issue #741’s checkpoint-state-store extraction overlapped with #782’s shared progress-state path and guard helpers, but neither subsumed the other, so cross-reference and sequence them rather than closing one as a duplicate [issue-triage-20261102T015041-jay-flowers]. For gap claims, trace where existing data is produced, carried, and consumed: issue #563’s gap was review-time consumption and gate semantics, not missing issue-number threading, because the number already flowed from intake to the PR body and divisor-guard consumed linked acceptance criteria when Protocol 2 ran [issue-triage-20261102T043648-jay-flowers]. Semantic search surfaced in-flight PR #631, which addressed that gap with rigorous and best-effort evaluation modes and an `IMPLEMENTATION_DEVIATION` escape hatch [issue-triage-20261102T043648-jay-flowers].
+
+## Verify documentation gaps against shipped behavior and user-facing pages
+
+Verify both halves of a documentation-gap claim: confirm that the capability shipped in the live registration or configuration and its named command consumers, then search the user-facing pages for the tool, artifact path, and behavior vocabulary [issue-triage-20261102T023552-jay-flowers, issue-triage-20261102T025514-jay-flowers, issue-triage-20261102T025709-jay-flowers, issue-triage-20261102T025711-jay-flowers, issue-triage-20261102T025831-jay-flowers]. Check the cited OpenSpec change and task status, the scaffold mirror where applicable, and the shipping changelog’s “Docs: #N” reference when present; a changelog entry is provenance, not user documentation [issue-triage-20261102T025514-jay-flowers, issue-triage-20261102T025711-jay-flowers, issue-triage-20261102T025831-jay-flowers]. Check `docs/usage.md`, `docs/cli-reference.md`, `docs/configuration.md`, and `docs/architecture.md` as appropriate, along with `README.md` and `AGENTS.md` when relevant; internal retrospectives and archived point-in-time specs do not fill user-facing gaps [issue-triage-20261102T023552-jay-flowers, issue-triage-20261102T025514-jay-flowers]. For dependency or engine changes, compare the live plugin registration, `.opencode/package.json` and its scaffold mirror, and the `AGENTS.md` Technology Stack section [issue-triage-20261102T014948-jay-flowers].
+
+A page-by-page scope table makes a docs issue testable: confirm the target sections exist, check the exact contract against live tool descriptions and the cited spec and design, and spot-check rows marked “no change” [issue-triage-20261102T021520-jay-flowers]. For #739, that meant matching `write_unleash_summary`, `uf_finale_pr_context`, and `uf_unleash_detect_resume` to their registered descriptions and checking the persisted artifact path `.uf/artifacts/unleash-summary/<sanitized-branch>.json`, its consumer, and its camelCase body [issue-triage-20261102T021520-jay-flowers]. Prefer naming tools, paths, and target sections over asking generically for a docs update [issue-triage-20261102T021520-jay-flowers].
+
+For survey items such as “update any docs referencing the old behavior,” distinguish a real update from a no-op and from a missing explanation that needs to be added [issue-triage-20261102T025709-jay-flowers]. In #690, the `resolve_base_ref` fallback shipped in PR #691 and changed what local reviews diff against, but the docs did not describe either the old hardcoded base or the removed Key Files Changed demo section, so the substantive work was to document the new fallback for fork users [issue-triage-20261102T025709-jay-flowers, issue-triage-20261102T025711-jay-flowers]. In #706, live registrations and command invocations established that progress tracking shipped, while searches for `.uf/progress`, `get_progress`, and `clear_progress` found no user-facing coverage [issue-triage-20261102T023552-jay-flowers].
+
+Treat the issue checklist as intent, not the source of truth for names, parameters, schemas, or messages [issue-triage-20261102T021959-jay-flowers, issue-triage-20261102T022012-jay-flowers, issue-triage-20261102T025514-jay-flowers]. Issue #736 named `persist_unleash_summary` and its flat seven-field artifact, but PR #745 absorbed it into `write_unleash_summary`, which takes eight parameters and writes a richer artifact; later hardening removed the old registration and pinned its absence from command prose [issue-triage-20261102T021959-jay-flowers, issue-triage-20261102T022012-jay-flowers]. Check newer changelog entries, code comments, and contract tests even if the cited change directory remains unarchived; if the named mechanism was removed, mark the issue NEEDS-CLARIFICATION and recommend refreshing it or consolidating it with the successor’s docs issue [issue-triage-20261102T022012-jay-flowers]. If the capability still exists but its contract expanded, record the scope drift and document the current contract: for #696, `pr_number` became optional with current-branch resolution, and the output gained five PR-repair fields [issue-triage-20261102T025514-jay-flowers, issue-triage-20261102T025522-jay-flowers].
+
+When shipped code and the spec delta agree but planning text differs, document the code and cite the requirement, not the task checkbox [issue-triage-20261102T025831-jay-flowers]. For #676, the planning task called the `tier_caps.heavy` advisory `MEDIUM`, but FR-006 and shipped code use `HIGH` so the advisory surfaces in the verdict reason [issue-triage-20261102T025831-jay-flowers]. For docs that track a user-facing fix, also verify the claimed message in the live plugin and scaffold mirror, and read the writer’s signature or JSDoc before accepting the issue’s description, as in #891 [review-dispatch-20261101T215708-jay-flowers].
+
+Compare duplicate candidates by repository, work type, and exact capability rather than by program, plugin family, or title keywords [issue-triage-20261102T014948-jay-flowers, issue-triage-20261102T023552-jay-flowers, issue-triage-20261102T025514-jay-flowers, issue-triage-20261102T025518-jay-flowers, issue-triage-20261102T025522-jay-flowers]. In-repo docs tracking (#754), a source-repo implementation follow-up (#755), and website docs (unbound-force/website#312) are complementary work [issue-triage-20261102T014948-jay-flowers]. Within one plugin family, compare the actual tool or consumer, input and output schemas, and error codes: #696 covers `fetch_pr_review_context`, #873 covers `fetch_pr_checks` and `fetch_failed_run_logs` plus the `/uf.fix-ci` reroute, and #814 covers the `/uf.address-feedback` diff producer [issue-triage-20261102T025514-jay-flowers, issue-triage-20261102T025518-jay-flowers, issue-triage-20261102T025522-jay-flowers].
+
+For command docs, match exact command boundaries in both duplicate searches and coverage checks: `uf gate` is not `uf gateway`, and `gate --phase` is a more specific coverage probe [issue-triage-20261102T044025-jay-flowers, issue-triage-20261102T044028-jay-flowers]. Issue #583 anchors its scope to task 8.3 of `openspec/changes/uf-gate/tasks.md`, `specs/gate-command.md` requirements FR-001 through FR-011, parent #514, and adding PR #582 [issue-triage-20261102T044025-jay-flowers]. For an unmerged command, corroborate the scope through the adding PR’s title, summary, and closing link; the change artifacts can still be on the PR branch, so their absence from main does not invalidate the docs issue [issue-triage-20261102T044028-jay-flowers].
 
 ## Triage prose-to-tool extractions by capability and consumer
 
@@ -84,3 +131,13 @@ An exported factory is not a callable tool until it appears in the plugin’s `s
 Distinguish missing registration from a base-checkout review: when the clean working tree is at the merge base and the PR diff arrives in manifest chunks, `instruction-lint --base main --changed` and `tool-inventory --seams` can return empty results by construction [review-dispatch-20261125T182606-jay-flowers]. Confirm the base SHA against the pre-flight note, then use the DE-007 fallback: read the diff for registration coverage in `registration-surface.test.ts` and `uf-workflow.test.ts`, and for output-shape and round-trip coverage in each changed tool’s behavioral tests [review-dispatch-20261125T182606-jay-flowers]. For example, `tool-inventory.test.ts` identifies `unleash-delegate.test.ts` as the output-shape and round-trip test home for `uf_delegate_command`; DE-004 still uses `delta.files`, which correctly reports no instruction-file changes in that checkout [review-dispatch-20261125T182606-jay-flowers].
 
 Argument-vector mocks prove invocation shape, not Git behavior: `git add`, `git rm`, `git checkout --`, and `git restore` fail on unmatched pathspecs, while the expected silent no-op of `git reset -q -- <path>` was not verified [seam-verification-20261108T181457-jay-flowers]. For a load-bearing invocation such as `uf_finale_stage` resetting learnings that may be untracked, add a Layer 3 scratch-repository round trip through the real factory’s executor and working-directory contract, asserting exit status and index state for no-match, untracked, and pre-staged cases [seam-verification-20261108T181457-jay-flowers]. Otherwise a nonzero exit can make `execFileSync` throw and turn the ordinary case into a non-retryable tool error; `.opencode/test/review-diff.test.ts` provides a real-repository round-trip precedent [seam-verification-20261108T181457-jay-flowers].
+
+Regression-test the writer and validator together, using the writer’s intended output contract as the reference so the gate does not reject legitimate data [review-dispatch-20261101T215708-jay-flowers]. `resolveHostModel()` deliberately returns `variant: undefined` when the provider supplies no variant, but `validateRunModel` required both `resolved_parent_model` and `resolved_parent_variant` to be non-null, causing `finalize_review_dispatch` to report `INCONCLUSIVE` for legitimate host and host-resolved-advisor runs until the variantless-parent-model fix [review-dispatch-20261101T215708-jay-flowers].
+
+## Check which plugin code the host loaded
+
+OpenCode loads TypeScript from `.opencode/plugins` at host startup and does not hot-reload working-tree edits, while `.uf` policy files such as `review-matrix.yaml` and `reviewer-capabilities.yaml` are read fresh on each call [review-dispatch-20261220T014726-jay-flowers]. Before relying on a mid-change dispatch, use a stateless `plan_review_dispatch` probe with one discovered agent and one changed file; during the matrix source-of-truth change, the old host returned `scope-miss` and old advisory wording, whereas the new code returns `not-in-matrix` [review-dispatch-20261220T014726-jay-flowers]. Use fixtures to verify a just-edited gate in the current session and start a fresh host before treating a real dispatch as evidence for the changed code [review-dispatch-20261220T014726-jay-flowers].
+
+## Contain static-analysis reads to the workspace
+
+Treat import specifiers and other paths derived from PR file contents as untrusted, and enforce workspace containment at the shared file reader rather than relying on checks at individual call sites [path-containment-20261108T224011-jay-flowers]. Resolve the candidate against the workspace root and reject paths outside it before reading; PR #959 exposed the missing check in `tool-inventory.ts` along the `locateFactory` and `fsReader` path [path-containment-20261108T224011-jay-flowers].
