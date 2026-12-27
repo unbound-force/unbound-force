@@ -1,7 +1,7 @@
 ---
 topic: scaffold-ownership
 tier: draft
-compiled_at: 2026-12-21T09:32:34Z
+compiled_at: 2026-12-27T23:34:38Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -22,6 +22,10 @@ sources:
   - scaffold-20261220T000114-jay-flowers
   - scaffold-migration-20261219T233809-jay-flowers
   - scaffold-ownership-20261220T000113-jay-flowers
+  - operational-documentation-20261110T195001-jay-flowers
+  - path-handling-20261219T233528-jay-flowers
+  - scaffold-20261226T182012-jay-flowers
+  - skill-migration-20261107T160158-jay-flowers
 ---
 
 # scaffold-ownership
@@ -38,7 +42,7 @@ Before borrowing an adjacent ownership comment as precedent, check it against th
 
 Under SC-FR-020 (issue #1617), `uf init` treats every `opencode/agents/divisor-*` path in the embedded asset set (`internal/scaffold/assets/opencode/agents/`) as tool-owned: a re-run replaces a deployed persona that differs from the embedded copy and reports it under “updated.” [scaffold-ownership-20261220T000113-jay-flowers] Scaffold writes evaluate `isToolOwned` only for embedded asset paths, so repo-local personas such as `divisor-linguist.md` and `divisor-determinism.md` are left alone because they are not shipped. [scaffold-ownership-20261220T000113-jay-flowers] Keep a customized persona out of the embedded set to preserve it; adding it to that set makes the next init sync overwrite any differing deployed copy. [scaffold-ownership-20261220T000113-jay-flowers] Stale-model-pin advisories in `uf init` (SC-FR-017) and `uf doctor` (SC-FR-018) now cover only user-owned agents, so shipped personas no longer trigger them. [scaffold-ownership-20261220T000113-jay-flowers]
 
-When a scan of deployed files reuses an embedded-path ownership predicate, map the deployed basename into asset-path space with `path.Join`, not `filepath.Join`: Windows-native separators would fail forward-slash prefix matches such as `isToolOwned`’s `opencode/agents/divisor-` prefix. [scaffold-20261220T000114-jay-flowers] The SC-FR-020 change for issue #1617 applies this mapping in `agentAssetPath` in `internal/scaffold/agent_model_pins.go`. [scaffold-20261220T000114-jay-flowers]
+When a scan of deployed files reuses an embedded-path ownership predicate, map the deployed basename into asset-path space with `path.Join`, not `filepath.Join`: Windows-native separators would fail forward-slash prefix matches such as `isToolOwned`’s `opencode/agents/divisor-` prefix. [scaffold-20261220T000114-jay-flowers] The SC-FR-020 change for issue #1617 applies this mapping in `agentAssetPath` in `internal/scaffold/agent_model_pins.go`. [scaffold-20261220T000114-jay-flowers] Unix-only functional tests cannot catch the wrong join because both functions produce the same strings there; exposing the difference requires execution on Windows. [path-handling-20261219T233528-jay-flowers] Centralize the mapping in one helper and document its forward-slash contract in the helper’s comment rather than repeating the join at call sites. [path-handling-20261219T233528-jay-flowers]
 
 ## Keep test labels aligned with the taxonomy
 
@@ -50,6 +54,10 @@ When reclassifying a tool-owned path as user-owned, pre-seed a foreign file in a
 
 Follow `preservePluginDevDependencies` and `preservePluginRuntimeDependencies`: parse the target manifest, retain only keys the shipped asset does not declare, and splice them as a sorted, `jsonString`-rendered block at the shipped asset’s fixed anchor. [scaffold-file-ownership-20261110T152121-jay-flowers] If the target adds nothing, return the shipped bytes unchanged so pin-only targets remain byte-identical and report as skipped rather than updated. [scaffold-file-ownership-20261110T152121-jay-flowers] If the target cannot be parsed, return the shipped bytes so `uf init` repairs the manifest rather than failing; `internal/scaffold` deliberately has no warnings channel. [scaffold-file-ownership-20261110T152121-jay-flowers] Test idempotence by merging over the merge’s own output, verify that merging the shipped asset with the repository manifest reproduces the repository manifest byte-for-byte, and test passthrough when the anchor is missing. [scaffold-file-ownership-20261110T152121-jay-flowers]
 
+## Preserve permissions for embedded assets
+
+Go’s `embed.FS` drops file permission bits, so executable assets need separate mode metadata to install correctly. [scaffold-20261226T182012-jay-flowers] The shipped-spec-files change in unbound-force PR #1753 uses a sidecar manifest that records each file’s `sha256` and octal mode, accepts only `0644` and `0755` (rejecting modes such as `4755`), and re-verifies each file’s `sha256` at load time. [scaffold-20261226T182012-jay-flowers] Reuse this pattern for embedded assets that need specific permissions: at generation time, record `0755` if the owner-execute bit is set and `0644` otherwise, so the Git-recordable mode does not depend on the generating machine’s umask. [scaffold-20261226T182012-jay-flowers]
+
 ## Make schema drift visible
 
 For structural config whose consumer branches on `version:`, skip-if-present ownership needs either a scaffold-time warning when the on-disk file differs from the canonical copy or an explicit consumer error on version mismatch. [scaffold-ownership-20261102T035448-jay-flowers] Silently accepting both versions leaves repositories on old schemas without telling users that behavior or policy may differ from the current defaults. [scaffold-ownership-20261102T035448-jay-flowers]
@@ -59,6 +67,10 @@ Issue #649 illustrates the failure mode: a v2 `uf/review-matrix.yaml` with inlin
 ## Migrate never-overwritten templates with doctor advisories
 
 Assets protected by `isNeverOverwrite`, such as `.specify/memory/constitution.md`, are user-owned once scaffolded and survive even `uf init --force`, so a template fix does not reach repositories that already have the file. [scaffold-migration-20261219T233809-jay-flowers] Use a `uf doctor` advisory with severity Warn, never Fail, so the advisory does not change the exit code or break CI that gates on doctor failures. [scaffold-migration-20261219T233809-jay-flowers] Fail open on unreadable or oversized content: check the file with stat before reading, enforce a byte cap, and check the size again after reading. [scaffold-migration-20261219T233809-jay-flowers] Read through the injected `ReadFile` seam with a fallback when it is nil, and give an `InstallHint` that describes a manual fix rather than a command that modifies the user-owned file. [scaffold-migration-20261219T233809-jay-flowers] Follow the precedents in `checkStaleAgentModelPins`, `checkOpencodeGitignoreVisibility`, and `checkStaleWebsiteRule`; the last implements DR-FR-001 by flagging deployed constitutions that still carry the removed Cross-Repo Documentation bullet. [scaffold-migration-20261219T233809-jay-flowers]
+
+## Sweep all consumers when retiring a filesystem root
+
+When retiring a root, search resolvers, validators, doctor checks, scaffold assets, `.gitignore`, `AGENTS.md` structure, and test fixtures; update every remaining consumer or file a tracked follow-up in the same change. [skill-migration-20261107T160158-jay-flowers] PR #948 removed the legacy `.opencode/skill/` root from `uf_delegate_command`’s `SKILL_ROOTS` and added the `uf init` migration, but `internal/doctor/checks.go` still scans both `skill` and `skills`. [skill-migration-20261107T160158-jay-flowers] After migration, the legacy scan is a harmless no-op: `os.Stat` fails and doctor skips the scan. [skill-migration-20261107T160158-jay-flowers]
 
 ## Verify configuration authority at triage
 
@@ -83,6 +95,8 @@ When scaffold drift sync or stray-file removal controls what gets staged and pus
 ## Ship rollout remedies separately from repo-local CI
 
 `uf init` ships manifests, plugin sources, commands, and agents, not GitHub workflow jobs, so a compensating control in local CI does not reach downstream repositories through the scaffold. [scaffold-20261107T173325-jay-flowers] When removing the tracked `.opencode/package-lock.json` that hero repos relied on for transitive OSV-Scanner and Dependabot coverage, include a copyable recipe for the throwaway-lock OSV scan in the rollout guidance rather than relying on `ci_security.yml` alone. [scaffold-20261107T173325-jay-flowers] Adapt the recipe for downstream repositories: `go-version-file: 'go.mod'` assumes a Go repository, Makefile pin-twin comments do not exist downstream, and SHA-pinned action references must stay pinned. [scaffold-20261107T173325-jay-flowers]
+
+When a runbook paragraph lists a governed set such as security overrides or pinned dependencies, update the enumeration, expected-version verification, and rollback guidance together whenever the set grows. [operational-documentation-20261110T195001-jay-flowers] The `effect-osv-override` change added `effect` to the Provenance paragraph in `docs/osv-transitive-scan.md`, but the last sentence still covered only the `zod`/`toml` revert from PR #957, leaving the new override without rollback guidance. [operational-documentation-20261110T195001-jay-flowers]
 
 ## Open Conflicts
 
