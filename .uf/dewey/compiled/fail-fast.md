@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:22:29Z
+compiled_at: 2026-12-27T23:16:01Z
 compiled_by: dewey-distill-auto
 sources:
   - ci-1
@@ -42,6 +42,7 @@ sources:
   - test-quality-20261115T173236-jay-flowers
   - uf-workflow-20261107T191448-jay-flowers
   - determinism-20261116T154112-jay-flowers
+  - review-thread-handoff-20261207T011530-jay-flowers
 topic: fail-fast
 synthesis_model: gpt-6.2-sol
 ---
@@ -159,6 +160,8 @@ For non-idempotent creates, a timeout or unparseable success response means the 
 Agent-orchestrated retries should default to no retry and use structured fields, not natural-language errors that can drift or contain adversarial text. [review-dispatch-20261102T045328-jay-flowers] In `/uf.review-pr` finalization, retry the identical call only when the response shows a rejected payload with enumerated defects, no persisted artifact, and a null calculated assessment; keep the assessment immutable, allow at most two retries after the initial attempt, and fail closed to INCONCLUSIVE if retries are exhausted or the failure is unclassifiable. [review-dispatch-20261102T045328-jay-flowers] Resolve branch and commit provenance from frozen, prevalidated input captured before dispatch, not from the local checkout or a mutable ref. [review-dispatch-20261102T045328-jay-flowers]
 
 For review-thread resolution, account type and bot suffix are not reliable proxies for consent: a shared reviewing account such as `uf-divisor` can be typed User with MEMBER association. [review-threads-20261207T043450-jay-flowers] Derive consent inside the tool: when the authenticated operator is also `prior_review_author`, their re-review acceptance authorizes resolution of their own threads, while the human-thread guard remains fail-closed for threads authored by anyone else. [review-threads-20261207T043450-jay-flowers] Do not insert the operator's login into `automation_allowlist` to simulate ownership; keep the allowlist for automation and omit it from command call templates under DE-006. [review-threads-20261207T043450-jay-flowers]
+
+The human-thread guard must recognize automation positively by Bot type, an allowlisted login, or a `[bot]` suffix, and treat all other authors as human and requiring consent, including those with an unknown or empty `authorType`. [review-thread-handoff-20261207T011530-jay-flowers] Checking only `authorType == "User"` inverts the guard: schema drift or a missing `__typename` can make a thread automatically resolvable. [review-thread-handoff-20261207T011530-jay-flowers] Keep the Go and TS implementations and the scaffold mirror in parity, with regression cases for an empty author type. [review-thread-handoff-20261207T011530-jay-flowers]
 
 ## Testing fallback and failure handling
 
