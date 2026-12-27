@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:53:26Z
+compiled_at: 2026-12-27T23:38:42Z
 compiled_by: dewey-distill-auto
 sources:
   - token-reduction-20261013T021613-jay-flowers
@@ -45,6 +45,7 @@ sources:
   - review-dispatch-20261110T203020-jay-flowers
   - review-dispatch-20261110T231536-jay-flowers
   - uf-unleash-20261116T014946-jay-flowers
+  - issue-triage-20261102T044022-jay-flowers
 topic: token-reduction
 synthesis_model: gpt-6.2-sol
 ---
@@ -84,6 +85,7 @@ synthesis_model: gpt-6.2-sol
 - A zero-match search for the proposed tool name is not proof of missing work: #666 proposed two uf-workflow tools, but the finale refactor shipped both capabilities as `uf_finale_ci_poll` in uf-finale, with mergeability as a pre-check [issue-triage-20261102T032203-jay-flowers]. Check whether the consuming prose is gone, search plugin code for the actual operations and result fields, and corroborate with tests, OpenSpec or changelog closure records, and the live registry when available; close as completed or superseded when the prose is fully replaced and the capability is present [issue-triage-20261102T032203-jay-flowers].
 - Apply the same check to proposed intermediary agents: #662’s inline review-PR subagent prompt was already replaced by review-dispatch using agent definitions, and #658’s proposed leaner review driver was superseded by direct parent dispatch in #716 [issue-triage-20261102T033620-jay-flowers, review-dispatch-20261102T033546-jay-flowers]. Search for both the retired delegation and its replacement before routing such an issue to work; remaining cobalt-crush-dev delegations in /uf.unleash are deliberate content work, not review-dispatch drivers [review-dispatch-20261102T033546-jay-flowers].
 - Judge the problem separately from the proposed mechanism: an issue can remain a valid enhancement even if a sibling refactor changed its destination plugin, or a newer rule requires a tool instead of a skill [issue-triage-20261102T025759-jay-flowers, issue-triage-20261102T031730-jay-flowers, issue-triage-20261102T033526-jay-flowers]. Distinct tools under the same epic are not duplicates simply because they share a migration pattern; behavior-preserving internal refactors can use the documentation-gate exemption, with a family-level docs issue tracking the expanded tool set [issue-triage-20261102T025941-jay-flowers].
+- When triaging a documentation gap, match the full command token so a longer command name cannot hide the gap or make an issue look like a duplicate [issue-triage-20261102T044022-jay-flowers]. In unbound-force, a docs search for “gate” returned about 99 “gateway” matches, but `uf gate` (headless constitution enforcement, PR #582) and `uf gateway` (an LLM reverse proxy) are distinct commands [issue-triage-20261102T044022-jay-flowers]. Verify the capability against the linked PR or spec artifacts; Dewey’s GitHub index can find an unmerged PR that is absent from the local checkout [issue-triage-20261102T044022-jay-flowers]. Check the document’s stated scope: cli-reference.md says it “covers every command, flag, and subcommand,” so an undocumented command is a verifiable coverage gap [issue-triage-20261102T044022-jay-flowers].
 - Pin all three DE-007 seams in acceptance criteria and implementing tasks: tool registration, golden output shape, and round-trip or command-layer invocation [issue-triage-20261102T013209-jay-flowers, issue-triage-20261102T031700-jay-flowers]. A test that covers every mapping is not sufficient if it never verifies that the command can call the registered tool and consume its actual result [issue-triage-20261102T031700-jay-flowers].
 
 ## Consolidate Instructions Without Changing Delivery
