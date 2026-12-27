@@ -1,7 +1,7 @@
 ---
 topic: ci-cd
 tier: draft
-compiled_at: 2026-12-20T20:14:50Z
+compiled_at: 2026-12-27T23:12:40Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -18,6 +18,11 @@ sources:
   - ci-scripts-20261208T133532-jay-flowers
   - issue-triage-20261102T005717-jay-flowers
   - review-dispatch-20261216T185436-jay-flowers
+  - ci-cd-20261222T222502-jay-flowers
+  - ci-cd-20261223T182350-jay-flowers
+  - ci-cd-20261224T044130-jay-flowers
+  - ci-cd-20261225T043946-jay-flowers
+  - ci-supply-chain-20261226T173207-jay-flowers
 ---
 
 # ci-cd
@@ -38,11 +43,23 @@ When the Makefile already pins a tool version, route CI through a Make target th
 
 Using `actions/setup-go` with `go-version-file` sets `GOTOOLCHAIN=local`, so a later `go install tool@vX` can fail with a toolchain-resolution error that does not identify the setting as the cause [ci-cd-20261106T194047-jay-flowers]. For example, a job pinned to Go `1.25.0` cannot install `osv-scanner v2.7.0` with that setting because the scanner requires Go `1.27.0` or newer [ci-cd-20261106T194047-jay-flowers]. Export `GOTOOLCHAIN=auto` in the install step and document the version mismatch beside the export; this lets the bootstrap Go download the required toolchain with authentication against the Go checksum database [ci-cd-20261106T194047-jay-flowers]. This fix was verified for `osv_plugin_transitive` in `ci_security.yml` in commit `24df5a68` [ci-cd-20261106T194047-jay-flowers].
 
+## Triage npm pinning alerts against the job’s purpose
+
+For a Scorecards “npmCommand not pinned by hash” alert on a verify-and-compare job, check what the required gate actually permits: `opts.checkStrict` in `internal/scaffold/shipped_generate.go` rejects an installed tool that does not match the manifest pair, and `make check-shipped` byte-compares freshly generated stock files against committed files anchored by per-file `sha256` digests [ci-supply-chain-20261226T173207-jay-flowers]. Output-changing tampering fails the required gate rather than changing a shipped artifact; a tool that passes the comparison has reproduced the committed files exactly [ci-supply-chain-20261226T173207-jay-flowers]. Together with exact-version npm installs, npm’s registry-integrity verification under Constitution V’s package-manager carve-out, and `--ignore-scripts`, these controls support an AUTHOR-DECIDES/LOW triage [ci-supply-chain-20261226T173207-jay-flowers].
+
+The remaining exposure is compromise of the registry or its package metadata (the packument) [ci-supply-chain-20261226T173207-jay-flowers]. If maintainers opt to address it, record tarball digests in the manifest and verify them at every install surface, including the CI job and the npm install in `uf setup` [ci-supply-chain-20261226T173207-jay-flowers]. This makes installation content-verified, not content-anchored: npm has no native digest-addressed install syntax, so fetch the tarball with `npm pack`, verify its digest, and install the verified tarball [ci-supply-chain-20261226T173207-jay-flowers].
+
+Code scanning flags only new diff lines, so compare the alert with the behavior the change replaced, not just with the scanner’s ideal [ci-supply-chain-20261226T173207-jay-flowers]. The same PR that drew the alert improved pinning by moving `uf setup`’s `@fission-ai/openspec` install from `@latest` to a manifest-pinned exact version [ci-supply-chain-20261226T173207-jay-flowers].
+
 ## Make shell guards fail closed
 
 With `set -o pipefail`, a pipeline returns the rightmost nonzero status, so `|| rc=$?` can mistake a fatal producer error for a clean search when the consumer exits 1 for “no match” [ci-cd-20261217T165248-jay-flowers]. In unbound-force PR #1585, the `git ls-files | grep` leg of the name guard could hide a fatal `git ls-files` exit of 128, while the plain `git grep` leg distinguished search errors from clean results [ci-cd-20261217T165248-jay-flowers].
 
 Capture the two statuses separately: collect the producer’s output with command substitution and fail on a nonzero producer status before searching, or read `${PIPESTATUS[@]}` immediately after the pipeline [ci-cd-20261217T165248-jay-flowers]. Any intervening command, including the `|| rc=$?` assignment, resets `${PIPESTATUS[@]}` [ci-cd-20261217T165248-jay-flowers].
+
+## Diagnose PR-text guard failures separately from the diff
+
+Dependabot copies upstream commit subjects verbatim into bump PR bodies, so a forbidden name can trip the PR-text leg of the Name guard even when the base branch, tracked files, file paths, and code diff are clean [ci-cd-20261224T044130-jay-flowers, ci-cd-20261225T043946-jay-flowers]. In the unbound-force and zero-dot-force organizations, this can happen when an upstream subject contains the automated dispatcher’s name [ci-cd-20261224T044130-jay-flowers]. Have a maintainer paraphrase or remove the offending lines in the PR body; the guard reruns on edit, and no code change is needed [ci-cd-20261224T044130-jay-flowers, ci-cd-20261225T043946-jay-flowers]. Avoid Dependabot rebase, recreate, or squash commands afterward because they regenerate the body and re-trigger the guard [ci-cd-20261225T043946-jay-flowers]. Reviewer and automation prose should also paraphrase rather than quote the offending subject [ci-cd-20261224T044130-jay-flowers].
 
 ## Parse secret-backed configuration without logging it
 
@@ -53,6 +70,10 @@ Use offline tests with fake keys to verify that no error path echoes the config 
 ## Leave headroom in nightly evals
 
 Set the job timeout above the fixture or task timeout plus enough time for cold-cache setup, summary generation, and artifact upload [ci-cd-20261113T220813-jay-flowers]. Give the fixture itself room for runtime variance: a 90-minute cap against an observed 89-minute maximum can turn ordinary model slowness into a red run that looks like a regression [ci-cd-20261113T220813-jay-flowers]. If the fixture cap meets or exceeds the job cap, the outer timeout can kill the job before it writes the summary or uploads artifacts [ci-cd-20261113T220813-jay-flowers].
+
+Enforce exact cross-file timeout requirements in the offline validator that `make eval-scenarios` and CI already run [ci-cd-20261222T222502-jay-flowers]. The `eval-council-timeout` delta requires `timeout_seconds` to be 9000 in every `.eval/council` scenario’s `task.yaml` and `timeout-minutes` to be 180 in `ci_eval_council.yml`, but `.eval/check-scenarios.sh` did not read `timeout_seconds` [ci-cd-20261222T222502-jay-flowers]. Without that assertion, a scenario can silently revert to the old 5400-second cap or consume the job’s upload margin; the latter may only show up after three runner-hours as a job killed before artifact upload and excluded from the score report [ci-cd-20261222T222502-jay-flowers].
+
+When an OpenSpec archive syncs a change’s delta into the live spec, rerun the sweep for prose that cites the affected values, not just paths that reference the old spec [ci-cd-20261223T182350-jay-flowers]. Archiving `eval-council-timeout` fixed the comment in `ci_eval_council.yml` and the spec link in `CHANGELOG`, but `.eval/council/README.md` still said “each takes 30 to 90 minutes” after the 9000-second (150-minute) limit became canonical [ci-cd-20261223T182350-jay-flowers]. Identify which fixture family each duration describes before editing: the council-exercising fixtures under `.eval/fixtures/` run via `make eval` and still use `timeout_seconds` of 5400, so the 90-minute references in `AGENTS.md` and the Makefile remain correct; the scored scenarios under `.eval/council/` use 9000 seconds [ci-cd-20261223T182350-jay-flowers].
 
 ## Verify additive CI gates during migrations
 
