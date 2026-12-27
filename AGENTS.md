@@ -254,7 +254,10 @@ imported externally.
   `origin` remote; a folder with no `.git` of its own (a telemetry
   store copy) is read from its `.uf/provenance.json` instead.
   `make eval-field-test` runs offline against fixtures built from
-  the schema samples
+  the schema samples. `field-outcomes backfill` stages for a
+  telemetry store only the artifacts a dispatcher's own
+  dispatched runs wrote, matched by checkout, PR number and time
+  to its dispatch log and run records (dry run without `-out`)
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack
