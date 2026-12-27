@@ -1294,7 +1294,8 @@ interface PlanEntry {
 interface PlanOmission {
   readonly agent: string
   readonly reason_code: "duplicate-model-variant"
-  readonly model: string
+  /** null when the omitted run would have inherited the parent session's model. */
+  readonly model: string | null
   readonly variant: string | null
 }
 
@@ -1916,6 +1917,17 @@ function addAugmentation(
   ]
 }
 
+/**
+ * Drops an agent's runs that repeat an earlier run's model and variant,
+ * keeping the first occurrence. A model-less advisor or host run inherits
+ * the parent session's active model at execution (RD-FR-063), so two such
+ * runs with the same variant run on the same model and are duplicates too:
+ * a heavy-tier change on a matrix with model-less profiles otherwise runs
+ * divisor-adversary and divisor-architect twice on the parent's model. An
+ * inherited run never matches a run with a configured model, since the
+ * parent's model isn't known at plan time. Model-less explicit runs are
+ * invalid (RD-FR-064) and pass through to report their errors.
+ */
 function deduplicateRuns(
   agent: string,
   runs: readonly ResolvedRun[],
@@ -1924,11 +1936,13 @@ function deduplicateRuns(
   const deduplicated: ResolvedRun[] = []
   const omissions: PlanOmission[] = []
   for (const run of runs) {
-    if (run.model === null) {
+    if (run.model === null && run.source === "explicit") {
       deduplicated.push(run)
       continue
     }
-    const key = `${run.model}\0${run.variant ?? ""}`
+    // \u0001 cannot appear in a model id, so the inherited key never
+    // collides with a configured model's key.
+    const key = `${run.model ?? "\u0001inherit"}\0${run.variant ?? ""}`
     if (seen.has(key)) {
       omissions.push({
         agent,
