@@ -198,6 +198,10 @@ func TestDetectEnvironment_GoenvDetected(t *testing.T) {
 
 	env := DetectEnvironment(opts)
 
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only goenv is on PATH", len(env.Managers), env.Managers)
+	}
+
 	found := false
 	for _, m := range env.Managers {
 		if m.Kind == ManagerGoenv {
@@ -220,6 +224,10 @@ func TestDetectEnvironment_NvmDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only NVM_DIR is set", len(env.Managers), env.Managers)
+	}
 
 	found := false
 	for _, m := range env.Managers {
@@ -244,6 +252,10 @@ func TestDetectEnvironment_HomebrewDetected(t *testing.T) {
 
 	env := DetectEnvironment(opts)
 
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only brew is on PATH", len(env.Managers), env.Managers)
+	}
+
 	found := false
 	for _, m := range env.Managers {
 		if m.Kind == ManagerHomebrew {
@@ -263,6 +275,10 @@ func TestDetectEnvironment_DnfDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only dnf is on PATH", len(env.Managers), env.Managers)
+	}
 
 	found := false
 	for _, m := range env.Managers {
@@ -286,6 +302,10 @@ func TestDetectEnvironment_DnfNotDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 0 {
+		t.Fatalf("detected %d managers (%+v), want 0: nothing is on PATH or set", len(env.Managers), env.Managers)
+	}
 
 	for _, m := range env.Managers {
 		if m.Kind == ManagerDnf {
@@ -3267,6 +3287,10 @@ func TestDetectEnvironment_MultipleManagers(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 7 {
+		t.Fatalf("detected %d managers (%+v), want 7: one per manager on PATH or set", len(env.Managers), env.Managers)
+	}
 
 	// Should detect all managers.
 	kinds := make(map[ManagerKind]bool)

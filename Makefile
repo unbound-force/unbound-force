@@ -1,5 +1,5 @@
 .PHONY: check build test lint install
-.PHONY: coverage ensure-gaze crapload crapload-baseline crapload-check
+.PHONY: coverage ensure-gaze crapload crapload-baseline crapload-check crap-gate
 .PHONY: coverage-gate plugin-test
 
 check: lint test build coverage-gate plugin-test
@@ -145,3 +145,24 @@ crapload-check: ensure-gaze coverage ## check for CRAP regressions against basel
 	else \
 		echo "PASS: No regressions detected"; \
 	fi
+
+##@ CRAP Gate (required on code PRs through CI OK)
+
+# The whole-repo limits CI OK enforces on every code PR (the CRAP Gate
+# job in ci_local.yml) and the push-time Gaze AI Report repeats; keep
+# that job's inputs equal to these. Never raise a limit to make a PR
+# pass: bring the numbers back under it.
+GAZE ?= gaze
+CRAP_GATE_MAX_CRAPLOAD := 30
+CRAP_GATE_MAX_GAZE_CRAPLOAD := 12
+CRAP_GATE_MIN_CONTRACT_COVERAGE := 55
+CRAP_GATE_REPORT ?= .gaze/report.json
+
+crap-gate: ## enforce the CRAPload, GazeCRAPload and contract coverage limits on an existing coverage.out (no AI; needs gaze v2)
+	@test -s $(GAZE_COVERPROFILE) || { echo "crap-gate: $(GAZE_COVERPROFILE) is missing or empty; run 'make coverage' first" >&2; exit 2; }
+	@mkdir -p $(dir $(CRAP_GATE_REPORT))
+	$(GAZE) report ./... --format=json --coverprofile=$(GAZE_COVERPROFILE) \
+		--max-crapload=$(CRAP_GATE_MAX_CRAPLOAD) \
+		--max-gaze-crapload=$(CRAP_GATE_MAX_GAZE_CRAPLOAD) \
+		--min-contract-coverage=$(CRAP_GATE_MIN_CONTRACT_COVERAGE) \
+		> $(CRAP_GATE_REPORT)

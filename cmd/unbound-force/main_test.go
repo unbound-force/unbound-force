@@ -481,7 +481,11 @@ func TestNewSetupCmd_HelpDoesNotPanic(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"setup", "--help"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSetupCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Fatalf("unexpected error executing --help: %v", err)
 	}
 }
@@ -492,7 +496,11 @@ func TestNewSetupCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"setup", "--dir", dir})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSetupCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected setup error: %v", err)
 	}
 }
@@ -503,7 +511,11 @@ func TestNewDoctorCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"doctor", "--dir", dir, "--format", "text"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newDoctorCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected doctor error: %v", err)
 	}
 }

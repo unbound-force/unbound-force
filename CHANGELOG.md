@@ -1424,6 +1424,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- crap-gate-on-prs: the CRAPload (30), GazeCRAPload (12) and
+  contract coverage (55%) limits now block code PRs instead of
+  only failing after merge. A new `CRAP Gate` job in
+  `ci_local.yml`, which `CI OK` needs, runs `make crap-gate`
+  (`gaze report --format=json` over the coverage `Build and Test`
+  made, no AI and no secrets); chore PRs skip it. The push-time
+  Gaze AI Report stays for reading. Main was under the contract
+  coverage limit (53.5%), so tests that asserted nothing or only
+  one field now check the whole result, which brings it to 55.4%.
+  (#1794)
 - eval-council-timeout: council eval runs that loop through three or
   four review rounds no longer hit the 90-minute limit. Each
   `.eval/council/*/task.yaml` now sets `timeout_seconds: 9000`

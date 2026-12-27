@@ -45,6 +45,10 @@ make plugin-test
 # Scope-based Go coverage gate (changed packages)
 make coverage-gate
 
+# CRAPload, GazeCRAPload and contract coverage limits on coverage.out
+# (CI's required CRAP Gate; needs gaze v2; no AI)
+make coverage && make crap-gate
+
 # Static lint of agent/command/skill/pack instruction prose
 make lint-instructions
 
@@ -73,7 +77,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 | Workflow | File | Purpose |
 |---|---|---|
-| Local CI | `ci_local.yml` | Build, test, coverage ratchets, pipeline tests, shipped spec files against stock, gaze AI report (push to main) |
+| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate (`make crap-gate`: CRAPload 30, GazeCRAPload 12, contract coverage 55, no AI), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading) |
 | CI Checks | `ci_checks.yml` | MegaLinter + commitlint |
 | Security | `ci_security.yml` | OSV-Scanner, Trivy, Scorecards |
 | Dependencies | `ci_dependencies.yml` | Dependency review (org-infra), every PR |

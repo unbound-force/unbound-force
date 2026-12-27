@@ -3165,8 +3165,9 @@ func TestDetectPlatform_LinuxAlwaysSupported(t *testing.T) {
 	}
 	opts := testOpts()
 	p := DetectPlatform(opts)
-	if !p.UIDMapSupported {
-		t.Error("expected UIDMapSupported=true on Linux")
+	want := PlatformConfig{OS: "linux", Arch: runtime.GOARCH, UIDMapSupported: true}
+	if p != want {
+		t.Errorf("DetectPlatform() = %+v, want %+v (UID mapping is always supported on Linux)", p, want)
 	}
 }
 
@@ -3207,8 +3208,9 @@ func TestDetectPlatform_SELinuxReadFileError(t *testing.T) {
 	}
 
 	p := DetectPlatform(opts)
-	if p.SELinux {
-		t.Error("expected SELinux=false when selinux config unreadable")
+	want := PlatformConfig{OS: "linux", Arch: runtime.GOARCH, UIDMapSupported: true}
+	if p != want {
+		t.Errorf("DetectPlatform() = %+v, want %+v (SELinux off when its config is unreadable)", p, want)
 	}
 }
 
@@ -3233,8 +3235,9 @@ func TestDetectPlatform_SELinuxGetenforceError(t *testing.T) {
 	p := DetectPlatform(opts)
 	// Config says enforcing, but getenforce fails — should
 	// be false (fail-safe).
-	if p.SELinux {
-		t.Error("expected SELinux=false when getenforce fails")
+	want := PlatformConfig{OS: "linux", Arch: runtime.GOARCH, UIDMapSupported: true}
+	if p != want {
+		t.Errorf("DetectPlatform() = %+v, want %+v (SELinux off when getenforce fails)", p, want)
 	}
 }
 
@@ -3259,8 +3262,9 @@ func TestDetectPlatform_SELinuxPermissive(t *testing.T) {
 	p := DetectPlatform(opts)
 	// Config says enforcing, but runtime is Permissive — should
 	// be false.
-	if p.SELinux {
-		t.Error("expected SELinux=false when runtime is Permissive")
+	want := PlatformConfig{OS: "linux", Arch: runtime.GOARCH, UIDMapSupported: true}
+	if p != want {
+		t.Errorf("DetectPlatform() = %+v, want %+v (SELinux off when runtime is Permissive)", p, want)
 	}
 }
 
