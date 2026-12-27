@@ -1,7 +1,7 @@
 ---
 topic: gh-cli
 tier: draft
-compiled_at: 2026-12-21T09:21:34Z
+compiled_at: 2026-12-27T23:19:11Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -30,6 +30,7 @@ sources:
   - instruction-quality-20261108T184628-jay-flowers
   - testing-20261125T002210-jay-flowers
   - gh-cli-20261217T194100-jay-flowers
+  - github-actions-20261211T192935-jay-flowers
 ---
 
 # gh-cli
@@ -113,3 +114,8 @@ Limit full-history checkout (`fetch-depth: 0`) to events that need a PR merge-ba
 A job-level `if:` skip can satisfy a required check of the same name, but a skipped matrix job does not report expanded per-leg check names, and a skipped reusable-workflow caller reports its own name rather than nested check names [github-actions-20261124T143459-jay-flowers].
 Workflow-level `paths-ignore` can leave a required check unreported and stuck at “Expected — Waiting for status to be reported” [github-actions-20261124T143459-jay-flowers].
 Require one aggregate job per workflow: give it `if: always()`, have it `needs` the detection job and every gated job, and fail it if any dependency ends in a state other than success or skipped [github-actions-20261124T143459-jay-flowers].
+
+## GitHub Actions input defaults
+
+In a GitHub Actions workflow, `${{ inputs.name || default }}` treats a numeric input of `0` as falsy and silently substitutes the default, so an invalid value such as a repetition count of zero never reaches the downstream validator [github-actions-20261211T192935-jay-flowers].
+When zero is a meaningful invalid value, apply the default only when the input is absent so the validator can reject an explicit zero [github-actions-20261211T192935-jay-flowers].
