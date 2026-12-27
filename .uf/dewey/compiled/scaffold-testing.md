@@ -1,7 +1,7 @@
 ---
 topic: scaffold-testing
 tier: draft
-compiled_at: 2026-12-21T09:33:24Z
+compiled_at: 2026-12-27T23:35:34Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -20,6 +20,12 @@ sources:
   - test-quality-20261105T203844-jay-flowers
   - test-quality-20261106T194049-jay-flowers
   - scaffold-drift-20261220T002342-jay-flowers
+  - delegation-20261219T233607-jay-flowers
+  - regression-testing-20261107T172404-jay-flowers
+  - test-infrastructure-20261102T011854-jay-flowers
+  - test-isolation-20261224T223914-jay-flowers
+  - test-isolation-20261225T183459-jay-flowers
+  - vitest-coverage-20261220T194000-jay-flowers
 ---
 
 # scaffold-testing
@@ -35,6 +41,15 @@ Before flagging path concatenation, verify which filesystem receives the path, a
 
 To guard a file the tool should neither read nor overwrite, prewrite realistic foreign content at the target path, run the real entry point through the command-fake seam, and use `bytes.Equal` to assert that the file survives byte for byte [scaffold-testing-20261105T191455-jay-flowers].
 This checks preservation rather than merely checking that the command does not crash [scaffold-testing-20261105T191455-jay-flowers].
+
+When a new conditional gates multiple call sites, enumerate them and give each site a fixture and a survival or mutation assertion, including pre-existing sites whose behavior changes [regression-testing-20261107T172404-jay-flowers].
+PR 948 put both the previously unconditional `migrateCommandDir` and the new `migrateSkillDir` behind `!opts.Stealth` in scaffold `Run()`, but `TestRun_MigratesLegacySkillDirExceptStealth` initially covered only the skill-directory behavior, leaving the command-directory change untested until maintainer feedback [regression-testing-20261107T172404-jay-flowers].
+
+## Working-directory isolation for init tests
+
+Scaffold sub-tool inits run through `opts.ExecCmd` in the working directory, so passing a `t.TempDir()` as `targetDir` alone does not isolate their writes [test-isolation-20261224T223914-jay-flowers].
+Call `t.Chdir(dir)` before `runInit` to isolate those writes and match production, where `uf init` targets the working directory [test-isolation-20261224T223914-jay-flowers, test-isolation-20261225T183459-jay-flowers].
+`TestRunInit_RefreshErrorFailsInit` previously scaffolded into a temporary directory but leaked gitignored `.opencode`, `.specify`, `.uf`, and `openspec` directories into `cmd/unbound-force`; it now changes into the temporary directory first, following the fresh-directory and force-flag tests [test-isolation-20261225T183459-jay-flowers].
 
 ## Drift tests for intentional asset differences
 
@@ -87,3 +102,21 @@ In PR #958, reading `.uf/preflight.yaml` with a separate full YAML parser and se
 Presence-only clauses in `internal/scaffold/command_contract_test.go` do not enforce ordering; when order is the contract, run `assertCommandCopies` and then use `strings.Index` on `normalizeCommandText` output for each copy from `loadCommandCopies(..., true)` to check both canonical and mirrored commands [test-quality-20261105T203844-jay-flowers].
 For `uf.address-feedback` (#954), assert that Section 1.2.1 precedes the first `**CHECKPOINT**` marker because progress state is keyed to the checked-out branch [test-quality-20261105T203844-jay-flowers].
 Use the bold marker itself, not the bare word or the first `get_progress` mention, because both can appear legitimately in earlier resume and progress-tracking prose [test-quality-20261105T203844-jay-flowers].
+
+## Shared plugin test helpers
+
+When extracting a shared test helper under `default.md` CS-004, pair the migration with a structural guard, such as a test that rejects `function withBun` definitions outside `helpers/` or a suite template that imports the shared helper by default [test-infrastructure-20261102T011854-jay-flowers].
+In `.opencode/test/`, only 2 of the 7 suites named in issue #769 (`dispatch-status` and `dispatch-review-runs`) migrated to `helpers/bun-runtime.ts`; the other 5 retained local `withBun` definitions, and `read-diff-chunk.test.ts`, which was not in the issue inventory, added another local copy [test-infrastructure-20261102T011854-jay-flowers].
+Later extractions of `aggregate-dispatch-fixtures.ts` and `gh-spawn-mock.ts` likewise left older copies to migrate opportunistically [test-infrastructure-20261102T011854-jay-flowers].
+
+## Plugin coverage and local verification
+
+In the `.opencode/` plugin suite, Vitest’s V8 text coverage table omits files at exactly 100% coverage but shows files at 0% in scoped runs, so a new library file missing from the `make plugin-test` table can be fully covered rather than skipped [vitest-coverage-20261220T194000-jay-flowers].
+To confirm a file’s coverage, rerun Vitest with `--coverage --coverage.reporter=json-summary --coverage.reportsDirectory=<temp-dir>` and read its entry in `coverage-summary.json`; expect threshold failures on a scoped run because the rest of the suite is at 0% [vitest-coverage-20261220T194000-jay-flowers].
+As documented in `AGENTS.md`, a concurrent OpenCode host can write a gitignored `.opencode/package-lock.json` during the run and trip the trailing no-package-lock assertion in `make plugin-test`; remove the stray lock and rerun without touching `node_modules` [vitest-coverage-20261220T194000-jay-flowers].
+
+## Verification after delegated timeouts
+
+When a delegated fix hits a wall-clock timeout and the error envelope reports `child_active` as true with recent progress, inspect the working tree before re-delegating: the child may have finished the edits and timed out during verification [delegation-20261219T233607-jay-flowers].
+In the `uf-init-update-divisor-personas` fix loop on 2026-12-19, the 600-second default timeout hit during the final scaffold suite, but the diff already contained both fixes: `t.Run` subtests in `TestSCFR020_DivisorPersonaWalkDispositions` and the new `TestSCFR020_DivisorOnlyRefreshesOutdatedPersona` [delegation-20261219T233607-jay-flowers].
+`go vet` passed, and rerunning the targeted SCFR020 tests followed by the full package suite under `-race -count=1` confirmed the fix without another delegation; the full suite took 79 seconds [delegation-20261219T233607-jay-flowers].
