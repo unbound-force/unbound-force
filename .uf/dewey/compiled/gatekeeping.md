@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-20T20:23:46Z
+compiled_at: 2026-12-27T23:17:44Z
 compiled_by: dewey-distill-auto
 sources:
   - governance-20261014T123131-jay-flowers
@@ -55,6 +55,8 @@ sources:
   - review-process-20261107T162457-jay-flowers
   - spec-governance-20261105T151807-jay-flowers
   - determinism-20261116T071222-jay-flowers
+  - issue-triage-20261102T025707-jay-flowers
+  - spec-review-gate-20261220T203341-jay-flowers
 topic: gatekeeping
 synthesis_model: gpt-6.2-sol
 ---
@@ -119,6 +121,13 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
 - Maintainer posture: honest declaration plus moved gates, not stealth — declare scope in proposal/design (derived
   from the lock diff, new packages called out), move every record, document rollback, run the local verification suite
   (audit, engine floor).
+- The spec-review dispatch layer enforces a hard cap of 4 iterations per gate session (initial review plus 3 fix iterations), and per-finding apply decisions require a subsequent recorded APPROVE to complete the gate. [spec-review-gate-20261220T203341-jay-flowers]
+  Spending fix iterations re-reviewing mid-implementation spec amendments can leave later adjudicated fixes unverified. [spec-review-gate-20261220T203341-jay-flowers]
+  In the 2026-12-20 `038-merge-shipped-reviewers-into-matrix` `/uf.unleash` run, the four verdicts were REQUEST CHANGES, APPROVE WITH ADVISORIES, REQUEST CHANGES, and REQUEST CHANGES; two fix iterations went to re-reviewing amendments made after implementation had started. [spec-review-gate-20261220T203341-jay-flowers]
+  After the human marked all ten findings from iteration 4 as apply and the fixes landed in `c72fb941`, the verifying re-dispatch failed non-retryably with `spec_review_iteration_cap_exceeded`. [spec-review-gate-20261220T203341-jay-flowers]
+  `relay_spec_review_gate` reported `gate_paused=false` with zero undecided findings, but the gate could not close because the required approving iteration could not be dispatched. [spec-review-gate-20261220T203341-jay-flowers]
+  Use the tool-rendered spec-review pause (`format_unleash_exit`, variant `spec-review`); closure requires the human to re-adjudicate as overrides (an all-override decision set completes the gate without a new iteration), change the review limit through governance, or verify manually. [spec-review-gate-20261220T203341-jay-flowers]
+  Never reset, delete, or bypass the iteration registry or dispatch store: tampering with this review-limit gate is a CRITICAL violation. [spec-review-gate-20261220T203341-jay-flowers]
 
 ### Authorized Strengthening Path
 
@@ -212,6 +221,10 @@ Compiled 2026-10-25 from 16 learnings (2026-10-14 to 2026-10-22); source: AGENTS
 
 ## Documentation-Issue Gates
 
+- unbound-force AGENTS.md has two bullets named “Documentation gate”: one assesses documentation impact (CHANGELOG/AGENTS/README updates), and the other requires filing a documentation issue in the current repo for user-facing changes before PR merge. [issue-triage-20261102T025707-jay-flowers]
+  Retrospective Dewey learnings satisfy the impact-assessment gate only, not the filing gate. [issue-triage-20261102T025707-jay-flowers]
+  For change #687 / PR #691, the CHANGELOG Fixed entry, `openspec/changes/fix-stale-base-ref` artifacts, and four Dewey learnings satisfied the assessment gate, while issue #690 remained open to track user-facing `docs/` updates for `resolve_base_ref` fallback behavior, review-council base-ref handling, and Key Files Changed removal. [issue-triage-20261102T025707-jay-flowers]
+  When triaging documentation issues, do not close a tracker because learnings or a CHANGELOG entry shipped; those satisfy the assessment gate, not the documentation work the issue tracks. [issue-triage-20261102T025707-jay-flowers]
 - User-facing changes in unbound-force/unbound-force must have two tracking issues before merge: one in the current repo under the AGENTS.md Documentation gate and one in unbound-force/website under the constitution’s Cross-Repo Documentation rule and the website repo’s own gate, which explicitly covers breaking changes to user-facing workflows. [documentation-gate-20261103T213122-jay-flowers, documentation-gate-20261105T170132-jay-flowers, documentation-gate-20261110T152112-jay-flowers, documentation-gates-20261110T212607-jay-flowers]
   Assess the CHANGELOG separately; it satisfies neither filing, and an issue pair for one bundled change does not cover another change in the same PR. [documentation-gates-20261110T212607-jay-flowers]
 - For OpenSpec changes to user-facing tool contracts, name both repos in the documentation task in `tasks.md` and record the resulting fully qualified issue references in the checked task, or point to the PR-body section that lists them. [documentation-gate-20261105T170132-jay-flowers, documentation-gate-20261105T174845-jay-flowers, documentation-gate-20261110T152112-jay-flowers]
