@@ -1,13 +1,16 @@
 ---
-tier: validated
-compiled_at: 2026-10-25T16:39:07Z
-compiled_by: rits/zai-org/glm-5-3
+tier: draft
+compiled_at: 2026-12-27T23:17:20Z
+compiled_by: dewey-distill-auto
 sources:
   - finale-20260622T190430-jay-flowers
   - finale-20260622T190435-jay-flowers
   - finale-reliability-20260929T194716-jay-flowers
   - finale-reliability-20260929T194719-jay-flowers
+  - issue-triage-20261102T023657-jay-flowers
+  - uf-unleash-20261217T194106-jay-flowers
 topic: finale
+synthesis_model: gpt-6.2-sol
 ---
 
 # Finale
@@ -25,6 +28,7 @@ topic: finale
   implementation edit, not left behind.
 - Commit authorship uses `normalizeModelName`; git trailers are
   validated against `[a-zA-Z0-9._-]+`.
+- The `fix-tui-git-output-leak` change made tool output envelope-only and changed `uf_finale_stage` to return `{fileCount, files}`. [issue-triage-20261102T023657-jay-flowers]
 
 ### PR Creation & Context
 
@@ -46,6 +50,7 @@ topic: finale
 ### CI Polling
 
 - CI status is polled via `uf_finale_ci_poll`.
+- The `fix-tui-git-output-leak` change made `uf_finale_ci_poll` silent. [issue-triage-20261102T023657-jay-flowers]
 - A POST-CI MOMENTUM CHECKPOINT follows the CI-watch step: mark the
   step complete, proceed immediately WITHOUT user-facing output, and
   defer all reporting to the final summary. This counters the
@@ -67,6 +72,21 @@ topic: finale
 - Template section 4 branches on `BASE_SYNC_FETCH` or
   `BASE_SYNC_COUNT`; the gate is soft — a freshness check never
   blocks the finale.
+
+## Documentation Issue Triage
+
+- The repo's documentation gate expects one docs issue per user-facing change, so issues in the same command family are distinct when they trace to different OpenSpec changes. [issue-triage-20261102T023657-jay-flowers]
+- Triage by the originating change (branch, closing reference, or umbrella increment) and the tools named in the issue body, not by the command name in the title. [issue-triage-20261102T023657-jay-flowers]
+- A search for `/uf.finale` surfaces three distinct examples: #710 covers the uf-finale plugin and uf-workflow git tools (`finale-token-reduction`, closes #659); #739 covers the `/uf.unleash` deterministic-tool migration and unleash summary (Increment 2 of umbrella #716); and #810 covers the `uf_finale_base_state` sync-with-base gate (`rebase-upstream-before-push`). [issue-triage-20261102T023657-jay-flowers]
+- Scope-update comments can keep one docs issue authoritative across related fixes when independent artifacts corroborate the behavior changes. [issue-triage-20261102T023657-jay-flowers]
+- For #710, the `fix-tui-git-output-leak` scope comment, the `finale-token-reduction` `tasks.md` annotation superseding full TUI output with envelope-only output, and the cross-repo website tracking issue unbound-force/website#306 corroborate the shipped change. [issue-triage-20261102T023657-jay-flowers]
+
+## Unleash Phase Checkpoints
+
+- When an `/uf.unleash` checkpoint fails on a stale mock because implementation landed ahead of its tests, give the fix-loop child the full next-phase contract—the relevant `tasks.md` entries and design case list—not just the failing command. [uf-unleash-20261217T194106-jay-flowers]
+- If that delegation resolves the failure and completes the next phase's tasks, the next checkpoint can cite the same tree and gate run and mark the tasks complete based on first-hand verification, without redelegating the work or rerunning the gate on an identical test surface. [uf-unleash-20261217T194106-jay-flowers]
+- In `fix-finale-fork-detection`, the phase 1 fix loop delivered phase 2's 20-test D5 regression suite. [uf-unleash-20261217T194106-jay-flowers]
+- Phases 3 and 4 reused the green gate for the identical code after grep verified that no gate-covered test read the doc-only edits. [uf-unleash-20261217T194106-jay-flowers]
 
 ## History
 
