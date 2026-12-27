@@ -1,6 +1,27 @@
+<!-- capability: council-field-outcomes
+     change: finding-action-verdict
+     requirement ids: CFO-FR-001 to CFO-FR-002 allocated here -->
+
+Requirement numbering: this change allocates CFO-FR-001
+through CFO-FR-002, the first numbered ids in the
+`council-field-outcomes` capability (no live requirements
+exist at `openspec/specs/council-field-outcomes/spec.md`
+yet; the open `council-field-outcomes` change's ten
+requirements are unnumbered predecessors, per the
+unnumbered-predecessor exception recorded by
+`fix-pinact-gaze-pin`). CFO-FR-003..CFO-FR-020 remain
+reserved for future council-field-outcomes changes. No
+other active council-field-outcomes delta allocates
+numbered ids. Sibling capabilities' numbered requirements
+live in their own deltas (for example this change's
+finding-action-verdict delta's FAV-FR ids). Requirement
+ids MUST stay inside the allocated range.
+
 ## ADDED Requirements
 
 ### Requirement: Rows carry the finding's verdict
+
+**ID: CFO-FR-001** This requirement MUST be satisfied.
 
 The field-outcomes tool MUST read review-dispatch 1.0.0 and 1.1.0
 artifacts, and each row MUST carry the finding's `action` and
@@ -16,6 +37,8 @@ does not. Row keys MUST NOT change.
   and the same key it would have without them
 
 ### Requirement: The report calibrates verdicts
+
+**ID: CFO-FR-002** This requirement MUST be satisfied.
 
 The report MUST add a "By action" group, with findings that have
 no verdict shown as their own line, and a per-reviewer table of
