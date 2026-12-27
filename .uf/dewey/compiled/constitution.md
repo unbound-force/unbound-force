@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:25:39Z
+compiled_at: 2026-12-27T23:14:04Z
 compiled_by: dewey-distill-auto
 sources:
   - shield-constitution-from-force-20260814T213259-jay-flowers
@@ -25,6 +25,10 @@ sources:
   - openspec-20261105T183454-jay-flowers
   - openspec-governance-20261105T183500-jay-flowers
   - scaffold-ownership-20261102T040935-jay-flowers
+  - issue-triage-20261102T030019-jay-flowers
+  - issue-triage-20261102T052132-jay-flowers
+  - issue-triage-20261102T052140-jay-flowers
+  - issue-triage-20261102T052511-jay-flowers
 topic: constitution
 synthesis_model: gpt-6.2-sol
 ---
@@ -53,6 +57,8 @@ synthesis_model: gpt-6.2-sol
   margins, CI as platform confirmation) rather than denial that a risk exists. Reviewers
   should diff every PASS justification against the change's design risk register for
   contradictory overclaims.
+- Before approving a Principle VI tool-extraction issue that names a config file as its data source, read the file and check that the example inputs match its keys or scopes, that the proposed return cardinality matches the data, and that the issue prose and acceptance criteria agree on where the tool gets its data [issue-triage-20261102T030019-jay-flowers]. Constants in code need drift-detection tests against the canonical file, whereas runtime reads need missing- and malformed-file fixture tests [issue-triage-20261102T030019-jay-flowers].
+- In unbound-force #672, the proposed `resolve_domain_owner` examples (architecture, testing, operations) were not scopes in `.uf/reviewer-capabilities.yaml`, which lists security, cli-ux, test-quality, documentation, ci-cd, dependencies, and standard [issue-triage-20261102T030019-jay-flowers]. Six of the seven scopes mapped to multiple agents despite the proposed single-agent return, and the issue prose called for code constants while the acceptance criteria called for runtime manifest reads [issue-triage-20261102T030019-jay-flowers].
 
 ### Hero Alignment and Supremacy
 
@@ -63,15 +69,23 @@ synthesis_model: gpt-6.2-sol
 - Principle II guarantees independent installability for heroes, not personas: Gaze, Dewey, Replicator, and uf are separately installable binaries, while Cobalt-Crush, Mx-F-coach, and constitution-check are agent files deployed by `uf init` [constitution-governance-20261102T052138-jay-flowers].
 - Issue #559 quotes agent-level language from `VISION.md`; the lack of persona-selection granularity beyond `--divisor` is real, but it is not a failure of the constitution’s hero-installability requirement [constitution-governance-20261102T052138-jay-flowers].
 - Check current behavior rather than relying on an issue’s line numbers or flag counts: issue #559 cited `scaffold.go` L478/L1422 rather than L785/L1881 and counted three `uf init` flags rather than five, but `--stealth` and `--check` are not persona-selection flags [constitution-governance-20261102T052138-jay-flowers].
+- Verify composability independently at three layers: runtime coupling, install-time granularity, and shared-contract coupling [issue-triage-20261102T052140-jay-flowers]. At runtime, `cobalt-crush-dev.md` and the `divisor-*` agent files show that personas degrade gracefully when peers are absent by using Dewey/Grep fallbacks [issue-triage-20261102T052140-jay-flowers]. At install time, verify the persona carve-out in the flag registration in `cmd/unbound-force/main.go` and the bundle-only design against the `specs/006-cobalt-crush-architecture` plan’s “no separate install step” wording [issue-triage-20261102T052140-jay-flowers]. At the shared-contract layer, the severity, default, ci, content, review-voice, and meta-prompt convention packs supply vocabularies used by two consumers and are co-deployed unconditionally via `alwaysDeployedPacks` in `internal/scaffold/scaffold.go` [issue-triage-20261102T052140-jay-flowers]. Search for the relevant symbols or flag registrations rather than relying on cited line numbers, and treat stale citations or flag inventories as corrections, not grounds to reject a claim whose underlying mechanism still exists [issue-triage-20261102T052132-jay-flowers, issue-triage-20261102T052140-jay-flowers].
 - The website repo's constitution is now the scaffold-default org-style document
   (Autonomous Collaboration, Composability First, Observable Quality, Testability, Security
   by Default); the old website principles (Content Accuracy, Minimal Footprint, Visitor
   Clarity) survive only in historical spec artifacts.
 
+### Inter-Hero Provenance
+
+- Principle I’s Envelope MUST applies to inter-hero interchange artifacts, not a hero’s primary standalone output [issue-triage-20261102T052511-jay-flowers]. Principle III requires provenance content—producer, version, timestamp, and input context—but does not mandate field names, and registered-schema conformance is a SHOULD [issue-triage-20261102T052511-jay-flowers].
+- Treat divergent provenance vocabularies in the uf Envelope (`internal/artifacts/artifacts.go`), Gaze Metadata (`gaze/internal/taxonomy/types.go`), and Dewey search-result fields as an enhancement, not a bug: the divergence is a documented, deferred SHOULD-level gap [issue-triage-20261102T052511-jay-flowers]. Spec 002 hero-interface-contract research called Gaze’s non-envelope report output “a known gap, not a blocker” and deferred adoption until Spec 009 formalized the schemas [issue-triage-20261102T052511-jay-flowers].
+- When reviewing a proposed shared provenance header, check that it covers every Principle III requirement, including branch and commit as input context, and reuses Envelope names such as `schema_version` rather than introducing synonyms such as `format_version` [issue-triage-20261102T052511-jay-flowers].
+
 ### Amendment Path
 
 - Amendments are exempt from the spec-workflow prerequisite but retroactively documented;
   they route through governance review, not ad-hoc edits.
+- Split issues that bundle a CLI or agent enhancement with a constitutional amendment even when both address the same concern, as in unbound-force #559’s persona-level `uf init` flags and Principle II rewording [issue-triage-20261102T052132-jay-flowers]. The code change follows the spec workflow required for agent and CLI changes by `AGENTS.md`, while the amendment goes through governance PR review with explicit semver classification and mandatory hero-constitution alignment review [issue-triage-20261102T052132-jay-flowers]. Reviewers decide whether a rewording is a PATCH clarification or a MAJOR redefinition of a MUST, and the alignment review must account for downstream principles that cite the org wording, including Dewey Principle I and Replicator Principle II on Composability First [issue-triage-20261102T052132-jay-flowers].
 - `shield-constitution-from-force`: agent sessions must not weaken constitution MUST rules
   under review pressure. The constitution file is protected from scaffold force-overwrites
   via a dedicated `isNeverOverwrite` classification, separated from `isToolOwned`
