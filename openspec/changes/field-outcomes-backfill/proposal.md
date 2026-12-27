@@ -11,11 +11,12 @@ artifact does not say which kind of run wrote it.
 
 The dispatcher's own records can tell them apart. Its log has a
 line for every dispatch (`auto <task> <owner/repo#N> →
-<workspace>`), and its run records (gh-hud `state.json`) give each
-recent run's checkout, start and finish. An artifact whose
-checkout, PR number and time fall inside a listed run came from
-that run. The log is rotated and its central copy expires after
-30 days, so this has to be done while the records still exist.
+<workspace>`), and its run records (the dispatch tool's
+`state.json`) give each recent run's checkout, start and finish.
+An artifact whose checkout, PR number and time fall inside a
+listed run came from that run. The log is rotated and its central
+copy expires after 30 days, so this has to be done while the
+records still exist.
 
 ## What Changes
 
