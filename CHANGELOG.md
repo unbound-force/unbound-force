@@ -1969,6 +1969,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- review-dispatch-dedup-inherited-runs: `plan_review_dispatch` now
+  drops an agent's second run when both runs inherit the parent
+  session's model with the same variant. On a matrix whose profiles
+  have no model (the scaffold's default, without an override), a
+  heavy-tier change used to run `divisor-adversary` (heavy plus the
+  adjacent standard run) and `divisor-architect` (standard twice)
+  twice each, on the same model. The omission is reported as
+  `duplicate-model-variant` with `model: null`. An inherited run is
+  never treated as a duplicate of a run with a configured model, and
+  model-less explicit runs still fail closed one by one.
 - init-keep-openspec-files: `uf init` no longer fails in a fresh
   clone of a repo that ignores `openspec/` but commits its
   customized OpenSpec commands and skills. The missing

@@ -1160,6 +1160,100 @@ describe("planner tier resolvability (RD-FR-063/064)", () => {
     expect(advisories[0]!.description).toContain("divisor-adversary")
     expect(advisories[0]!.description).toContain("advisor host-model fallback")
   })
+
+  describe("deduplicates runs that inherit the parent model", () => {
+    // A scaffolded matrix: every profile empty, no explicit runs. A
+    // security-sensitive diff over 500 lines is heavy-tier, so augmentation
+    // adds an adjacent standard run for adversary (heavy base) and architect
+    // (standard base). Every run inherits the parent session's model.
+    const scaffoldedMatrix = (): MutableMatrixFixture => {
+      const matrix = matrixWithoutModel("lightweight", "standard", "heavy")
+      for (const profile of Object.values(matrix.profiles as Record<string, { variant?: string }>)) {
+        delete profile.variant
+      }
+      delete matrix.runs.code["divisor-adversary"]
+      return matrix
+    }
+
+    const heavyDiff = async (matrix: MutableMatrixFixture): Promise<DispatchPlan> =>
+      planReviewDispatch(
+        {
+          mode: "code",
+          discovered_agents: ["divisor-adversary", "divisor-architect"],
+          // auth.ts makes it security-sensitive; feature.ts puts architect in scope.
+          changed_files: [changedFile("api/auth.ts", 300), changedFile("src/feature.ts", 300)],
+        },
+        dependencies(matrix),
+      )
+
+    it("keeps one run per agent when augmentation repeats an inherited model", async () => {
+      const plan = await heavyDiff(scaffoldedMatrix())
+
+      expect(plan.status).toBe("ready")
+      expect(plan.change_profile.tier).toBe("heavy")
+      expect(included(plan, "divisor-adversary")).toEqual([
+        expect.objectContaining({ tier: "heavy", model: null, variant: null, reason_code: "advisor-run" }),
+      ])
+      expect(included(plan, "divisor-architect")).toEqual([
+        expect.objectContaining({ tier: "standard", model: null, variant: null, reason_code: "advisor-run" }),
+      ])
+      expect(plan.omissions).toEqual([
+        { agent: "divisor-adversary", reason_code: "duplicate-model-variant", model: null, variant: null },
+        { agent: "divisor-architect", reason_code: "duplicate-model-variant", model: null, variant: null },
+      ])
+    })
+
+    it("keeps inherited runs whose variants differ", async () => {
+      const matrix = scaffoldedMatrix()
+      ;(matrix.profiles as Record<string, { variant?: string }>).standard!.variant = "high"
+      const plan = await heavyDiff(matrix)
+
+      expect(plan.status).toBe("ready")
+      expect(included(plan, "divisor-adversary").map((entry) => [entry.tier, entry.variant])).toEqual([
+        ["heavy", null],
+        ["standard", "high"],
+      ])
+      expect(included(plan, "divisor-architect").map((entry) => [entry.tier, entry.variant])).toEqual([
+        ["standard", "high"],
+      ])
+      expect(plan.omissions).toEqual([
+        { agent: "divisor-architect", reason_code: "duplicate-model-variant", model: null, variant: "high" },
+      ])
+    })
+
+    it("never matches an inherited run against a configured model", async () => {
+      // Heavy keeps provider/heavy; the standard augmentation inherits. The
+      // parent's model is unknown at plan time, so both runs stay.
+      const matrix = scaffoldedMatrix()
+      ;(matrix.profiles as Record<string, { model?: string }>).heavy!.model = "provider/heavy"
+      const plan = await heavyDiff(matrix)
+
+      expect(included(plan, "divisor-adversary").map((entry) => entry.model)).toEqual(["provider/heavy", null])
+      expect(plan.omissions).toEqual([
+        { agent: "divisor-architect", reason_code: "duplicate-model-variant", model: null, variant: null },
+      ])
+    })
+
+    it("leaves repeated model-less explicit runs to fail closed one by one", async () => {
+      const matrix = scaffoldedMatrix()
+      matrix.runs.code["divisor-architect"] = [{ profile: "heavy" }, { profile: "heavy" }]
+      const plan = await planReviewDispatch(
+        {
+          mode: "code",
+          discovered_agents: ["divisor-architect"],
+          changed_files: [changedFile("src/feature.ts", 60)],
+        },
+        dependencies(matrix),
+      )
+
+      expect(plan.status).toBe("inconclusive")
+      expect(plan.omissions).toEqual([])
+      expect(plan.errors.filter((error) => error.startsWith("divisor-architect run "))).toEqual([
+        expect.stringMatching(/^divisor-architect run 1: profile "heavy" has no model configured/),
+        expect.stringMatching(/^divisor-architect run 2: profile "heavy" has no model configured/),
+      ])
+    })
+  })
 })
 
 describe("override file loading and merging", () => {
