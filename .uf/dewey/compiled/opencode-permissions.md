@@ -1,7 +1,7 @@
 ---
 topic: opencode-permissions
 tier: draft
-compiled_at: 2026-12-20T20:34:21Z
+compiled_at: 2026-12-27T23:25:09Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -12,6 +12,7 @@ sources:
   - bash-permissions-20261102T050952-jay-flowers
   - permission-gating-20261102T050954-jay-flowers
   - permission-rules-20261102T050956-jay-flowers
+  - agent-wedge-20261030T212253-jay-flowers
 ---
 
 # opencode-permissions
@@ -43,3 +44,11 @@ Before opening a PR, search the cumulative branch head for the offending pattern
 ## Test every persona with a Bash allow
 
 Permission-hardening tests should discover all files matching `.opencode/agents/*.md` and verify that every frontmatter with a Bash allow ends its `bash` map with the required metacharacter denies, after all allows. [opencode-permissions-20261108T180806-jay-flowers] In unbound-force PR #959, `instruction-lint-preflight.test.ts` checked only `divisor-linguist.md`, so it stayed green when `divisor-determinism.md` shipped trailing-star Node allows without the terminal `*;*`, `*|*`, `*>*`, and `*$(*` denies. [opencode-permissions-20261108T180806-jay-flowers]
+
+## Keep delegated work clear of permission asks
+
+OpenCode child sessions with a parent cannot answer permission asks, so a tool call that triggers an ask, such as reading a file outside the workspace, stalls the child until it times out. [agent-wedge-20261030T212253-jay-flowers] On reading-stone on 2026-10-30, agents following convention-pack rules FA-003 and FA-004 read sibling repositories under `~/Projects/github/unbound-force/<sibling>`, stalling the delegated `uf.unleash` child for 30 minutes and returning only `DELEGATE_FAILED` with no pointer to the child session. [agent-wedge-20261030T212253-jay-flowers]
+
+The unbound-force fix, shipped as `quick/sibling-evidence-agent-guidance`, directs agents to declared in-workspace resources: `.uf/sibling-repos.yaml`, the origin-verified and commit-pinned `acquire_sibling_evidence` tool, `.uf/sibling-clones/<name>/`, and `.uf/sibling-cache/<name>/`. [agent-wedge-20261030T212253-jay-flowers] That guidance is recorded in convention-pack rule FA-005, research steps in the specify, plan, and pipeline commands, and the “Sibling Repositories” section of `AGENTS.md`. [agent-wedge-20261030T212253-jay-flowers]
+
+Include `child_session_id` in `DELEGATE_FAILED` and `DELEGATE_CANCELLED` envelopes so a stalled child can be diagnosed. [agent-wedge-20261030T212253-jay-flowers] When a delegated child times out with `DELEGATE_FAILED`, use `child_session_id` to inspect the child session before assuming the work never ran: the reading-stone child had completed all edits before its timeout fired. [agent-wedge-20261030T212253-jay-flowers]
