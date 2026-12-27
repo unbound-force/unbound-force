@@ -809,6 +809,41 @@ func TestCommandContracts_ReviewPrGazeCIReport(t *testing.T) {
 	}
 }
 
+// TestCommandContracts_ReviewPrQualityGates pins issue #1793 in both
+// copies of /uf.review-pr: the plugin delivers the Gaze report to
+// divisor-gaze-testing without the model copying it, Step 3a never
+// classifies a quality gate as pre-existing, and Step 5.5's tool-owned
+// verdict runs in both modes and is the verdict Steps 6 and 8 post.
+func TestCommandContracts_ReviewPrQualityGates(t *testing.T) {
+	assertCommandCopies(t, "uf.review-pr.md", true, []commandClause{
+		{name: "plugin-owned gaze delivery", all: []string{
+			"`dispatch_review_runs` delivers it to `divisor-gaze-testing` itself (#1793): do not copy it into the dispatch call.",
+			"it refuses a report for another head SHA.",
+			"Leave out `gaze_ci_report`: in a PR review the dispatch delivers the Gaze report",
+		}},
+		{name: "quality gates are never pre-existing", all: []string{
+			"**Quality gates are not classified here.**",
+			"is never pre-existing because it also fails on the base",
+			"Step 5.5 decides those gates; list them as `Quality gate (Step 5.5)`.",
+		}},
+		{name: "tool-owned gate verdict in both modes", all: []string{
+			"### 5.5. Apply Quality Gates",
+			"Runs in both modes: after Step 5, or after Step 3.12 in light mode.",
+			"run Step 3.12 instead, then continue at Step 5.5.",
+			"Call `assess_quality_gates` once with the Step 2 frozen `pr_number`,",
+			"owns the decision; do not restate, recompute, or override it.",
+			"A missing, running, cancelled or skipped gate is not measured, never a pass.",
+			"No persona, council finding, or Step 3a classification can raise its verdict back.",
+		}},
+		{name: "the gated verdict is posted with its section", all: []string{
+			"Its returned `verdict` is the review verdict from here on, in Step 6, Step 8c and Step 8e.",
+			"Map the Step 5.5 verdict to the GitHub API event type:",
+			"The review body MUST include the Step 5.5 `review_section` verbatim",
+			"- `verdict`: the Step 5.5 verdict as `APPROVE`,",
+		}},
+	})
+}
+
 // TestCommandContracts_FeedbackLoopScope pins the feedback-loop-scope
 // rules: severity-scoped code changes, filing and answering findings,
 // one council per cycle, the tool-owned re-review mode, and learnings
