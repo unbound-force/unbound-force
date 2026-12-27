@@ -1,7 +1,7 @@
 ---
 topic: supply-chain
 tier: draft
-compiled_at: 2026-12-21T09:39:28Z
+compiled_at: 2026-12-27T23:37:29Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -64,6 +64,7 @@ sources:
   - supply-chain-20261110T202821-jay-flowers
   - supply-chain-20261110T212358-jay-flowers
   - supply-chain-overrides-20261110T190811-jay-flowers
+  - dependency-management-20261110T190806-jay-flowers
 ---
 
 # supply-chain
@@ -140,6 +141,11 @@ Record the consumer, its declared range, and the advisory IDs alongside the over
 Whenever a security override is added, update every post-install verification procedure that checks the overridden set in the same change. [supply-chain-20261110T190755-jay-flowers]
 The `manifest-install` check in `uf doctor` inspects only direct pins and does not read `overrides`, so the runbook's manual `npm ls` recipe was the only documented way to confirm override resolution. [supply-chain-20261110T190755-jay-flowers]
 Adding the `effect` override for GHSA-chp3-j5qr-2vfr without extending `npm ls zod toml` left the new fix outside the documented verification procedure. [supply-chain-20261110T190755-jay-flowers]
+
+Adding an npm `overrides` entry does not update an existing `node_modules` tree. [dependency-management-20261110T190806-jay-flowers]
+On 2026-11-10 in unbound-force (`quick/merge-plugin-runtime-deps-docs`), the `effect` 4.0.0-beta.103 override landed in `.opencode/package.json` and the scaffold mirror, the throwaway-lock OSV scan came back clean, and `make check` stayed green, but `.opencode/node_modules/effect` still held the vulnerable 4.0.0-beta.83. [dependency-management-20261110T190806-jay-flowers]
+Doctor's `manifest-install` check compares only shipped direct pins, the throwaway-lock OSV scan checks a fresh resolution rather than the installed tree, and vitest does not assert transitive versions. [dependency-management-20261110T190806-jay-flowers]
+After landing a security override, check the installed version with `npm ls <pkg>` and rebuild `node_modules` if it is stale. [dependency-management-20261110T190806-jay-flowers]
 
 A direct-pin comparison and a CI advisory scan answer different questions; neither asserts that the installed override versions match the manifest. [supply-chain-20261105T183447-jay-flowers, supply-chain-20261105T191447-jay-flowers]
 A network-free local check can compare each override with the installed version at `.opencode/node_modules/<name>/package.json` to catch a mismatch in the root copy early; keep resolved-tree verification for nested copies that a root-only check cannot see. [dependency-pins-20261204T152955-jay-flowers, supply-chain-20261106T184852-jay-flowers]
