@@ -187,7 +187,6 @@ jobs:
     name: CRAP Gate
     runs-on: ubuntu-latest
     env:
-      GOTOOLCHAIN: auto
       # Same gaze release the Gaze AI Report's reusable workflow installs
       # (its gaze-version default at the pinned v2.9.0), so both score alike.
       GAZE_VERSION: v2.9.0
@@ -200,7 +199,12 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          go-version-file: 'go.mod'
+          # Not go-version-file: gaze v2.9.0 requires go >= 1.27.5 while
+          # go.mod pins 1.25.0, and setup-go exports GOTOOLCHAIN=local,
+          # which both blocks Go's toolchain download and overrides any
+          # job-level GOTOOLCHAIN. Same go-version default the Gaze AI
+          # Report's reusable workflow installs gaze with.
+          go-version: '1.27'
 
       - name: Download coverage
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
