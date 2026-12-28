@@ -267,7 +267,13 @@ imported externally.
   the schema samples. `field-outcomes backfill` stages for a
   telemetry store only the artifacts a dispatcher's own
   dispatched runs wrote, matched by checkout, PR number and time
-  to its dispatch log and run records (dry run without `-out`)
+  to its dispatch log and run records (dry run without `-out`).
+  `collect -evidence` also records, beside each council
+  finding's outcome and never changing it, whether it was posted
+  (inline comment, or a summary review of its head by a
+  `-council-login` account), the form of the first reply, and
+  whether later PR commits touched its lines; REST calls through
+  `gh`, cached under `-evidence-cache`
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack

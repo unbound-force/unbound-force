@@ -1,33 +1,33 @@
 ## 1. Evidence core
 
-- [ ] 1.1 Add the `evidence` row object and make `Merge` prefer a
+- [x] 1.1 Add the `evidence` row object and make `Merge` prefer a
   row with evidence (design D1)
-- [ ] 1.2 Match findings to root review comments, then to the
+- [x] 1.2 Match findings to root review comments, then to the
   summary review of their head (design D2)
-- [ ] 1.3 Classify first replies and check `addressed` commits
+- [x] 1.3 Classify first replies and check `addressed` commits
   against the PR's commits (design D3)
-- [ ] 1.4 Parse compare patches and compute the diff signal
+- [x] 1.4 Parse compare patches and compute the diff signal
   (design D4)
 
 ## 2. Lookups and CLI
 
-- [ ] 2.1 REST lookups through `gh api` for PR, comments, commits,
+- [x] 2.1 REST lookups through `gh api` for PR, comments, commits,
   reviews and compare, with rate-limit detection (design D6)
-- [ ] 2.2 On-disk cache keyed by repo, PR and heads; reuse closed
+- [x] 2.2 On-disk cache keyed by repo, PR and heads; reuse closed
   PRs' answers (design D6)
-- [ ] 2.3 `collect -evidence`, `-evidence-cache` and repeatable
+- [x] 2.3 `collect -evidence`, `-evidence-cache` and repeatable
   `-council-login` flags; no calls without `-evidence` (design
   D6, D7)
 
 ## 3. Report
 
-- [ ] 3.1 Evidence section: validation counts against triaged
+- [x] 3.1 Evidence section: validation counts against triaged
   outcomes (design D5)
-- [ ] 3.2 Inferred section for untriaged and unmatched findings;
+- [x] 3.2 Inferred section for untriaged and unmatched findings;
   rates unchanged
 
 ## 4. Tests and docs
 
-- [ ] 4.1 Fixture REST answers under `testdata/evidence/`; tests
+- [x] 4.1 Fixture REST answers under `testdata/evidence/`; tests
   for every scenario in the spec; coverage gate
-- [ ] 4.2 CHANGELOG and AGENTS.md (Field outcomes bullet)
+- [x] 4.2 CHANGELOG and AGENTS.md (Field outcomes bullet)

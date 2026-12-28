@@ -118,6 +118,9 @@ type Row struct {
 	// LookupError is why the filed issue could not be looked up,
 	// when Outcome is LookupFailed.
 	LookupError string `json:"lookup_error,omitempty"`
+	// Evidence is what GitHub shows about the finding, when collected
+	// with evidence (openspec/changes/field-outcomes-evidence).
+	Evidence *Evidence `json:"evidence,omitempty"`
 }
 
 // LookupStats counts the issue lookups a Join needed.
