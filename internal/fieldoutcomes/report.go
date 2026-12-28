@@ -40,42 +40,13 @@ func rate(n, d int) string {
 // council findings only.
 func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 	var b strings.Builder
-	var council, triageOnly []Row
-	for _, r := range rows {
-		if r.Source == SourceTriage {
-			triageOnly = append(triageOnly, r)
-		} else {
-			council = append(council, r)
-		}
-	}
-	all, tri := tally{}, tally{}
-	for _, r := range council {
-		all[r.Outcome]++
-	}
-	for _, r := range triageOnly {
-		tri[r.Outcome]++
-	}
-	prs := map[prKey]bool{}
-	for _, r := range council {
-		prs[prKey{r.Repo, r.PR}] = true
-	}
+	council, triageOnly := splitRows(rows)
+	all, tri := tallyOutcomes(council), tallyOutcomes(triageOnly)
 	fmt.Fprintf(&b, "# Review finding outcomes\n\n")
 	fmt.Fprintf(&b, "%d findings on %d PRs. %d reached a triage decision; "+
 		"of those, %s were acted on (fixed in the PR or later) and %s declined.\n\n",
-		len(council), len(prs), all.triaged(), rate(all.actedOn(), all.triaged()), rate(all[Declined], all.triaged()))
-	if len(triageOnly) > 0 {
-		tprs := map[prKey]bool{}
-		for _, r := range triageOnly {
-			tprs[prKey{r.Repo, r.PR}] = true
-		}
-		fmt.Fprintf(&b, "Triage only: %d more review comments on %d PRs are known from "+
-			"feedback triage alone, with no council dispatch here at or before the triage: "+
-			"other reviewers (review bots, people) or a council run elsewhere. "+
-			"%d reached a triage decision; of those, %s were acted on and %s declined. "+
-			"They are counted apart from council findings, and appear in the reviewer "+
-			"table marked `(triage only)`.\n\n",
-			len(triageOnly), len(tprs), tri.triaged(), rate(tri.actedOn(), tri.triaged()), rate(tri[Declined], tri.triaged()))
-	}
+		len(council), countPRs(council), all.triaged(), rate(all.actedOn(), all.triaged()), rate(all[Declined], all.triaged()))
+	writeTriageOnlySummary(&b, triageOnly, tri)
 	b.WriteString("Triage decisions in this data may have been made by an agent: " +
 		"the feedback-triage schema does not record who decided. " +
 		"An outcome describes what the pipeline did, not a person's judgement, " +
@@ -85,17 +56,7 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 		"`unmatched` (triage exists, no item fits) and `lookup-failed` (the filed issue " +
 		"could not be looked up) are shown but not in the denominator.\n\n")
 
-	if len(triageOnly) > 0 {
-		b.WriteString("## Outcomes\n\n| Outcome | Findings | Triage only |\n|---|---|---|\n")
-		for _, o := range Outcomes {
-			fmt.Fprintf(&b, "| `%s` | %d | %d |\n", o, all[o], tri[o])
-		}
-	} else {
-		b.WriteString("## Outcomes\n\n| Outcome | Findings |\n|---|---|\n")
-		for _, o := range Outcomes {
-			fmt.Fprintf(&b, "| `%s` | %d |\n", o, all[o])
-		}
-	}
+	writeOutcomesTable(&b, all, tri, len(triageOnly) > 0)
 	b.WriteString("\n")
 	if all[Unmatched] > 0 {
 		other := unmatchedOutsideTriagedDispatch(council)
@@ -107,47 +68,126 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 
 	writeLookupFailures(&b, rows)
 
-	writeGroup(&b, "By reviewer", "Reviewer", rows, func(r Row) []string {
-		var out []string
-		for _, rv := range r.Reviewers {
-			if r.Source == SourceTriage {
-				name := rv.Agent
-				if name == "" {
-					name = "(unknown)"
-				}
-				out = append(out, name+" (triage only)")
-				continue
-			}
-			out = append(out, rv.Agent)
-		}
-		return out
-	})
+	writeGroup(&b, "By reviewer", "Reviewer", rows, reviewerKeys)
 	writeGroup(&b, "By severity", "Severity", council, func(r Row) []string { return []string{r.Severity} })
-	writeGroup(&b, "By model", "Model", council, func(r Row) []string {
-		var out []string
-		for _, rv := range r.Reviewers {
-			out = append(out, rv.Model)
-		}
-		return out
-	})
+	writeGroup(&b, "By model", "Model", council, modelKeys)
 
-	if len(skips) > 0 {
-		b.WriteString("## Left out\n\n| Reason | Count |\n|---|---|\n")
-		keys := make([]string, 0, len(skips))
-		for k := range skips {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		for _, k := range keys {
-			fmt.Fprintf(&b, "| %s | %d |\n", k, skips[k])
-		}
-		b.WriteString("\n")
-	}
+	writeLeftOut(&b, skips)
 	_, err := io.WriteString(w, b.String())
 	if err != nil {
 		return fmt.Errorf("write report: %w", err)
 	}
 	return nil
+}
+
+// splitRows separates council findings from triage-only rows
+// (design D9).
+func splitRows(rows []Row) (council, triageOnly []Row) {
+	for _, r := range rows {
+		if r.Source == SourceTriage {
+			triageOnly = append(triageOnly, r)
+		} else {
+			council = append(council, r)
+		}
+	}
+	return council, triageOnly
+}
+
+// tallyOutcomes counts the outcomes of rows.
+func tallyOutcomes(rows []Row) tally {
+	t := tally{}
+	for _, r := range rows {
+		t[r.Outcome]++
+	}
+	return t
+}
+
+// countPRs counts the distinct PRs rows mention.
+func countPRs(rows []Row) int {
+	prs := map[prKey]bool{}
+	for _, r := range rows {
+		prs[prKey{r.Repo, r.PR}] = true
+	}
+	return len(prs)
+}
+
+// writeTriageOnlySummary writes the paragraph that counts
+// triage-only rows apart from council findings (design D9), when
+// there are any.
+func writeTriageOnlySummary(b *strings.Builder, triageOnly []Row, tri tally) {
+	if len(triageOnly) == 0 {
+		return
+	}
+	fmt.Fprintf(b, "Triage only: %d more review comments on %d PRs are known from "+
+		"feedback triage alone, with no council dispatch here at or before the triage: "+
+		"other reviewers (review bots, people) or a council run elsewhere. "+
+		"%d reached a triage decision; of those, %s were acted on and %s declined. "+
+		"They are counted apart from council findings, and appear in the reviewer "+
+		"table marked `(triage only)`.\n\n",
+		len(triageOnly), countPRs(triageOnly), tri.triaged(), rate(tri.actedOn(), tri.triaged()), rate(tri[Declined], tri.triaged()))
+}
+
+// writeOutcomesTable writes the outcomes table, with a triage-only
+// column beside council findings when there are triage-only rows.
+func writeOutcomesTable(b *strings.Builder, all, tri tally, hasTriageOnly bool) {
+	if hasTriageOnly {
+		b.WriteString("## Outcomes\n\n| Outcome | Findings | Triage only |\n|---|---|---|\n")
+		for _, o := range Outcomes {
+			fmt.Fprintf(b, "| `%s` | %d | %d |\n", o, all[o], tri[o])
+		}
+	} else {
+		b.WriteString("## Outcomes\n\n| Outcome | Findings |\n|---|---|\n")
+		for _, o := range Outcomes {
+			fmt.Fprintf(b, "| `%s` | %d |\n", o, all[o])
+		}
+	}
+}
+
+// reviewerKeys is a row's group keys in the reviewer table: each
+// reviewer's agent, with triage-only rows marked `(triage only)`
+// (design D9) and an empty name shown as unknown.
+func reviewerKeys(r Row) []string {
+	var out []string
+	for _, rv := range r.Reviewers {
+		if r.Source == SourceTriage {
+			name := rv.Agent
+			if name == "" {
+				name = "(unknown)"
+			}
+			out = append(out, name+" (triage only)")
+			continue
+		}
+		out = append(out, rv.Agent)
+	}
+	return out
+}
+
+// modelKeys is a row's group keys in the model table: each
+// reviewer's model.
+func modelKeys(r Row) []string {
+	var out []string
+	for _, rv := range r.Reviewers {
+		out = append(out, rv.Model)
+	}
+	return out
+}
+
+// writeLeftOut writes the table of what Collect left out, when
+// anything was.
+func writeLeftOut(b *strings.Builder, skips Skips) {
+	if len(skips) == 0 {
+		return
+	}
+	b.WriteString("## Left out\n\n| Reason | Count |\n|---|---|\n")
+	keys := make([]string, 0, len(skips))
+	for k := range skips {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	for _, k := range keys {
+		fmt.Fprintf(b, "| %s | %d |\n", k, skips[k])
+	}
+	b.WriteString("\n")
 }
 
 // writeGroup writes one table of outcome counts and rates, grouping
