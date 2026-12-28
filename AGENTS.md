@@ -45,8 +45,10 @@ make plugin-test
 # Scope-based Go coverage gate (changed packages)
 make coverage-gate
 
-# CRAPload, GazeCRAPload and contract coverage limits on coverage.out
-# (CI's required CRAP Gate; needs gaze v2; no AI)
+# CI's required CRAP Gate on coverage.out: fails on functions the
+# change added over .gaze.yaml's thresholds or made worse past them,
+# measured against its merge base with CRAP_GATE_BASE (default
+# origin/main), and on contract coverage under 55 (gaze v2.11+; no AI)
 make coverage && make crap-gate
 
 # Static lint of agent/command/skill/pack instruction prose
@@ -77,7 +79,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 | Workflow | File | Purpose |
 |---|---|---|
-| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate (`make crap-gate`: CRAPload 30, GazeCRAPload 12, contract coverage 55, no AI), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading) |
+| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate on PRs (Gaze's `reusable_gaze_gate.yml` against base coverage made in parallel; `make crap-gate`: no function added or made worse over CRAP/GazeCRAP 15 per `.gaze.yaml`, contract coverage 55, no AI), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading; whole-repo CRAPload 30, GazeCRAPload 12) |
 | CI Checks | `ci_checks.yml` | MegaLinter + commitlint |
 | Security | `ci_security.yml` | OSV-Scanner, Trivy, Scorecards |
 | Dependencies | `ci_dependencies.yml` | Dependency review (org-infra), every PR |
