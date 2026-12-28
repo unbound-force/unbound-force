@@ -24,6 +24,7 @@ import {
   feedbackStatePath,
   feedbackTriageArtifactPath,
   fileFeedbackIssue,
+  findAnsweredDispatch,
   itemKey,
   joinFiledIssues,
   nextRoundNumber,
@@ -1338,7 +1339,7 @@ describe("renderFeedbackTriageArtifact", () => {
       version: "1.0.0",
       timestamp: "2026-11-08T12:00:00.000Z",
       artifact_type: "feedback-triage",
-      schema_version: "1.1.0",
+      schema_version: "1.2.0",
       context: { branch: "feature/name-the-timeout", commit: "abc1234", backlog_item_id: "1022" },
       payload: {
         pr_number: PR,
@@ -1481,6 +1482,122 @@ describe("renderFeedbackTriageArtifact", () => {
 // write_feedback_triage_artifact — the write
 // ---------------------------------------------------------------------------
 
+/** Head SHA the dispatch-link tests freeze for PR 42. */
+const HEAD_A = "a".repeat(40)
+const HEAD_B = "b".repeat(40)
+
+/** Write one dispatch artifact envelope into the scratch project's dispatch store. */
+function writeDispatch(
+  name: string,
+  opts: { id: string; pr?: number; head?: string; command?: string; kind?: string; timestamp?: string },
+): void {
+  const dir = join(root, ".uf", "artifacts", "dispatch")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, name),
+    JSON.stringify({
+      artifact_type: "review-dispatch",
+      timestamp: opts.timestamp ?? "2026-11-08T10:00:00Z",
+      context: { branch: "feature/name-the-timeout" },
+      payload: {
+        command: opts.command ?? "review-council",
+        correlation_id: opts.id,
+        input_context: { kind: opts.kind ?? "pr", pr_number: opts.pr ?? PR, head_sha: opts.head ?? HEAD_A },
+      },
+    }),
+  )
+}
+
+const DISPATCH_1 = "11111111-1111-4111-8111-111111111111"
+const DISPATCH_2 = "22222222-2222-4222-8222-222222222222"
+const DISPATCH_3 = "33333333-3333-4333-8333-333333333333"
+
+describe("findAnsweredDispatch", () => {
+  it("returns undefined when there is no dispatch store", () => {
+    expect(findAnsweredDispatch(root, PR, HEAD_A)).toBeUndefined()
+  })
+
+  it("picks the newest review-council PR dispatch for the PR at the head", () => {
+    writeDispatch("old.json", { id: DISPATCH_1, timestamp: "2026-11-08T09:00:00Z" })
+    writeDispatch("new.json", { id: DISPATCH_2, timestamp: "2026-11-08T10:00:00Z" })
+    // Newer, but each differs in one way that disqualifies it.
+    writeDispatch("other-head.json", { id: DISPATCH_3, head: HEAD_B, timestamp: "2026-11-08T11:00:00Z" })
+    writeDispatch("other-pr.json", { id: DISPATCH_3, pr: 43, timestamp: "2026-11-08T11:00:00Z" })
+    writeDispatch("tier2.json", { id: DISPATCH_3, command: "address-feedback", timestamp: "2026-11-08T11:00:00Z" })
+    writeDispatch("x.failure.json", { id: DISPATCH_3, timestamp: "2026-11-08T11:00:00Z" })
+    writeFileSync(join(root, ".uf", "artifacts", "dispatch", "broken.json"), "{")
+    writeFileSync(join(root, ".uf", "artifacts", "dispatch", "notes.txt"), "not an artifact")
+    expect(findAnsweredDispatch(root, PR, HEAD_A)).toBe(DISPATCH_2)
+    expect(findAnsweredDispatch(root, PR, HEAD_B)).toBe(DISPATCH_3)
+    expect(findAnsweredDispatch(root, 44, HEAD_A)).toBeUndefined()
+  })
+
+  it("breaks a timestamp tie by file name", () => {
+    writeDispatch("a.json", { id: DISPATCH_1 })
+    writeDispatch("b.json", { id: DISPATCH_2 })
+    expect(findAnsweredDispatch(root, PR, HEAD_A)).toBe(DISPATCH_2)
+  })
+
+  it("skips an artifact it cannot read", () => {
+    writeDispatch("good.json", { id: DISPATCH_1 })
+    mkdirSync(join(root, ".uf", "artifacts", "dispatch", "dir.json"))
+    expect(findAnsweredDispatch(root, PR, HEAD_A)).toBe(DISPATCH_1)
+  })
+})
+
+describe("writeFeedbackTriageArtifact dispatch link", () => {
+  function payloadOf(path: string): Record<string, unknown> {
+    return (JSON.parse(readFileSync(path, "utf-8")) as { payload: Record<string, unknown> }).payload
+  }
+
+  it("records the head and the dispatch the store holds for it", () => {
+    writeDispatch("d.json", { id: DISPATCH_1 })
+    const data = writeFeedbackTriageArtifact(artifactInput({ head_sha: HEAD_A }), artifactDeps())
+    const payload = payloadOf(data.path)
+    expect(payload).toMatchObject({ dispatch_correlation_id: DISPATCH_1, head_sha: HEAD_A })
+    expect(Object.keys(payload).slice(0, 6)).toEqual([
+      "pr_number",
+      "pr_url",
+      "branch",
+      "round",
+      "dispatch_correlation_id",
+      "head_sha",
+    ])
+  })
+
+  it("records the head alone when no dispatch matches it", () => {
+    writeDispatch("d.json", { id: DISPATCH_1, head: HEAD_B })
+    const payload = payloadOf(writeFeedbackTriageArtifact(artifactInput({ head_sha: HEAD_A }), artifactDeps()).path)
+    expect(payload.head_sha).toBe(HEAD_A)
+    expect(payload).not.toHaveProperty("dispatch_correlation_id")
+  })
+
+  it("prefers the caller's dispatch id over the store", () => {
+    writeDispatch("d.json", { id: DISPATCH_1 })
+    const payload = payloadOf(
+      writeFeedbackTriageArtifact(
+        artifactInput({ head_sha: HEAD_A, dispatch_correlation_id: DISPATCH_2 }),
+        artifactDeps(),
+      ).path,
+    )
+    expect(payload.dispatch_correlation_id).toBe(DISPATCH_2)
+  })
+
+  it("leaves both fields out without a head or an id", () => {
+    writeDispatch("d.json", { id: DISPATCH_1 })
+    const payload = payloadOf(writeFeedbackTriageArtifact(artifactInput(), artifactDeps()).path)
+    expect(payload).not.toHaveProperty("dispatch_correlation_id")
+    expect(payload).not.toHaveProperty("head_sha")
+  })
+
+  it("rejects a short head and a non-uuid dispatch id", () => {
+    expect(WriteFeedbackTriageArtifactInputSchema.safeParse(rawArtifactInput({ head_sha: "abc1234" })).success).toBe(false)
+    expect(
+      WriteFeedbackTriageArtifactInputSchema.safeParse(rawArtifactInput({ dispatch_correlation_id: "not-a-uuid" })).success,
+    ).toBe(false)
+  })
+})
+
 describe("writeFeedbackTriageArtifact", () => {
   it("writes the round-1 artifact 0o600 under a 0o700 directory with no temp residue", () => {
     const data = writeFeedbackTriageArtifact(artifactInput(), artifactDeps())
@@ -1523,7 +1640,7 @@ describe("writeFeedbackTriageArtifact", () => {
     expect(document.payload.items[0]).toMatchObject({ decision: "file", filed_issue_number: null, filed_issue_url: null })
   })
 
-  it("writes nothing when the rendered payload fails the 1.1.0 mirror", () => {
+  it("writes nothing when the rendered payload fails the 1.2.0 mirror", () => {
     const parsed = artifactInput()
     // The input schema and the payload mirror are maintained separately
     // (the mirror is pinned to the JSON Schema through the checked-in
@@ -1536,7 +1653,7 @@ describe("writeFeedbackTriageArtifact", () => {
     } as unknown as WriteFeedbackTriageArtifactInput
     const err = operationError(() => writeFeedbackTriageArtifact(drifted, artifactDeps()))
     expect(err.code).toBe("invalid_input")
-    expect(err.message).toMatch(/failed 1\.1\.0 validation/)
+    expect(err.message).toMatch(/failed 1\.2\.0 validation/)
     expect(existsSync(join(root, ".uf"))).toBe(false) // failed before any directory or file was created
   })
 
@@ -1706,7 +1823,7 @@ describe("writeFeedbackTriageArtifact", () => {
     writeFileSync(join(artifactDir(), "pr-42-round-9007199254740991.json"), "{}\n")
     const err = operationError(() => writeFeedbackTriageArtifact(artifactInput(), artifactDeps()))
     expect(err.code).toBe("invalid_input")
-    expect(err.message).toMatch(/failed 1\.1\.0 validation/)
+    expect(err.message).toMatch(/failed 1\.2\.0 validation/)
     expect(err.message).toMatch(/round/)
     expect(readdirSync(artifactDir())).toEqual(["pr-42-round-9007199254740991.json"]) // nothing written, not even a temp file
   })
@@ -1752,9 +1869,11 @@ const TRIAGE_SAMPLES_ROOT = fileURLToPath(new URL("../../schemas/feedback-triage
  */
 const TRIAGE_SAMPLES: readonly string[] = [
   ...readdirSync(TRIAGE_SAMPLES_ROOT).filter((name) => name.endsWith(".json")),
-  ...readdirSync(join(TRIAGE_SAMPLES_ROOT, "v1.1.0"))
-    .filter((name) => name.endsWith(".json"))
-    .map((name) => `v1.1.0/${name}`),
+  ...["v1.1.0", "v1.2.0"].flatMap((dir) =>
+    readdirSync(join(TRIAGE_SAMPLES_ROOT, dir))
+      .filter((name) => name.endsWith(".json"))
+      .map((name) => `${dir}/${name}`),
+  ),
 ].sort()
 
 /**
@@ -1784,19 +1903,21 @@ function mirrorVerdict(name: string): { valid: boolean; error: string | null } {
   }
 }
 
-describe("FeedbackTriagePayloadSchema (the 1.1.0 mirror, pinned to the checked-in samples)", () => {
+describe("FeedbackTriagePayloadSchema (the 1.2.0 mirror, pinned to the checked-in samples)", () => {
   it("discovers the checked-in samples: both directories, both families", () => {
     // The pin cannot go vacuous: the two fixtures design D4 names are
     // present, and each directory carries invalid-* fixtures to reject.
     expect(TRIAGE_SAMPLES).toContain("sample-feedback-triage.json") // the 1.0.0 sample
     expect(TRIAGE_SAMPLES).toContain("v1.1.0/sample-feedback-triage.json")
+    expect(TRIAGE_SAMPLES).toContain("v1.2.0/sample-feedback-triage.json")
+    expect(TRIAGE_SAMPLES.filter((name) => mustReject(name) && name.startsWith("v1.2.0/")).length).toBeGreaterThan(0)
     const rootInvalid = TRIAGE_SAMPLES.filter((name) => mustReject(name) && !name.includes("/"))
     const v110Invalid = TRIAGE_SAMPLES.filter((name) => mustReject(name) && name.includes("/"))
     expect(rootInvalid.length, "samples/ carries invalid-* fixtures").toBeGreaterThan(0)
     expect(v110Invalid.length, "samples/v1.1.0/ carries invalid-* fixtures").toBeGreaterThan(0)
   })
 
-  it("accepts the valid samples: the 1.1.0 sample and the 1.0.0 sample", () => {
+  it("accepts the valid samples: the 1.2.0, 1.1.0 and 1.0.0 samples", () => {
     // 1.1.0 is a strict superset of 1.0.0, so the 1.0.0 sample — which omits
     // filed_issue_number/filed_issue_url and the filed/replied counts — must
     // pass the 1.1.0 mirror: the same minor-version compatibility the Go CI
@@ -1810,7 +1931,7 @@ describe("FeedbackTriagePayloadSchema (the 1.1.0 mirror, pinned to the checked-i
   it("rejects the invalid-* samples under samples/ and samples/v1.1.0/", () => {
     for (const name of TRIAGE_SAMPLES.filter(mustReject)) {
       const verdict = mirrorVerdict(name)
-      expect(verdict.valid, `${name}: expected the 1.1.0 mirror to reject it`).toBe(false)
+      expect(verdict.valid, `${name}: expected the 1.2.0 mirror to reject it`).toBe(false)
     }
   })
 })
@@ -1849,6 +1970,8 @@ describe("tool envelopes", () => {
       "backlog_item_id",
       "branch",
       "commit",
+      "dispatch_correlation_id",
+      "head_sha",
       "items",
       "pr_number",
       "pr_url",
@@ -1993,13 +2116,15 @@ describe("tool envelopes", () => {
   })
 
   // DE-007 round-trip layer: the artifact the tool writes reads back from
-  // disk, validates under the same 1.1.0 zod mirror and JSON Schema sample
+  // disk, validates under the same 1.2.0 zod mirror and JSON Schema sample
   // set the checked-in fixtures pin, and a second call derives the next
   // round from the on-disk scan.
-  it("write_feedback_triage_artifact round-trip: the written artifact validates under the 1.1.0 mirror and the sample set, reads back from disk, and the next call derives round 2", async () => {
+  it("write_feedback_triage_artifact round-trip: the written artifact validates under the 1.2.0 mirror and the sample set, reads back from disk, and the next call derives round 2", async () => {
     const cleared: string[] = []
     const write = createWriteFeedbackTriageArtifactTool(artifactDeps(() => cleared.push("cleared")))
     const input = rawArtifactInput({
+      head_sha: HEAD_A,
+      dispatch_correlation_id: DISPATCH_1,
       items: [
         triageItem(),
         triageItem({
@@ -2049,18 +2174,27 @@ describe("tool envelopes", () => {
     }
     expect(written.hero).toBe("cobalt-crush")
     expect(written.artifact_type).toBe("feedback-triage")
-    expect(written.schema_version).toBe("1.1.0")
+    expect(written.schema_version).toBe("1.2.0")
 
     // The payload validates under the zod mirror (the same safeParse the
     // write gate runs), and its key structure — payload, item, and summary —
-    // equals the valid v1.1.0 sample's, the fixture set the Go CI test pins
-    // to schemas/feedback-triage/v1.1.0.schema.json.
+    // equals the valid v1.2.0 sample's, the fixture set the Go CI test pins
+    // to schemas/feedback-triage/v1.2.0.schema.json.
     expect(FeedbackTriagePayloadSchema.safeParse(written.payload).success).toBe(true)
-    const sample = readTriageSample("v1.1.0/sample-feedback-triage.json") as {
+    const sample = readTriageSample("v1.2.0/sample-feedback-triage.json") as {
       items: Array<Record<string, unknown>>
       summary: Record<string, unknown>
     }
-    expect(Object.keys(written.payload).sort()).toEqual(["branch", "items", "pr_number", "pr_url", "round", "summary"])
+    expect(Object.keys(written.payload).sort()).toEqual([
+      "branch",
+      "dispatch_correlation_id",
+      "head_sha",
+      "items",
+      "pr_number",
+      "pr_url",
+      "round",
+      "summary",
+    ])
     expect(Object.keys(written.payload).sort()).toEqual(Object.keys(sample).sort())
     const writtenItems = written.payload.items as Array<Record<string, unknown>>
     expect(Object.keys(writtenItems[0]).sort()).toEqual(Object.keys(sample.items[0]).sort())

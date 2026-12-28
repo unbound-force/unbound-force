@@ -249,7 +249,10 @@ imported externally.
   and feedback-triage artifacts under `FIELD_DIRS`, labels each
   finding's real-world outcome (fixed in the PR, fixed later,
   declined, open, acknowledged, untriaged, unmatched) and writes
-  `.uf/field/dataset.jsonl` and `report.md` (gitignored). It keeps
+  `.uf/field/dataset.jsonl` and `report.md` (gitignored). A
+  triage joins to the dispatch its `dispatch_correlation_id`
+  names (feedback-triage 1.2.0), else to the newest dispatch for
+  its PR written before it. It keeps
   dispatch artifacts whose only schema errors are in run model
   fields (#1713). A failed issue lookup labels that
   issue's findings `lookup-failed` (reason in `lookup_error`)

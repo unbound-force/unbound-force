@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   REVIEW_DISPATCH_ARTIFACT_TYPE,
+  parseCouncilPrDispatch,
   parseReviewDispatchArtifact,
 } from "../lib/review-dispatch-artifact.js"
 import { buildFailureRecordEnvelope } from "../plugins/review-dispatch/index.js"
@@ -145,5 +146,55 @@ describe("parseReviewDispatchArtifact", () => {
     expect(summary?.writtenAt).toBe(0)
     expect(summary?.mode).toBe("code")
     expect(summary?.headSha).toBe("f0327a9fb17c9da59f5b4ebcf7d24d5d37ad503a")
+  })
+})
+
+describe("parseCouncilPrDispatch", () => {
+  const id = "0b9d6c1e-2f3a-4b5c-8d7e-9f0a1b2c3d4e"
+  const head = "f0327a9fb17c9da59f5b4ebcf7d24d5d37ad503a"
+  function council(payload: Record<string, unknown> = {}, extra: Record<string, unknown> = {}): string {
+    return JSON.stringify({
+      artifact_type: REVIEW_DISPATCH_ARTIFACT_TYPE,
+      timestamp: "2026-10-17T15:23:29Z",
+      payload: {
+        command: "review-council",
+        correlation_id: id,
+        input_context: { kind: "pr", pr_number: 42, head_sha: head },
+        ...payload,
+      },
+      ...extra,
+    })
+  }
+
+  it("returns the identity of a review-council PR dispatch", () => {
+    expect(parseCouncilPrDispatch(council(), "x.json")).toEqual({
+      source: "x.json",
+      correlationId: id,
+      prNumber: 42,
+      headSha: head,
+      writtenAt: Date.parse("2026-10-17T15:23:29Z"),
+    })
+  })
+
+  it("sorts a missing or unparseable timestamp oldest", () => {
+    expect(parseCouncilPrDispatch(council({}, { timestamp: undefined }), "x.json")?.writtenAt).toBe(0)
+    expect(parseCouncilPrDispatch(council({}, { timestamp: "yesterday" }), "x.json")?.writtenAt).toBe(0)
+  })
+
+  it.each([
+    ["malformed JSON", "{"],
+    ["a non-object", "[]"],
+    ["a foreign artifact type", council({}, { artifact_type: "feedback-triage" })],
+    ["no payload", JSON.stringify({ artifact_type: REVIEW_DISPATCH_ARTIFACT_TYPE })],
+    ["another command", council({ command: "address-feedback" })],
+    ["no input context", council({ input_context: null })],
+    ["a non-PR context", council({ input_context: { kind: "branch", pr_number: 42, head_sha: head } })],
+    ["a non-uuid correlation id", council({ correlation_id: "abc" })],
+    ["a missing correlation id", council({ correlation_id: undefined })],
+    ["a non-integer PR number", council({ input_context: { kind: "pr", pr_number: "42", head_sha: head } })],
+    ["a fractional PR number", council({ input_context: { kind: "pr", pr_number: 4.2, head_sha: head } })],
+    ["a missing head", council({ input_context: { kind: "pr", pr_number: 42 } })],
+  ])("returns null for %s", (_label, raw) => {
+    expect(parseCouncilPrDispatch(raw, "x.json")).toBeNull()
   })
 })

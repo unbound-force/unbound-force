@@ -706,6 +706,83 @@ func TestRepoFromProvenance(t *testing.T) {
 	}
 }
 
+// TestReadTriage_V120DispatchLink reads the 1.2.0 sample and keeps
+// the dispatch it names (triage-dispatch-link, CFO-FR-003).
+func TestReadTriage_V120DispatchLink(t *testing.T) {
+	s := loadSchemas(t)
+	p := readSample(t, "feedback-triage/samples/v1.2.0/sample-feedback-triage.json")
+	tr, reason := ReadTriage("t.json", envelopeOf(t, "feedback-triage", "1.2.0", t0, p), "unbound-force", s)
+	if reason != "" {
+		t.Fatalf("ReadTriage skipped the 1.2.0 sample: %q", reason)
+	}
+	if tr.DispatchID != p["dispatch_correlation_id"] || tr.DispatchID == "" {
+		t.Errorf("DispatchID = %q, want the sample's %v", tr.DispatchID, p["dispatch_correlation_id"])
+	}
+
+	p["dispatch_correlation_id"] = "not-a-uuid"
+	if _, reason := ReadTriage("t.json", envelopeOf(t, "feedback-triage", "1.2.0", t0, p), "unbound-force", s); reason != SkipSchema {
+		t.Errorf("reason = %q, want %q for a malformed dispatch id", reason, SkipSchema)
+	}
+
+	old := triage(t, t0, "https://github.com/unbound-force/x/pull/42", 42, map[string]any{"file": "a.go", "line": 3})
+	if tr, _ := ReadTriage("t.json", old, "unbound-force", s); tr == nil || tr.DispatchID != "" {
+		t.Errorf("1.1.0 record = %+v, want one with no dispatch id", tr)
+	}
+}
+
+// TestJoin_PrefersRecordedDispatch joins a triage to the dispatch it
+// names even when a newer earlier dispatch exists, and falls back to
+// the time rule when the named dispatch was not collected
+// (triage-dispatch-link, CFO-FR-004).
+func TestJoin_PrefersRecordedDispatch(t *testing.T) {
+	cases := map[string]struct {
+		dispatchID string
+		want       []Outcome
+	}{
+		"recorded dispatch": {dispatchID: "old", want: []Outcome{FixedInPR, Unmatched, Unmatched}},
+		"not collected":     {dispatchID: "elsewhere", want: []Outcome{Unmatched, FixedInPR, Unmatched}},
+		"no record":         {dispatchID: "", want: []Outcome{Unmatched, FixedInPR, Unmatched}},
+		"later dispatch":    {dispatchID: "after", want: []Outcome{Unmatched, Unmatched, FixedInPR}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rows := []Row{
+				row(1, "old", "a.go", 10, t0),
+				row(1, "new", "a.go", 10, t0.Add(time.Hour)),
+				row(1, "after", "a.go", 10, t0.Add(3*time.Hour)),
+			}
+			tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), DispatchID: tc.dispatchID, Items: []triageItem{
+				{File: "a.go", Line: 10, Decision: "accept", CommitSHA: "abc"},
+			}}
+			skips, _ := Join(rows, []*triageRecord{tr}, nil)
+			if len(skips) != 0 {
+				t.Errorf("skips = %v, want none", skips)
+			}
+			for i, r := range rows {
+				if r.Outcome != tc.want[i] {
+					t.Errorf("row %d (%s): outcome = %s, want %s", i, r.CorrelationID, r.Outcome, tc.want[i])
+				}
+			}
+		})
+	}
+}
+
+// TestJoin_RecordedDispatchOtherPR ignores a named dispatch that
+// belongs to another PR: the triage joins only within its own PR.
+func TestJoin_RecordedDispatchOtherPR(t *testing.T) {
+	rows := []Row{
+		row(1, "mine", "a.go", 10, t0),
+		row(2, "theirs", "a.go", 10, t0),
+	}
+	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), DispatchID: "theirs", Items: []triageItem{
+		{File: "a.go", Line: 10, Decision: "reject"},
+	}}
+	Join(rows, []*triageRecord{tr}, nil)
+	if rows[0].Outcome != Declined || rows[1].Outcome != Untriaged {
+		t.Errorf("outcomes = %s, %s; want %s, %s", rows[0].Outcome, rows[1].Outcome, Declined, Untriaged)
+	}
+}
+
 func TestLoadSchemas_Missing(t *testing.T) {
 	s, err := LoadSchemas(t.TempDir())
 	if err == nil {
@@ -751,8 +828,8 @@ func TestLoadSchemas_EveryVersion(t *testing.T) {
 	if len(s.Dispatch) != 1 || !json.Valid(s.Dispatch["1.0.0"]) {
 		t.Errorf("dispatch schemas = %d, want a JSON 1.0.0", len(s.Dispatch))
 	}
-	if len(s.Triage) != 2 || !json.Valid(s.Triage["1.0.0"]) || !json.Valid(s.Triage["1.1.0"]) {
-		t.Errorf("triage schemas = %d, want JSON 1.0.0 and 1.1.0", len(s.Triage))
+	if len(s.Triage) != 3 || !json.Valid(s.Triage["1.0.0"]) || !json.Valid(s.Triage["1.1.0"]) || !json.Valid(s.Triage["1.2.0"]) {
+		t.Errorf("triage schemas = %d, want JSON 1.0.0, 1.1.0 and 1.2.0", len(s.Triage))
 	}
 }
 

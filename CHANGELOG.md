@@ -6,6 +6,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- triage-dispatch-link: feedback-triage schema 1.2.0 adds optional
+  `dispatch_correlation_id` and `head_sha`, so a triage round names
+  the council dispatch it answers. `write_feedback_triage_artifact`
+  writes 1.2.0: it records the frozen head `/uf.address-feedback`
+  now passes, and the caller's dispatch id or else the newest
+  review-council dispatch for the PR at that head. field-outcomes
+  reads 1.2.0 and joins a triage to the dispatch it names, keeping
+  the time rule when it names none or one it did not collect. 1.1.0
+  and 1.0.0 stay for historical reads. (Spec:
+  openspec/changes/triage-dispatch-link)
 - review-pr-quality-gates: `/uf.review-pr` no longer approves over a
   failing quality gate or without delivering the Gaze report. The
   review-dispatch plugin keeps every `fetch_gaze_ci_report` result
