@@ -71,6 +71,7 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 	writeGroup(&b, "By reviewer", "Reviewer", rows, reviewerKeys)
 	writeGroup(&b, "By severity", "Severity", council, func(r Row) []string { return []string{r.Severity} })
 	writeGroup(&b, "By model", "Model", council, modelKeys)
+	writeEvidence(&b, council)
 
 	writeLeftOut(&b, skips)
 	_, err := io.WriteString(w, b.String())

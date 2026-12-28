@@ -26,6 +26,9 @@ type CollectOptions struct {
 	// RepoOf returns a checkout's owner/name, or "" when unknown.
 	RepoOf func(checkout string) string
 	Lookup IssueLookup
+	// Evidence, when set, records evidence on every council finding
+	// after the join (openspec/changes/field-outcomes-evidence).
+	Evidence *EvidenceOptions
 }
 
 // Result is what Collect found.
@@ -38,6 +41,9 @@ type Result struct {
 	// Lookups counts the issue lookups the join needed and how many
 	// failed.
 	Lookups LookupStats
+	// Evidence counts the evidence lookups, when evidence was asked
+	// for.
+	Evidence *EvidenceStats
 }
 
 // Collect reads every dispatch and feedback-triage artifact under the
@@ -94,6 +100,14 @@ func Collect(opts CollectOptions) (*Result, error) {
 	res.Rows = Merge(res.Rows)
 	res.Rows, res.Lookups = Join(res.Rows, triages, opts.Lookup)
 	SortRows(res.Rows)
+	if opts.Evidence != nil {
+		ev := *opts.Evidence
+		if ev.Lookup == nil {
+			ev.Lookup = opts.Lookup
+		}
+		st := AddEvidence(res.Rows, ev)
+		res.Evidence = &st
+	}
 	return res, nil
 }
 

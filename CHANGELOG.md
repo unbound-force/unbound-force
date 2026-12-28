@@ -6,6 +6,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- field-outcomes-evidence: `field-outcomes collect -evidence`
+  records, beside each council finding's outcome, whether the
+  finding was posted (`inline`, `summary` or `no`, counting only
+  `-council-login` accounts when given), the form of the first
+  reply to its comment (`addressed` with the commit checked
+  against the PR, `filed`, `acknowledged`, `declined`, `other`),
+  and whether the PR's later commits touched its lines. The report
+  adds an evidence section that checks each signal against triage
+  decisions and shows untriaged and unmatched findings as
+  inferred; outcomes and rates are unchanged. Lookups use gh's
+  REST calls, cached on disk, and stop after a rate limit
+  (Spec: openspec/changes/field-outcomes-evidence)
 - triage-dispatch-link: feedback-triage schema 1.2.0 adds optional
   `dispatch_correlation_id` and `head_sha`, so a triage round names
   the council dispatch it answers. `write_feedback_triage_artifact`

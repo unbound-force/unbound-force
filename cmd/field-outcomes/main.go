@@ -3,13 +3,17 @@
 // fleet checkouts, and reports outcome rates by reviewer, severity and
 // model (openspec/changes/council-field-outcomes).
 //
-//	field-outcomes collect [-owner O] [-schemas DIR] [-out DIR] DIR...
+//	field-outcomes collect [-owner O] [-schemas DIR] [-out DIR]
+//	    [-evidence [-evidence-cache DIR] [-council-login L]...] DIR...
 //	field-outcomes merge [-out DIR] DATASET.jsonl...
 //	field-outcomes report DATASET.jsonl
 //	field-outcomes backfill -root DIR -host NAME -from T -to T
 //	    [-log FILE] [-state FILE]... [-out DIR] [flags]
 //
-// collect reads artifacts and looks up filed issues with gh; merge and
+// collect reads artifacts and looks up filed issues with gh; with
+// -evidence it also reads each PR's review comments, reviews, commits
+// and compares through gh's REST calls
+// (openspec/changes/field-outcomes-evidence). merge and
 // report work offline. backfill picks out the artifacts of a
 // dispatcher's own dispatched runs for a telemetry store
 // (openspec/changes/field-outcomes-backfill). They write only under
@@ -43,6 +47,7 @@ const (
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, deps{
 		lookup: ghLookup, repoOf: gitRepo, remoteOf: gitRemote, now: time.Now,
+		evidence: ghSource{run: ghAPI},
 	}))
 }
 
@@ -53,10 +58,12 @@ type deps struct {
 	// remoteOf and now serve backfill's provenance files.
 	remoteOf func(checkout string) string
 	now      func() time.Time
+	// evidence answers collect -evidence's GitHub questions.
+	evidence fieldoutcomes.EvidenceSource
 }
 
 const usage = `usage:
-  field-outcomes collect [-owner O] [-schemas DIR] [-out DIR] DIR...
+  field-outcomes collect [-owner O] [-schemas DIR] [-out DIR] [-evidence [-evidence-cache DIR] [-council-login L]...] DIR...
   field-outcomes merge [-out DIR] DATASET.jsonl...
   field-outcomes report DATASET.jsonl
   field-outcomes backfill -root DIR -host NAME -from T -to T [-log FILE] [-state FILE]... [-out DIR] [flags]`
@@ -94,6 +101,10 @@ func runCollect(args []string, stdout io.Writer, d deps) error {
 	owner := fs.String("owner", defaultOwner, "only repos of this owner (empty: all)")
 	schemaDir := fs.String("schemas", defaultSchemas, "the repository's schemas directory")
 	out := fs.String("out", defaultOut, "output directory")
+	evidence := fs.Bool("evidence", false, "also record posted, reply and diff evidence from GitHub")
+	cacheDir := fs.String("evidence-cache", "", "evidence cache directory (default: OUT/evidence-cache)")
+	var logins multiFlag
+	fs.Var(&logins, "council-login", "an account the council posts from; may repeat (default: any account)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -104,9 +115,13 @@ func runCollect(args []string, stdout io.Writer, d deps) error {
 	if err != nil {
 		return err
 	}
-	res, err := fieldoutcomes.Collect(fieldoutcomes.CollectOptions{
+	opts := fieldoutcomes.CollectOptions{
 		Dirs: fs.Args(), Owner: *owner, Schemas: s, RepoOf: d.repoOf, Lookup: d.lookup,
-	})
+	}
+	if *evidence {
+		opts.Evidence = evidenceOptions(*out, *cacheDir, logins, d.evidence)
+	}
+	res, err := fieldoutcomes.Collect(opts)
 	if err != nil {
 		return err
 	}
@@ -115,6 +130,7 @@ func runCollect(args []string, stdout io.Writer, d deps) error {
 	}
 	fmt.Fprintf(stdout, "%d checkouts, %d dispatch and %d triage artifacts: %d findings in %s\n",
 		res.Checkouts, res.Dispatch, res.Triage, len(res.Rows), filepath.Join(*out, datasetName))
+	printEvidence(stdout, res.Evidence)
 	l := res.Lookups
 	if l.Failed == 0 {
 		return nil

@@ -306,7 +306,9 @@ func Label(t *Triage, iss *Issue) Outcome {
 // Merge returns one row per key from the given datasets, keeping the
 // first row seen for each key, in a stable order. A LookupFailed row
 // is replaced by a later row of the same key with any other outcome,
-// so a run that reached GitHub wins over one that did not.
+// so a run that reached GitHub wins over one that did not; a row
+// without evidence is replaced by one with it, unless that would
+// bring back a LookupFailed outcome.
 func Merge(sets ...[]Row) []Row {
 	at := map[string]int{}
 	var out []Row
@@ -318,13 +320,25 @@ func Merge(sets ...[]Row) []Row {
 				out = append(out, r)
 				continue
 			}
-			if out[i].Outcome == LookupFailed && r.Outcome != LookupFailed {
+			if replaces(out[i], r) {
 				out[i] = r
 			}
 		}
 	}
 	SortRows(out)
 	return out
+}
+
+// replaces reports whether a later copy r of a row should replace the
+// kept one.
+func replaces(kept, r Row) bool {
+	if kept.Outcome == LookupFailed && r.Outcome != LookupFailed {
+		return true
+	}
+	if r.Outcome == LookupFailed && kept.Outcome != LookupFailed {
+		return false
+	}
+	return kept.Evidence == nil && r.Evidence != nil
 }
 
 // SortRows orders rows by repo, PR, dispatch time and key.
