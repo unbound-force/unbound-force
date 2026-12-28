@@ -71,14 +71,14 @@ prefers a looked-up row over `lookup-failed`.
 ### D2: Posted state: inline, summary or not posted
 
 **Inline.** Fetch the PR's review comments once
-(`pulls/{n}/comments`). A root comment (no `in_reply_to_id`)
-is the finding's when it has the same path, its `line` or `original_line` is within 3 of the
-finding's (the join's `lineWindow`), and its first 80 characters
-name the finding's severity. When several fit, take the one whose
-body contains the first 30 characters of the description, then
-the nearest line. Each comment is used once per dispatch. No
-account name is built in: the council's posting account differs
-between fleets.
+(`pulls/{n}/comments`). A root comment (no `in_reply_to_id`) is
+the finding's when it has the same path, its `line` or
+`original_line` is within 3 of the finding's (the join's
+`lineWindow`), and its first 80 characters name the finding's
+severity. When several fit, take the one whose body contains the
+first 30 characters of the description, then the nearest line.
+Each comment is used once per dispatch. No account name is built
+in: the council's posting account differs between fleets.
 
 **Summary.** A finding with no fitting root is `posted: summary`
 when its dispatch was posted as a review: fetch the PR's reviews
