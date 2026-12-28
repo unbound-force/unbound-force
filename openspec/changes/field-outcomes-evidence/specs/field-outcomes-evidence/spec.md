@@ -24,30 +24,66 @@ report.
 - **THEN** it prints the existing sections and says evidence was
   not collected
 
-### Requirement: Posted state
+### Requirement: Inline posting
 
-The tool MUST mark a finding `posted: yes` when a root review
+The tool MUST mark a finding `posted: inline` when a root review
 comment on its PR has the same path, a line within 3 of the
-finding's, and the finding's severity in its opening, and
-`posted: no` when none does. It MUST use each comment for at most
-one finding of a dispatch. It MUST NOT depend on the name of the
-account that posted the comment.
+finding's, and the finding's severity in its opening. It MUST use
+each comment for at most one finding of a dispatch. It MUST NOT
+depend on the name of the account that posted the comment.
+
+#### Scenario: Inline comment found
+
+- **GIVEN** a HIGH finding on `a.go` line 40 and a root review
+  comment on `a.go` line 41 opening `**HIGH (adversary)**`
+- **WHEN** the tool matches comments
+- **THEN** the finding is `posted: inline` and its row names the
+  comment
+
+### Requirement: Summary posting
+
+A finding that is not `inline` MUST be marked `posted: summary`
+when a review on its PR has a non-empty body, has the finding's
+reviewed head as its commit, and was submitted no earlier than
+the dispatch and within 3 hours of it; otherwise `posted: no`.
+The tool MUST count `inline` and `summary` both as posted, MUST
+NOT read the review's prose, and MUST NOT exclude reviews by the
+PR's author.
 
 #### Scenario: Finding folded into the summary
 
-- **GIVEN** a finding on `a.go` line 40 and review comments on
-  that PR only for `b.go`
-- **WHEN** the tool matches comments
+- **GIVEN** a finding on `a.go` line 40 reviewed at head `abc123`,
+  review comments on that PR only for `b.go`, and a review of
+  commit `abc123` with a verdict body submitted 4 minutes after
+  the dispatch
+- **WHEN** the tool matches comments and reviews
+- **THEN** the finding is `posted: summary` and its row names
+  that review
+
+#### Scenario: Verdict posted from the author's account
+
+- **GIVEN** a finding with no inline comment, on a PR whose only
+  review of the reviewed head was submitted by the PR's author
+  within the window
+- **WHEN** the tool matches reviews
+- **THEN** the finding is `posted: summary`
+
+#### Scenario: Dispatch never posted
+
+- **GIVEN** a finding with no inline comment, on a PR with no
+  review of its reviewed head
+- **WHEN** the tool matches comments and reviews
 - **THEN** the finding is `posted: no`
 
 #### Scenario: Two findings, one comment
 
 - **GIVEN** two findings of one dispatch on `a.go` lines 40 and
-  42 with the same severity, and one root comment on line 41
-  whose body contains the first finding's description
-- **WHEN** the tool matches comments
-- **THEN** the first finding is `posted: yes` and the second is
-  `posted: no`
+  42 with the same severity, one root comment on line 41 whose
+  body contains the first finding's description, and a summary
+  review of the dispatch's head
+- **WHEN** the tool matches comments and reviews
+- **THEN** the first finding is `posted: inline` and the second
+  is `posted: summary`
 
 ### Requirement: Reply form
 

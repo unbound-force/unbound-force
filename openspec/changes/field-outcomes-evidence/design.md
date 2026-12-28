@@ -49,15 +49,18 @@ A row gains an optional `evidence` object:
 
 ```json
 {
-  "posted": "yes",
+  "posted": "inline",
   "comment_id": 4952148522,
+  "review_id": 3640112233,
   "reply": {"form": "addressed", "commit": "33440da",
             "commit_in_pr": true},
   "diff": {"signal": "touched", "final_head": "9c1e..."}
 }
 ```
 
-`posted` is `yes`, `no` or `unknown` (comments not fetched). A
+`posted` is `inline`, `summary`, `no` or `unknown` (comments or
+reviews not fetched); `inline` and `summary` both count as posted
+(D2). A
 reply of form `filed` carries `issue_repo` and `issue_number`.
 `diff.signal` is `touched`, `file-touched`, `untouched` or
 `unknown` with `reason`. Rows without `evidence` (old datasets,
@@ -65,10 +68,10 @@ runs without `-evidence`) merge and report as before; `Merge`
 prefers a row that has evidence over one that does not, the way it
 prefers a looked-up row over `lookup-failed`.
 
-### D2: Matching a finding to its posted comment
+### D2: Posted state: inline, summary or not posted
 
-Fetch the PR's review comments once (`pulls/{n}/comments`). A
-root comment (no `in_reply_to_id`) is the finding's when it has
+**Inline.** Fetch the PR's review comments once
+(`pulls/{n}/comments`). A root comment (no `in_reply_to_id`) is the finding's when it has
 the same path, its `line` or `original_line` is within 3 of the
 finding's (the join's `lineWindow`), and its first 80 characters
 name the finding's severity. When several fit, take the one whose
@@ -77,9 +80,31 @@ the nearest line. Each comment is used once per dispatch. No
 account name is built in: the council's posting account differs
 between fleets.
 
-A finding with no fitting root is `posted: no`. That splits
-`untriaged` into findings nobody was shown and findings shown but
-not triaged, which the report prints separately.
+**Summary.** A finding with no fitting root is `posted: summary`
+when its dispatch was posted as a review: fetch the PR's reviews
+once (`pulls/{n}/reviews`), and take a review with a non-empty
+body whose `commit_id` is the finding's reviewed head and which
+was submitted no earlier than the dispatch and within 3 hours of
+it (the backfill's longest run). The row records the review's id.
+The review's prose is not read: a summary that names a finding
+only in passing, or groups several, still showed the PR's author
+the whole review, and the operator decided (2026-12-28) that this
+counts as posted. The author is not excluded, because on an
+author's own PR the council posts its verdict as a comment from
+the author's account (GitHub refuses self-approval).
+
+**Not posted.** A finding with neither is `posted: no`: its
+dispatch never reached GitHub, for example a local council run or
+a round superseded before posting.
+
+On 2026-12-28 three sample PRs had six dispatches, and each
+dispatch's head matched exactly one council review submitted 2 to
+9 minutes after it, one of them posted from the author's account.
+
+The report splits `untriaged` into findings nobody was shown
+(`no`) and findings shown but not triaged (`inline` or
+`summary`), and shows `inline` and `summary` apart, since only an
+inline finding has a thread to answer.
 
 ### D3: Reply forms
 
@@ -143,7 +168,8 @@ inferred and decided outcomes.
 
 All calls are REST through `gh api`, never GraphQL, which the
 whole fleet shares and often exhausts. Per PR: `pulls/{n}`,
-`pulls/{n}/comments` (paginated) and `pulls/{n}/commits`; per
+`pulls/{n}/comments` and `pulls/{n}/reviews` (both paginated) and
+`pulls/{n}/commits`; per
 pair of heads: one compare. Answers are cached as JSON files
 under `-evidence-cache` (default: beside `-out`), keyed by repo,
 PR and, for compares, both heads. A merged or closed PR's answers
@@ -153,7 +179,7 @@ evidence lookups for the run the way D8 of `council-field-
 outcomes` stops issue lookups, and the affected rows are
 `unknown` with that reason. Without `-evidence` no call is made.
 
-Cold-cache cost for the 2026-12-27 store: about 1,500 PR calls
+Cold-cache cost for the 2026-12-27 store: about 2,000 PR calls
 and 750 compares. Later nightly runs fetch only new and open PRs.
 
 ## Risks / Trade-offs
@@ -170,15 +196,16 @@ and 750 compares. Later nightly runs fetch only new and open PRs.
   validation counts make that visible; the forms table is one
   place to update.
 - **Comment matching misses.** A comment posted with a reworded
-  description or a moved line reads as `posted: no`. The sample
-  shows most unposted findings are genuinely absent (folded into
-  the review summary), but the count is an upper bound.
-
-## Open Questions
-
-- Should findings folded into a review's summary body count as
-  posted? The summary names them only in prose, so this change
-  treats them as not posted.
+  description or a moved line reads as `summary`, not `inline`,
+  so the reply signal is lost for it; the finding still counts
+  as posted.
+- **Summary is generous.** `summary` says the review reached the
+  PR, not that the finding was named in it. A finding the summary
+  dropped still counts as posted. That is the decided reading.
+- **Another review in the window.** A person's review of the
+  same head within 3 hours of the dispatch also satisfies the
+  summary rule. It needs no account name to work, which is worth
+  the rare false `summary`.
 
 ## Constitution Alignment
 
