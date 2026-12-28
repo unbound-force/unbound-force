@@ -98,23 +98,28 @@ type Triage struct {
 // SHA, severity or description; its Dispatched is when it was
 // triaged and its Category the triage classification.
 type Row struct {
-	Source        string     `json:"source,omitempty"`
-	Key           string     `json:"key"`
-	CorrelationID string     `json:"correlation_id"`
-	Repo          string     `json:"repo"`
-	PR            int        `json:"pr"`
-	HeadSHA       string     `json:"head_sha"`
-	Dispatched    time.Time  `json:"dispatched"`
-	Severity      string     `json:"severity"`
-	Category      string     `json:"category"`
-	File          string     `json:"file"`
-	Line          int        `json:"line"`
-	Description   string     `json:"description"`
-	Reviewers     []Reviewer `json:"reviewers"`
-	Dispatch      string     `json:"dispatch_artifact"`
-	Outcome       Outcome    `json:"outcome"`
-	Triage        *Triage    `json:"triage,omitempty"`
-	Issue         *Issue     `json:"issue,omitempty"`
+	Source        string    `json:"source,omitempty"`
+	Key           string    `json:"key"`
+	CorrelationID string    `json:"correlation_id"`
+	Repo          string    `json:"repo"`
+	PR            int       `json:"pr"`
+	HeadSHA       string    `json:"head_sha"`
+	Dispatched    time.Time `json:"dispatched"`
+	Severity      string    `json:"severity"`
+	Category      string    `json:"category"`
+	File          string    `json:"file"`
+	Line          int       `json:"line"`
+	Description   string    `json:"description"`
+	// Action and Effort are the finding's verdict (act-now, defer or
+	// dont-act; S, M or L), empty when the finding has none. They are
+	// not part of Key.
+	Action    string     `json:"action,omitempty"`
+	Effort    string     `json:"effort,omitempty"`
+	Reviewers []Reviewer `json:"reviewers"`
+	Dispatch  string     `json:"dispatch_artifact"`
+	Outcome   Outcome    `json:"outcome"`
+	Triage    *Triage    `json:"triage,omitempty"`
+	Issue     *Issue     `json:"issue,omitempty"`
 	// LookupError is why the filed issue could not be looked up,
 	// when Outcome is LookupFailed.
 	LookupError string `json:"lookup_error,omitempty"`

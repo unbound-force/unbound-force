@@ -2557,7 +2557,8 @@ var expectedAssetPaths = []string{
 	"opencode/agents/divisor-envoy.md",
 	// OpenCode agents — model-matrix classifier subagent (1)
 	"opencode/agents/model-matrix-classifier.md",
-	// Convention packs — shared by all heroes (17)
+	// Convention packs — shared by all heroes (18)
+	"opencode/uf/packs/action.md",
 	"opencode/uf/packs/ci-custom.md",
 	"opencode/uf/packs/ci.md",
 	"opencode/uf/packs/content-custom.md",
@@ -2630,6 +2631,7 @@ var expectedAssetPaths = []string{
 	"uf/schemas/model-matrix/v1.schema.json",
 	"uf/schemas/review-dispatch-failure/v1.0.0.schema.json",
 	"uf/schemas/review-dispatch/v1.0.0.schema.json",
+	"uf/schemas/review-dispatch/v1.1.0.schema.json",
 	"uf/schemas/review-matrix/v2.schema.json",
 	"uf/schemas/review-matrix/v3.schema.json",
 	"uf/schemas/review-verdict/v2.0.0.schema.json",
@@ -2684,6 +2686,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "uf/schemas/model-matrix/v1.schema.json", source: ".uf/schemas/model-matrix/v1.schema.json"},
 	{asset: "uf/schemas/review-dispatch-failure/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch-failure/v1.0.0.schema.json"},
 	{asset: "uf/schemas/review-dispatch/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch/v1.0.0.schema.json"},
+	{asset: "uf/schemas/review-dispatch/v1.1.0.schema.json", source: ".uf/schemas/review-dispatch/v1.1.0.schema.json"},
 	{asset: "uf/schemas/review-matrix/v2.schema.json", source: ".uf/schemas/review-matrix/v2.schema.json"},
 	{asset: "uf/schemas/review-matrix/v3.schema.json", source: ".uf/schemas/review-matrix/v3.schema.json"},
 	{asset: "uf/schemas/review-verdict/v2.0.0.schema.json", source: ".uf/schemas/review-verdict/v2.0.0.schema.json"},
@@ -7770,6 +7773,7 @@ func TestIsDivisorAsset(t *testing.T) {
 		{"opencode/uf/packs/default.md", true},
 		{"opencode/uf/packs/go-custom.md", true},
 		{"opencode/uf/packs/severity.md", true},
+		{"opencode/uf/packs/action.md", true},
 		{"opencode/uf/packs/python.md", true},
 		{"opencode/uf/packs/python-custom.md", true},
 		// Meta-prompt packs deploy in DivisorOnly too: DivisorOnly
@@ -7901,6 +7905,10 @@ func TestShouldDeployPack(t *testing.T) {
 		{"opencode/uf/packs/severity.md", "go", true},
 		{"opencode/uf/packs/severity.md", "typescript", true},
 		{"opencode/uf/packs/severity.md", "default", true},
+		// Action pack always deploys (language-agnostic,
+		// finding-action-verdict D1)
+		{"opencode/uf/packs/action.md", "go", true},
+		{"opencode/uf/packs/action.md", "default", true},
 		// CI packs always deploy (language-agnostic)
 		{"opencode/uf/packs/ci.md", "go", true},
 		{"opencode/uf/packs/ci-custom.md", "go", true},
@@ -8253,10 +8261,10 @@ func TestRun_DivisorSubset_DefaultFallback(t *testing.T) {
 	for _, f := range result.Created {
 		if strings.Contains(f, "uf/packs") {
 			base := filepath.Base(f)
-			if !strings.HasPrefix(base, "default") && base != "severity.md" &&
+			if !strings.HasPrefix(base, "default") && base != "severity.md" && base != "action.md" &&
 				!strings.HasPrefix(base, "content") && !strings.HasPrefix(base, "ci") &&
 				!strings.HasPrefix(base, "review-voice") && !strings.HasPrefix(base, "meta-prompt") {
-				t.Errorf("expected only default/severity/content/ci/review-voice/meta-prompt packs, got %s", f)
+				t.Errorf("expected only default/severity/action/content/ci/review-voice/meta-prompt packs, got %s", f)
 			}
 		}
 	}
@@ -14179,6 +14187,7 @@ func TestCollectDeployedPacks_Go(t *testing.T) {
 		"default.md":             true,
 		"default-custom.md":      true,
 		"severity.md":            true,
+		"action.md":              true,
 		"content.md":             true,
 		"content-custom.md":      true,
 		"ci.md":                  true,
@@ -14221,7 +14230,8 @@ func TestCollectDeployedPacks_Default(t *testing.T) {
 
 	for _, p := range packs {
 		if p == "default.md" || p == "default-custom.md" ||
-			p == "severity.md" || p == "content.md" ||
+			p == "severity.md" || p == "action.md" ||
+			p == "content.md" ||
 			p == "content-custom.md" || p == "ci.md" ||
 			p == "ci-custom.md" || p == "review-voice.md" ||
 			p == "review-voice-custom.md" || p == "meta-prompt.md" ||
@@ -14230,8 +14240,8 @@ func TestCollectDeployedPacks_Default(t *testing.T) {
 		}
 		t.Errorf("unexpected pack %q for default lang", p)
 	}
-	if len(packs) != 11 {
-		t.Errorf("expected 11 packs for default lang, got %d", len(packs))
+	if len(packs) != 12 {
+		t.Errorf("expected 12 packs for default lang, got %d", len(packs))
 	}
 }
 

@@ -919,6 +919,7 @@ var alwaysDeployedPacks = map[string]bool{
 	"default":             true,
 	"default-custom":      true,
 	"severity":            true,
+	"action":              true,
 	"content":             true,
 	"content-custom":      true,
 	"ci":                  true,
@@ -2635,8 +2636,8 @@ func hasRuleContent(path string) bool {
 // collectDeployedPacks returns the list of convention pack filenames
 // that would be deployed for the given resolved language. The list
 // always includes the language-agnostic packs (default, severity,
-// content, ci, review-voice, and meta-prompt, each with its custom
-// template). Language-specific packs are added when lang is not
+// action, content, ci, review-voice, and meta-prompt; all but
+// severity and action with their custom template). Language-specific packs are added when lang is not
 // "default".
 //
 // When root is non-empty, each *-custom.md entry is checked with
@@ -2650,6 +2651,7 @@ func collectDeployedPacks(lang, root string) []string {
 		"default.md",
 		"default-custom.md",
 		"severity.md",
+		"action.md",
 		"content.md",
 		"content-custom.md",
 		"ci.md",

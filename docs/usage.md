@@ -420,6 +420,7 @@ agents enforce. After `uf init`, find them at:
   default.md          # language-agnostic (tool-owned)
   default-custom.md   # your project extensions
   severity.md         # severity definitions (tool-owned)
+  action.md           # finding action verdicts (tool-owned)
   go.md               # Go conventions (tool-owned)
   go-custom.md        # your Go extensions
   content.md          # writing standards (tool-owned)

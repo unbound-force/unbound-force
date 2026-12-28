@@ -25,12 +25,14 @@ import {
   feedbackTriageArtifactPath,
   fileFeedbackIssue,
   findAnsweredDispatch,
+  findingMarker,
   itemKey,
   joinFiledIssues,
   nextRoundNumber,
   parseIssueUrl,
   postFeedbackReplies,
   postIssueComment,
+  readFeedbackIssueLabel,
   readFeedbackState,
   renderFeedbackTriageArtifact,
   renderReplyBody,
@@ -973,6 +975,90 @@ describe("fileFeedbackIssue", () => {
     expect(() => fileFeedbackIssue(issueInput, deps(gh))).toThrow(/failed twice/)
     expect(calls).toHaveLength(2)
     expect(existsSync(feedbackStatePath(root, PR))).toBe(false)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// Filed-issue finding marker and label (finding-action-verdict D8, FAV-FR-009)
+// ---------------------------------------------------------------------------
+
+describe("filed-issue finding marker and label", () => {
+  const finding = { severity: "MEDIUM", reviewer: "divisor-guard", file: "a/b.go", action: "defer", effort: "S" } as const
+
+  it("builds the marker with the PR and the given fields in a fixed order", () => {
+    expect(findingMarker(PR, finding)).toBe(
+      '<!-- uf-finding: {"pr":42,"severity":"MEDIUM","reviewer":"divisor-guard","file":"a/b.go","action":"defer","effort":"S"} -->',
+    )
+    expect(findingMarker(PR, { severity: "LOW" })).toBe('<!-- uf-finding: {"pr":42,"severity":"LOW"} -->')
+  })
+
+  it("escapes characters that could close the comment", () => {
+    const marker = findingMarker(PR, { file: "x-->y<z&.go" })
+    expect(marker).toBe('<!-- uf-finding: {"pr":42,"file":"x--\\u003ey\\u003cz\\u0026.go"} -->')
+    expect(marker.indexOf("-->")).toBe(marker.length - 3)
+    expect(JSON.parse(marker.slice("<!-- uf-finding: ".length, -" -->".length))).toEqual({ pr: 42, file: "x-->y<z&.go" })
+  })
+
+  it("ends the filed body with the marker and adds no label when none is configured", () => {
+    const { gh, calls } = fakeGh([{ match: isIssueCreate, responses: ["https://github.com/acme/widgets/issues/510\n"] }])
+    fileFeedbackIssue(
+      FileFeedbackIssueInputSchema.parse({
+        pr_number: PR, repo: REPO, comment_kind: "review", comment_id: 91, title: "t", body: "Deferred finding.\n", finding,
+      }),
+      deps(gh),
+    )
+    expect(calls[0]?.fileContents).toBe(`Deferred finding.\n\n${findingMarker(PR, finding)}`)
+    expect(calls[0]?.args).not.toContain("--label")
+  })
+
+  it("adds the configured label to issues post_feedback_replies files", () => {
+    const { gh, calls } = fakeGh([
+      { match: isIssueCreate, responses: ["https://github.com/acme/widgets/issues/511\n"] },
+      { match: isPost("repos/acme/widgets/pulls/42/comments/92/replies"), responses: [postedComment(2)] },
+    ])
+    postFeedbackReplies(
+      input({
+        resolve_threads: false,
+        items: [{ comment_kind: "review", comment_id: 92, decision: "file", body: "tracks it.", issue: { title: "t", body: "b", finding } }],
+      }),
+      { ...deps(gh), issueLabel: () => "council-batch" },
+    )
+    const create = calls.find((call) => isIssueCreate(call.args))!
+    expect(create.args.slice(-2)).toEqual(["--label", "council-batch"])
+    expect(create.fileContents).toBe(`b\n\n${findingMarker(PR, finding)}`)
+  })
+
+  it("files the body unchanged when no finding is given", () => {
+    const { gh, calls } = fakeGh([{ match: isIssueCreate, responses: ["https://github.com/acme/widgets/issues/512\n"] }])
+    fileFeedbackIssue(
+      FileFeedbackIssueInputSchema.parse({ pr_number: PR, repo: REPO, comment_kind: "review", comment_id: 93, title: "t", body: "plain" }),
+      deps(gh),
+    )
+    expect(calls[0]?.fileContents).toBe("plain")
+  })
+
+  it("reads feedback.issue_label and ignores a missing, unparseable or unusable value", () => {
+    const yaml = (text: string): unknown => JSON.parse(text)
+    expect(readFeedbackIssueLabel(root, yaml)).toBeNull()
+    mkdirSync(join(root, ".uf"), { recursive: true })
+    const config = join(root, ".uf", "config.yaml")
+    writeFileSync(config, JSON.stringify({ feedback: { issue_label: " council-batch " } }))
+    expect(readFeedbackIssueLabel(root, yaml)).toBe("council-batch")
+    expect(readFeedbackIssueLabel(root, null)).toBeNull()
+    writeFileSync(config, JSON.stringify({ feedback: { issue_label: "a,b" } }))
+    expect(readFeedbackIssueLabel(root, yaml)).toBeNull()
+    writeFileSync(config, JSON.stringify({ feedback: {} }))
+    expect(readFeedbackIssueLabel(root, yaml)).toBeNull()
+    writeFileSync(config, "not json")
+    expect(readFeedbackIssueLabel(root, yaml)).toBeNull()
+  })
+
+  it("rejects an unknown action in the marker input", () => {
+    expect(() =>
+      FileFeedbackIssueInputSchema.parse({
+        pr_number: PR, repo: REPO, comment_kind: "review", comment_id: 94, title: "t", body: "b", finding: { action: "maybe" },
+      }),
+    ).toThrow()
   })
 })
 
@@ -1960,7 +2046,7 @@ describe("tool envelopes", () => {
     const artifact = createWriteFeedbackTriageArtifactTool(artifactDeps()) as unknown as { args: z.ZodRawShape }
     expect(Object.keys(post.args).sort()).toEqual(Object.keys(PostFeedbackRepliesInputSchema.shape).sort())
     expect(Object.keys(post.args).sort()).toEqual(["items", "pr_number", "repo", "resolve_threads"])
-    expect(Object.keys(file.args).sort()).toEqual(["body", "comment_id", "comment_kind", "pr_number", "repo", "title"])
+    expect(Object.keys(file.args).sort()).toEqual(["body", "comment_id", "comment_kind", "finding", "pr_number", "repo", "title"])
     expect(Object.keys(issueComment.args).sort()).toEqual(Object.keys(PostIssueCommentInputSchema.shape).sort())
     expect(Object.keys(issueComment.args).sort()).toEqual(["body", "issue_number", "repo"])
     expect(Object.keys(childIssue.args).sort()).toEqual(Object.keys(CreateChildIssueInputSchema.shape).sort())

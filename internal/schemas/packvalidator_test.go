@@ -173,6 +173,12 @@ func TestValidateConventionPack_AllPacksValid(t *testing.T) {
 		if name == "severity.md" {
 			continue
 		}
+		// Skip action pack — it's a shared action verdict
+		// definitions pack like severity, not a coding
+		// convention pack (finding-action-verdict D1)
+		if name == "action.md" {
+			continue
+		}
 		// Skip content pack — it's a content writing convention
 		// pack with different required sections (VB, TD, BA, PR,
 		// FA, FT) than coding packs (Coding Style, etc.)

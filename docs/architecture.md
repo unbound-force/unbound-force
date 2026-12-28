@@ -228,6 +228,7 @@ for swarm and review operations.
   default.md          (tool-owned, language-agnostic)
   default-custom.md   (user-owned, your extensions)
   severity.md         (tool-owned, finding severity)
+  action.md           (tool-owned, finding action verdict)
   go.md               (tool-owned, Go conventions)
   go-custom.md        (user-owned, your Go extensions)
   typescript.md       (tool-owned, TS conventions)
@@ -797,6 +798,8 @@ changes.
 - `typescript.md` -- TypeScript-specific conventions
 - `content.md` -- Writing and documentation standards
 - `severity.md` -- Finding severity definitions
+- `action.md` -- Finding action verdicts (act-now, defer,
+  dont-act), value reasons and effort sizes
 - `ci.md` -- CI conventions for GitHub Actions
 - `python.md` -- Python-specific conventions
 - `review-voice.md` -- Review output voice standards

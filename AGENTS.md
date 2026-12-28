@@ -254,7 +254,11 @@ imported externally.
   `.uf/field/dataset.jsonl` and `report.md` (gitignored). A
   triage joins to the dispatch its `dispatch_correlation_id`
   names (feedback-triage 1.2.0), else to the newest dispatch for
-  its PR written before it. A triage with no council dispatch for
+  its PR written before it. Rows carry the finding's `action`
+  and `effort` (review-dispatch 1.1.0), and the report adds a
+  "By action" table, a per-reviewer action calibration table and
+  the count of `dont-act` findings fixed anyway. A triage with no
+  council dispatch for
   its PR adds `source: "triage"` rows under the reviewer each
   item names (review bots, people), reported apart and marked
   `(triage only)`. It keeps
@@ -548,6 +552,7 @@ before writing or reviewing code.
 - `.opencode/uf/packs/default.md`
 - `.opencode/uf/packs/default-custom.md`
 - `.opencode/uf/packs/severity.md`
+- `.opencode/uf/packs/action.md`
 - `.opencode/uf/packs/content.md`
 - `.opencode/uf/packs/content-custom.md`
 - `.opencode/uf/packs/ci.md`

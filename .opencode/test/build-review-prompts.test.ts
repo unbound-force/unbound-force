@@ -1022,6 +1022,9 @@ You MUST structure your response as follows:
    - \`root_cause\`: Why it is an issue
    - \`file\`: The file path (or null for cross-cutting findings)
    - \`line\`: The line number (or null for file-level findings)
+   - \`action\`: One of act-now, defer, dont-act: whether acting on the finding is worth its cost in this change's context, as defined in \`.opencode/uf/packs/action.md\`. A CRITICAL finding MUST be act-now; a HIGH finding MUST NOT be dont-act. The action never changes your verdict.
+   - \`value_reason\`: One line, at most 200 characters, naming the context that decided the action
+   - \`effort\`: One of S, M, L: the cost of the recommended fix
 
 2. **Lesson Proposals** (optional): Use the \`submit_lesson_proposal\` tool to submit insights, patterns, or gotchas discovered during the review. Each proposal needs:
    - \`information\`: The learning text

@@ -993,9 +993,12 @@ func TestLoadSchemas_Missing(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "review-dispatch"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	b, _ := os.ReadFile(filepath.Join(schemasDir, "review-dispatch", "v1.0.0.schema.json"))
-	if err := os.WriteFile(filepath.Join(dir, "review-dispatch", "v1.0.0.schema.json"), b, 0o644); err != nil {
-		t.Fatal(err)
+	for _, v := range []string{"1.0.0", "1.1.0"} {
+		name := "v" + v + ".schema.json"
+		b, _ := os.ReadFile(filepath.Join(schemasDir, "review-dispatch", name))
+		if err := os.WriteFile(filepath.Join(dir, "review-dispatch", name), b, 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 	s, err = LoadSchemas(dir)
 	if err == nil || !strings.Contains(err.Error(), "feedback-triage") {
@@ -1023,8 +1026,8 @@ func TestLoadSchemas_EveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemas: %v", err)
 	}
-	if len(s.Dispatch) != 1 || !json.Valid(s.Dispatch["1.0.0"]) {
-		t.Errorf("dispatch schemas = %d, want a JSON 1.0.0", len(s.Dispatch))
+	if len(s.Dispatch) != 2 || !json.Valid(s.Dispatch["1.0.0"]) || !json.Valid(s.Dispatch["1.1.0"]) {
+		t.Errorf("dispatch schemas = %d, want JSON 1.0.0 and 1.1.0", len(s.Dispatch))
 	}
 	if len(s.Triage) != 3 || !json.Valid(s.Triage["1.0.0"]) || !json.Valid(s.Triage["1.1.0"]) || !json.Valid(s.Triage["1.2.0"]) {
 		t.Errorf("triage schemas = %d, want JSON 1.0.0, 1.1.0 and 1.2.0", len(s.Triage))
@@ -1132,5 +1135,82 @@ func TestFindCheckouts_MissingDir(t *testing.T) {
 	}
 	if got != nil {
 		t.Errorf("checkouts = %v, want none", got)
+	}
+}
+
+// TestReadDispatch_V110Verdict covers CFO-FR-001: a 1.1.0 artifact's
+// finding carries its action and effort into the row, and the row key
+// is the one it would have without them.
+func TestReadDispatch_V110Verdict(t *testing.T) {
+	p := readSample(t, "review-dispatch/samples/v1.1.0/sample-review-dispatch.json")
+	f := finding(p)
+	f["action"], f["effort"] = "defer", "S"
+	run0(p)["findings"].([]any)[0].(map[string]any)["action"] = "defer"
+	data := envelopeOf(t, "review-dispatch", "1.1.0", t0, p)
+	rows, _, reason := ReadDispatch("d.json", data, "unbound-force/x", "unbound-force", loadSchemas(t))
+	if reason != "" {
+		t.Fatalf("skipped: %s", reason)
+	}
+	if len(rows) != 1 || rows[0].Action != "defer" || rows[0].Effort != "S" {
+		t.Fatalf("rows = %+v, want one defer/S row", rows)
+	}
+	old, _, reason := ReadDispatch("d.json", dispatch(t, t0, nil), "unbound-force/x", "unbound-force", loadSchemas(t))
+	if reason != "" {
+		t.Fatalf("1.0.0 skipped: %s", reason)
+	}
+	if old[0].Action != "" || old[0].Effort != "" {
+		t.Errorf("1.0.0 row = %+v, want no action or effort", old[0])
+	}
+	if rows[0].Key != old[0].Key {
+		t.Errorf("key = %q, want the verdict-free key %q", rows[0].Key, old[0].Key)
+	}
+}
+
+// TestReadDispatch_V110FloorBroken pins that a 1.1.0 artifact breaking
+// a severity floor fails its schema.
+func TestReadDispatch_V110FloorBroken(t *testing.T) {
+	p := readSample(t, "review-dispatch/samples/v1.1.0/sample-review-dispatch.json")
+	finding(p)["action"] = "dont-act"
+	_, _, reason := ReadDispatch("d.json", envelopeOf(t, "review-dispatch", "1.1.0", t0, p), "unbound-force/x", "unbound-force", loadSchemas(t))
+	if reason != SkipSchema {
+		t.Errorf("reason = %q, want %q", reason, SkipSchema)
+	}
+}
+
+// TestWriteReport_ActionCalibration covers CFO-FR-002: the By action
+// group with a no-verdict line, the per-reviewer table and the count
+// of dont-act findings fixed anyway.
+func TestWriteReport_ActionCalibration(t *testing.T) {
+	guard := []Reviewer{{Agent: "divisor-guard"}}
+	mk := func(action string, o Outcome) Row {
+		return Row{Outcome: o, Severity: "LOW", Action: action, Reviewers: guard, CorrelationID: "c1", Triage: &Triage{}}
+	}
+	rows := []Row{
+		mk("act-now", FixedInPR), mk("act-now", FixedLater), mk("act-now", FixedInPR), mk("act-now", Declined),
+		mk("dont-act", FixedLater), mk("dont-act", Acknowledged), mk("dont-act", Acknowledged), mk("dont-act", Declined),
+		mk("", FixedInPR),
+		{Outcome: Untriaged, Severity: "LOW", Action: "defer", Reviewers: guard, CorrelationID: "c2"},
+	}
+	var b bytes.Buffer
+	if err := WriteReport(&b, rows, nil); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	out := b.String()
+	for _, want := range []string{
+		"## By action", "| act-now | 4 | 4 | 3/4 (75%) |", "| dont-act | 4 | 4 | 1/4 (25%) |",
+		"| (no verdict) | 1 | 1 | 1/1 (100%) |", "| defer | 1 | 0 | - |",
+		"`dont-act` findings fixed anyway (in the PR or later): 1.",
+		"## Action calibration by reviewer", "| divisor-guard | 3/4 (75%) | - | 1/4 (25%) |",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report lacks %q:\n%s", want, out)
+		}
+	}
+	b.Reset()
+	if err := WriteReport(&b, []Row{mk("", FixedInPR)}, nil); err != nil {
+		t.Fatalf("WriteReport: %v", err)
+	}
+	if !strings.Contains(b.String(), "No findings carry an action verdict yet.") {
+		t.Errorf("verdict-free report lacks the no-verdict note:\n%s", b.String())
 	}
 }
