@@ -2501,4 +2501,111 @@ describe("dispatch_review_runs", () => {
       })
     })
   })
+
+  describe("DE-007 layer-3 round-trip seam (dispatch_review_runs → consolidate_dispatch finalization)", () => {
+    it("finalizes a session minted by a real dispatch under the same correlation ID", async () => {
+      await withBun(async () => {
+        const { directory, diffPath } = await scratchProject()
+        const hooks = await ReviewDispatchPlugin.server({
+          client: fakeClient(),
+          directory,
+          worktree: directory,
+        } as unknown as PluginInput)
+
+        // One included plan entry, mirrored into session_metadata.plan: the
+        // finalizer validates every run against the persisted plan
+        // (validatePlanAndRuns), and dispatch_review_runs persists the
+        // caller's session metadata verbatim. The entry's model and variant
+        // carry the matrix-resolved standard profile the dispatched run
+        // records (validateRunModel pins run provenance to the entry).
+        const planEntry = makePlanEntry({
+          agent: "divisor-guard",
+          sequence: 1,
+          model: "provider/standard",
+          variant: "high",
+        })
+        _getSubmissionStore().set("child-session-0", {
+          findings: [
+            {
+              severity: "MEDIUM",
+              category: "documentation",
+              description: "Round-trip seam coverage was missing for the aggregate dispatch tools",
+              root_cause: "No test fed a dispatch-minted session into provenance-bearing consolidation",
+              file: null,
+              line: null,
+            },
+          ],
+          proposals: [],
+        })
+
+        const input = makeFeedbackInput(diffPath, [planEntry])
+        const metadata = input.session_metadata as Record<string, unknown>
+        metadata.plan = [planEntry]
+        input.budget_usd = 5
+        input.per_run_timeout_ms = 30_000
+        input.review_context = "Feedback item 1 of 1 — assessment panel context."
+
+        // Write: a real dispatch mints the session (session-metadata.json,
+        // run files, prompts) under the correlation ID it reports.
+        const dispatch = await hooks.tool.dispatch_review_runs.execute(input, toolContext())
+        expect(dispatch.output).toContain("dispatch_review_runs: ok")
+        const dispatchMeta = dispatch.metadata as Record<string, unknown>
+        expect(dispatchMeta.status).toBe("ok")
+        expect(dispatchMeta.runs_completed).toBe(1)
+        const correlationId = dispatchMeta.correlation_id as string
+        expect(correlationId).toMatch(UUID_RE)
+        trackDispatchDir(correlationId)
+
+        // Read: the same correlation ID, pinned to the session's immutable
+        // head SHA, finalizes through provenance-bearing consolidation and
+        // persists the artifact.
+        const consolidated = await hooks.tool.consolidate_dispatch.execute(
+          {
+            correlation_id: correlationId,
+            provenance: {
+              branch: "opsx/feedback-golden",
+              commit: VALID_SHA2,
+              workflow_id: "uf.address-feedback",
+            },
+          },
+          toolContext(),
+        )
+        const result = JSON.parse(consolidated.output) as Record<string, unknown>
+        expect(result.status).toBe("success")
+        expect(result.operation_verdict).toBe("APPROVE WITH ADVISORIES")
+        expect(result.correlation_id).toBe(correlationId)
+        expect(result.review_verdict).toBe("ESCALATED")
+        const assessment = result.calculated_assessment as { authoritative: boolean }
+        expect(assessment.authoritative).toBe(true)
+        const artifactPath = join(directory, ".uf/artifacts/dispatch", `${correlationId}.json`)
+        expect(result.artifact_path).toBe(artifactPath)
+        expect(await pathExists(artifactPath)).toBe(true)
+        const counts = result.run_counts as Record<string, number>
+        expect(counts).toMatchObject({ total: 1, success: 1, failed: 0 })
+
+        // The persisted artifact carries the workflow the dispatch recorded:
+        // feedback kind, the AUTHOR-DECIDES vote a MEDIUM finding yields,
+        // and the harvested finding itself.
+        const artifact = JSON.parse(await readFile(artifactPath, "utf8")) as {
+          payload: {
+            command: string
+            mode: string
+            verdict: string
+            workflow_result: { kind: string; value: string }
+            run_counts: Record<string, number>
+            findings: Array<{ description: string; run_ids: string[] }>
+          }
+        }
+        expect(artifact.payload.command).toBe("address-feedback")
+        expect(artifact.payload.mode).toBe("feedback")
+        expect(artifact.payload.workflow_result).toEqual({ kind: "feedback", value: "AUTHOR-DECIDES" })
+        expect(artifact.payload.verdict).toBe("APPROVE WITH ADVISORIES")
+        expect(artifact.payload.run_counts).toMatchObject({ total: 1, success: 1, failed: 0 })
+        expect(artifact.payload.findings).toHaveLength(1)
+        expect(artifact.payload.findings[0]?.description).toBe(
+          "Round-trip seam coverage was missing for the aggregate dispatch tools",
+        )
+      })
+    })
+  })
 })
