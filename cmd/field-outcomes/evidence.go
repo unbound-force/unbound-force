@@ -48,7 +48,8 @@ const (
 	prFields      = `{state, merged, head: .head.sha}`
 	commentFields = `.[] | {id, in_reply_to_id, login: .user.login, path, line, original_line, body, created_at}`
 	reviewFields  = `.[] | {id, login: .user.login, commit_id, body, submitted_at}`
-	commitFields  = `.[] | {sha}`
+	commitFields  = `.[] | {sha, message: .commit.message}`
+	commitOne     = `{sha, message: .commit.message}`
 	compareFields = `{files: [.files[]? | {filename, previous_filename, status, patch}]}`
 )
 
@@ -69,14 +70,14 @@ func (g ghSource) PR(repo string, number int) (fieldoutcomes.PRData, error) {
 	if err := g.list(base+"/reviews?per_page=100", reviewFields, &pr.Reviews); err != nil {
 		return pr, err
 	}
-	var commits []struct {
-		SHA string `json:"sha"`
-	}
+	var commits []fieldoutcomes.Commit
 	if err := g.list(base+"/commits?per_page=100", commitFields, &commits); err != nil {
 		return pr, err
 	}
+	pr.Messages = map[string]string{}
 	for _, c := range commits {
 		pr.Commits = append(pr.Commits, c.SHA)
+		pr.Messages[c.SHA] = c.Message
 	}
 	return pr, nil
 }
@@ -129,6 +130,20 @@ func (g ghSource) Compare(repo, base, head string) (fieldoutcomes.Compare, error
 	return c, nil
 }
 
+// Commit implements fieldoutcomes.EvidenceSource with one REST call.
+func (g ghSource) Commit(repo, sha string) (fieldoutcomes.Commit, error) {
+	path := fmt.Sprintf("repos/%s/commits/%s", repo, sha)
+	var c fieldoutcomes.Commit
+	out, err := g.run(path, "--jq", commitOne)
+	if err != nil {
+		return c, err
+	}
+	if err := json.Unmarshal(out, &c); err != nil {
+		return c, fmt.Errorf("decode %s: %w", path, err)
+	}
+	return c, nil
+}
+
 // evidenceOptions builds collect's evidence options: lookups through
 // an on-disk cache, by default beside the output.
 func evidenceOptions(out, cacheDir string, logins []string, src fieldoutcomes.EvidenceSource) *fieldoutcomes.EvidenceOptions {
@@ -149,6 +164,10 @@ func printEvidence(w io.Writer, st *fieldoutcomes.EvidenceStats) {
 	}
 	fmt.Fprintf(w, "evidence: %d PRs (%d failed), %d compares (%d failed)\n",
 		st.PRs, st.PRsFailed, st.Compares, st.ComparesFailed)
+	if st.Commits > 0 {
+		fmt.Fprintf(w, "evidence: %d commits looked up for rebased PRs (%d failed)\n",
+			st.Commits, st.CommitsFailed)
+	}
 	if st.RateLimited {
 		fmt.Fprintln(w, "evidence: stopped after a GitHub rate limit; the rest is unknown")
 	} else if st.FirstError != nil {

@@ -35,7 +35,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
   adds an evidence section that checks each signal against triage
   decisions and shows untriaged and unmatched findings as
   inferred; outcomes and rates are unchanged. Lookups use gh's
-  REST calls, cached on disk, and stop after a rate limit
+  REST calls, cached on disk, and stop after a rate limit. An
+  addressed reply's commit that a rebase rewrote still counts as
+  in the PR when a PR commit has the same message (`rewritten_as`)
   (Spec: openspec/changes/field-outcomes-evidence)
 - triage-dispatch-link: feedback-triage schema 1.2.0 adds optional
   `dispatch_correlation_id` and `head_sha`, so a triage round names

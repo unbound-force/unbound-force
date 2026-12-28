@@ -44,7 +44,8 @@ func ghAnswers() map[string]string {
 {"id":12,"in_reply_to_id":11,"login":"alice","path":"a.go","line":null,"original_line":41,"body":"Addressed in ` + "`33440da`" + `: done","created_at":"2026-12-20T10:05:00Z"}
 `,
 		prPath + "/reviews?per_page=100":                `{"id":900,"login":"bot","commit_id":"aaaaaaa1","body":"## Council Review","submitted_at":"2026-12-20T10:02:00Z"}` + "\n",
-		prPath + "/commits?per_page=100":                `{"sha":"33440da3440000"}` + "\n" + `{"sha":"bbbbbbb2000"}` + "\n",
+		prPath + "/commits?per_page=100":                `{"sha":"33440da3440000","message":"fix: a"}` + "\n" + `{"sha":"bbbbbbb2000","message":"test: b"}` + "\n",
+		"repos/acme/widget/commits/e95ab7e":             `{"sha":"e95ab7e7000","message":"fix: a"}`,
 		"repos/acme/widget/compare/aaaaaaa1...bbbbbbb2": `{"files":[{"filename":"a.go","previous_filename":null,"status":"modified","patch":"@@ -38,5 +38,7 @@"}]}`,
 	}
 }
@@ -63,9 +64,16 @@ func TestGHSource(t *testing.T) {
 	if f.calls[1][0] != "--paginate" || f.calls[1][2] != "--jq" {
 		t.Errorf("list call = %v", f.calls[1])
 	}
+	if pr.Messages["33440da3440000"] != "fix: a" {
+		t.Errorf("messages = %v", pr.Messages)
+	}
 	c, err := g.Compare("acme/widget", "aaaaaaa1", "bbbbbbb2")
 	if err != nil || len(c.Files) != 1 || c.Files[0].Patch == "" {
 		t.Errorf("Compare = %+v, %v", c, err)
+	}
+	cm, err := g.Commit("acme/widget", "e95ab7e")
+	if err != nil || cm.SHA != "e95ab7e7000" || cm.Message != "fix: a" {
+		t.Errorf("Commit = %+v, %v", cm, err)
 	}
 }
 
@@ -95,6 +103,13 @@ func TestGHSource_Errors(t *testing.T) {
 	}
 	if _, err := g.Compare("acme/widget", "c", "d"); err == nil {
 		t.Error("compare fails: want error")
+	}
+	bad["repos/acme/widget/commits/e95ab7e"] = "{"
+	if _, err := g.Commit("acme/widget", "e95ab7e"); err == nil {
+		t.Error("bad commit JSON: want error")
+	}
+	if _, err := g.Commit("acme/widget", "f00dfee"); err == nil {
+		t.Error("commit fails: want error")
 	}
 	var out []int
 	if err := decodeLines(strings.NewReader(`"x"`+"\n"), &out, "x"); err == nil {
@@ -191,6 +206,12 @@ func TestEvidenceOptionsAndPrint(t *testing.T) {
 	printEvidence(&b, nil)
 	printEvidence(&b, &fieldoutcomes.EvidenceStats{PRs: 3, RateLimited: true})
 	if b.String() != "evidence: 3 PRs (0 failed), 0 compares (0 failed)\nevidence: stopped after a GitHub rate limit; the rest is unknown\n" {
+		t.Errorf("print = %q", b.String())
+	}
+	b.Reset()
+	printEvidence(&b, &fieldoutcomes.EvidenceStats{PRs: 3, Commits: 2, CommitsFailed: 1})
+	// the first line keeps its shape: the nightly collect parses it.
+	if b.String() != "evidence: 3 PRs (0 failed), 0 compares (0 failed)\nevidence: 2 commits looked up for rebased PRs (1 failed)\n" {
 		t.Errorf("print = %q", b.String())
 	}
 }

@@ -62,10 +62,14 @@ type Evidence struct {
 
 // Reply is the first reply to a finding's inline comment (design D3).
 type Reply struct {
-	Form       string `json:"form"`
-	Commit     string `json:"commit,omitempty"`
-	CommitInPR bool   `json:"commit_in_pr,omitempty"`
-	IssueRepo  string `json:"issue_repo,omitempty"`
+	Form string `json:"form"`
+	// Commit is the commit an addressed reply names. CommitInPR says
+	// the PR has it, by its SHA or, after a rebase rewrote it, as the
+	// PR commit RewrittenAs with the same message.
+	Commit      string `json:"commit,omitempty"`
+	CommitInPR  bool   `json:"commit_in_pr,omitempty"`
+	RewrittenAs string `json:"rewritten_as,omitempty"`
+	IssueRepo   string `json:"issue_repo,omitempty"`
 	// IssueNumber names the issue of a filed reply; Issue is its state
 	// and LookupError why it could not be looked up.
 	IssueNumber int    `json:"issue_number,omitempty"`
@@ -115,8 +119,16 @@ type PRData struct {
 	Info     PRInfo          `json:"info"`
 	Comments []ReviewComment `json:"comments"`
 	Reviews  []Review        `json:"reviews"`
-	// Commits are the PR's commit SHAs.
-	Commits []string `json:"commits"`
+	// Commits are the PR's commit SHAs, and Messages their messages
+	// by SHA.
+	Commits  []string          `json:"commits"`
+	Messages map[string]string `json:"messages,omitempty"`
+}
+
+// Commit is one commit's SHA and message.
+type Commit struct {
+	SHA     string `json:"sha"`
+	Message string `json:"message"`
 }
 
 // CompareFile is one file of a compare between two commits.
@@ -137,6 +149,7 @@ type Compare struct {
 type EvidenceSource interface {
 	PR(repo string, number int) (PRData, error)
 	Compare(repo, base, head string) (Compare, error)
+	Commit(repo, sha string) (Commit, error)
 }
 
 // EvidenceOptions configures AddEvidence.
@@ -154,8 +167,11 @@ type EvidenceOptions struct {
 type EvidenceStats struct {
 	PRs, PRsFailed           int
 	Compares, ComparesFailed int
-	RateLimited              bool
-	FirstError               error
+	// Commits counts lookups of commits an addressed reply names that
+	// the PR does not have by SHA.
+	Commits, CommitsFailed int
+	RateLimited            bool
+	FirstError             error
 }
 
 // reasonRateLimited marks evidence not looked up after a rate limit.
@@ -168,7 +184,13 @@ type evidenceRun struct {
 	stats    EvidenceStats
 	compares map[[2]string]compareAnswer
 	issues   map[string]issueAnswer
+	commits  map[string]commitAnswer
 	limited  bool
+}
+
+type commitAnswer struct {
+	c   Commit
+	err string
 }
 
 type compareAnswer struct {
@@ -191,6 +213,7 @@ func AddEvidence(rows []Row, opts EvidenceOptions) EvidenceStats {
 		logins:   map[string]bool{},
 		compares: map[[2]string]compareAnswer{},
 		issues:   map[string]issueAnswer{},
+		commits:  map[string]commitAnswer{},
 	}
 	for _, l := range opts.CouncilLogins {
 		e.logins[strings.ToLower(l)] = true
@@ -463,6 +486,9 @@ func (e *evidenceRun) reply(r Row, pr PRData, root int64, known map[string]Issue
 	switch rp.Form {
 	case ReplyAddressed:
 		rp.CommitInPR = commitIn(rp.Commit, pr.Commits)
+		if !rp.CommitInPR {
+			e.rewritten(r.Repo, rp, pr)
+		}
 	case ReplyFiled:
 		e.lookupIssue(rp, known)
 	}
@@ -517,6 +543,46 @@ func commitIn(sha string, commits []string) bool {
 		}
 	}
 	return false
+}
+
+// rewritten looks for an addressed reply's commit among the PR's
+// commits by its message, for a PR rebased after the reply rewrote
+// its SHA. The first PR commit with the same message counts.
+func (e *evidenceRun) rewritten(repo string, rp *Reply, pr PRData) {
+	if len(pr.Messages) == 0 {
+		return
+	}
+	id := repo + "@" + rp.Commit
+	a, ok := e.commits[id]
+	if !ok {
+		if e.limited {
+			a.err = reasonRateLimited
+		} else {
+			e.stats.Commits++
+			c, err := e.opts.Source.Commit(repo, rp.Commit)
+			if err != nil {
+				e.stats.CommitsFailed++
+				e.fail(err)
+				a.err = "commit lookup failed: " + err.Error()
+			}
+			a.c = c
+		}
+		e.commits[id] = a
+	}
+	if a.err != "" {
+		rp.LookupError = a.err
+		return
+	}
+	want := strings.TrimSpace(a.c.Message)
+	if want == "" {
+		return
+	}
+	for _, sha := range pr.Commits {
+		if strings.TrimSpace(pr.Messages[sha]) == want {
+			rp.CommitInPR, rp.RewrittenAs = true, sha
+			return
+		}
+	}
 }
 
 // lookupIssue fills a filed reply's issue state, reusing the triage
