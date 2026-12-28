@@ -428,7 +428,8 @@ both modes: a Gaze or vibe-check check, or one named in
 `.uf/quality-gates.yaml`, failing on the head turns an approval
 into REQUEST CHANGES unless Gaze's own threshold lines show the
 head no worse than a base already over the limit; missing,
-running and cancelled gates are reported as not measured), and headless flags: `--body-only` (every
+running and cancelled gates, and ones whose runner was shut down, are
+reported as not measured), and headless flags: `--body-only` (every
 finding in
 the review body with a hidden `uf-finding` id marker)
 and `--result <path>` (verdict, findings with stable

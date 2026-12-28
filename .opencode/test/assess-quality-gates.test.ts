@@ -15,6 +15,7 @@ import ReviewDispatchPlugin, {
   loadQualityGates,
   notMeasuredReason,
   parseGazeThresholds,
+  runnerWasShutDown,
   type QualityGateDependencies,
   type QualityGateResult,
 } from "../plugins/review-dispatch/index.js"
@@ -42,6 +43,16 @@ function gazeLog(...thresholds: string[]): string {
     ...thresholds.map((line, index) => logLine(line, (index % 7) + 2)),
     logLine("##[error]Process completed with exit code 1.", 9),
   ].join("\n")
+}
+
+const SHUTDOWN =
+  "##[error]The runner has received a shutdown signal. This can happen when the runner service is stopped, or a manually started runner is canceled."
+
+/** The log of a job whose runner was shut down, after any lines it printed. */
+function shutdownLog(...lines: string[]): string {
+  return [...lines, SHUTDOWN, "##[error]Process completed with exit code 143.", "Cleaning up orphan processes"]
+    .map((line, index) => logLine(line, index))
+    .join("\n")
 }
 
 interface Run {
@@ -120,6 +131,24 @@ describe("parseGazeThresholds", () => {
 
   it("flags a failed change gate", () => {
     expect(parseGazeThresholds(gazeLog("change gate: FAIL (2/9 changed functions exceed CRAP or GazeCRAP threshold)")).changeGateFailed).toBe(true)
+  })
+})
+
+describe("runnerWasShutDown", () => {
+  const log = (...lines: string[]) => lines.map((line, index) => logLine(line, index)).join("\n")
+
+  it("reads both ends the runner writes after a shutdown", () => {
+    expect(runnerWasShutDown(shutdownLog())).toBe(true)
+    expect(runnerWasShutDown(log(SHUTDOWN, "##[error]The operation was canceled.", "##[warning]Node.js 20 is deprecated."))).toBe(true)
+  })
+
+  it("does not excuse a job that ended any other way", () => {
+    expect(runnerWasShutDown("")).toBe(false)
+    expect(runnerWasShutDown(log(SHUTDOWN))).toBe(false)
+    expect(runnerWasShutDown(log("##[error]Process completed with exit code 143."))).toBe(false)
+    expect(runnerWasShutDown(log(SHUTDOWN, "##[error]Process completed with exit code 1."))).toBe(false)
+    expect(runnerWasShutDown(log(SHUTDOWN, "##[error]Process completed with exit code 143.", "##[error]Process completed with exit code 1."))).toBe(false)
+    expect(runnerWasShutDown(log(`printed: ${SHUTDOWN}`, "##[error]Process completed with exit code 143."))).toBe(false)
   })
 })
 
@@ -318,6 +347,48 @@ describe("assessQualityGates", () => {
     const missing = await assessQualityGates(input(), fakeDeps({ head: [run({ id: 4, name: "CI OK", head_sha: HEAD, conclusion: "success" })] }))
     expect(missing.not_measured).toEqual(["Gaze", "vibe-check"])
     expect(missing.review_section).toContain("- Gaze: not measured on head 1111111 (no check run on the head); this is not a pass.")
+  })
+
+  it("reports a gate whose runner was shut down as not measured, whatever its kind", async () => {
+    const result = await assessQualityGates(
+      input(),
+      fakeDeps({
+        head: [
+          run({ id: 10, name: GAZE_CHECK, head_sha: HEAD, conclusion: "failure" }),
+          run({ id: 30, name: "vibe-check", head_sha: HEAD, conclusion: "failure" }),
+        ],
+        logs: { 10: shutdownLog(), 30: shutdownLog() },
+      }),
+    )
+    expect(result.verdict).toBe("APPROVE")
+    expect(result.blocking).toEqual([])
+    expect(result.not_measured).toEqual([GAZE_CHECK, "vibe-check"])
+    expect(result.review_section).toContain(
+      `- Gaze (${GAZE_CHECK}): not measured on head 1111111 (its runner was shut down before it finished); this is not a pass.`,
+    )
+  })
+
+  it("still blocks a shut-down run that had already reported a failure", async () => {
+    for (const line of ["CRAPload: 255/250 (FAIL)", "change gate: FAIL (2/9 changed functions exceed CRAP or GazeCRAP threshold)"]) {
+      const result = await assessQualityGates(
+        input(),
+        fakeDeps({ head: [run({ id: 10, name: GAZE_CHECK, head_sha: HEAD, conclusion: "failure" })], logs: { 10: shutdownLog(line) } }),
+      )
+      expect(gate(result, GAZE_CHECK)).toMatchObject({ state: "failed", blocking: true })
+      expect(result.verdict).toBe("REQUEST CHANGES")
+    }
+  })
+
+  it("still blocks a failure whose numbers it cannot read, such as gaze crap's one-line summary", async () => {
+    const result = await assessQualityGates(
+      input(),
+      fakeDeps({
+        head: [run({ id: 10, name: "Gaze Gate", head_sha: HEAD, conclusion: "failure" })],
+        logs: { 10: gazeLog("CRAPload: 236/235 (FAIL) | GazeCRAPload: 71/71 (PASS)") },
+      }),
+    )
+    expect(gate(result, "Gaze Gate")).toMatchObject({ state: "failed", blocking: true })
+    expect(result.verdict).toBe("REQUEST CHANGES")
   })
 
   it("reports passing gates and the Gaze report the plugin kept", async () => {

@@ -908,7 +908,8 @@ decision; do not restate, recompute, or override it. A gate failing on
 the head turns an approval into REQUEST CHANGES, unless the tool's own
 reading of Gaze's threshold lines shows a whole-repo limit the base
 already broke with the head no worse. A missing, running, cancelled or
-skipped gate is not measured, never a pass. No persona, council
+skipped gate is not measured, never a pass. Neither is a failed gate
+whose runner was shut down before it reported a result. No persona, council
 finding, or Step 3a classification can raise its verdict back.
 
 Its returned `verdict` is the review verdict from here on, in Step 6,

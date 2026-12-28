@@ -2052,6 +2052,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- review-pr-runner-shutdown: `/uf.review-pr` no longer requests
+  changes over a quality gate whose Actions runner was shut down.
+  GitHub records such a check as failed, so an approval turned into
+  REQUEST CHANGES with nothing in the PR to fix.
+  `assess_quality_gates` now reports it as not measured when the
+  log's last errors are the runner's shutdown and the log has no
+  failing Gaze line. Any other failure without readable numbers
+  still blocks. (#1793)
 - init-keep-speckit-files: `uf init` no longer fails in a fresh
   clone of a repo that ignores `.specify/scripts` but commits its
   customized Speckit commands. The missing scripts made it run a

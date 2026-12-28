@@ -120,6 +120,9 @@ verdict:
   the review says so.
 - A gate with no check run on the head, or one still running,
   cancelled or skipped, is reported as not measured, not as a pass.
+  So is a failed one whose log ends with GitHub shutting its runner
+  down, unless it had already reported a failing number. A failure
+  whose log shows neither still blocks.
 
 The posted review carries a `### Quality Gates` section listing each
 gate, and the state of the Gaze report the testing persona received.
