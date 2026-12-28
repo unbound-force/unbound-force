@@ -102,8 +102,11 @@ It reads every council dispatch and feedback-triage artifact in the
 checkouts under `FIELD_DIRS`, joins each finding to its triage
 decision, looks up the fate of any issue filed from it with `gh`,
 and writes `.uf/field/dataset.jsonl` and `.uf/field/report.md`:
-outcome counts and rates by reviewer, severity and model. It
-changes no artifact. Each machine holds only the artifacts of the
+outcome counts and rates by reviewer, severity and model. A triage
+of a PR with no council dispatch, such as one answering a review
+bot or a person, adds a `source: "triage"` row per item under the
+reviewer it names; the report counts those apart and marks them
+`(triage only)`. It changes no artifact. Each machine holds only the artifacts of the
 runs it did, so merge the datasets of several machines:
 
 ```bash

@@ -171,6 +171,43 @@ nightly run looks again, and merge keeps its answer. Matching
 "rate limit" in prose may stop lookups early on a message that
 merely mentions it; the next run repairs that.
 
+### D9: Triage with no council dispatch
+
+Amended 2026-12-28: on the telemetry store, 124 feedback-triage
+artifacts had no council dispatch at or before them for their PR
+and were only counted as skipped. Most are from fullsend-ai, the
+repos with the most rounds of addressed feedback (41 rounds on 16
+PRs), where review comments come from `fullsend-ai-review[bot]`,
+`qodo-code-review[bot]` and people rather than a local council
+run; the rest are council comments (`uf-divisor`) from a run whose
+dispatch is on no machine collected.
+
+- **Triage-only rows.** Each item of such a triage becomes a row
+  with `source: "triage"`, attributed to the reviewer the item
+  names (`reviewers[0].agent`, with `role` from `reviewer_role`),
+  its file and line, its classification as category, and the
+  triage time in `dispatched`. It has no correlation id, head SHA,
+  severity or description.
+- **Labels.** The row is labelled from its item with the D3 rules,
+  including the filed-issue lookup and D8; it is never `untriaged`
+  or `unmatched`.
+- **Identity.** Its key is `triage:<repo>#<pr>:` plus a hash of
+  the item's `thread_id`, so copies of one artifact on two machines
+  give one row, and a later round's item of the same thread
+  replaces an earlier one. Merge (D4) keeps one row per key as
+  before.
+- **Report.** Council findings and triage-only rows are counted
+  apart: the summary and the outcomes table show each, the
+  reviewer table lists triage-only reviewers marked
+  `(triage only)`, and the severity and model tables hold council
+  findings only. The title becomes "Review finding outcomes".
+  "triage with no earlier dispatch" is no longer a skip reason.
+
+Only triages with no dispatch add rows. An item of a triage that
+does match a dispatch, but fits no finding, is still not a row:
+it may be a council comment the join missed (D2), and a row of its
+own would count that finding twice.
+
 ## Risks / Trade-offs
 
 - **Agent-made decisions.** The fleet's triage questions are
@@ -192,5 +229,5 @@ merely mentions it; the next run repairs that.
 
 ## Constitution Alignment
 
-See `proposal.md`: I, III and IV PASS, II N/A. D8 adds
-no dependency and keeps collection read-only.
+See `proposal.md`: I, III and IV PASS, II N/A. D8 and D9 add
+no dependency and keep collection read-only.

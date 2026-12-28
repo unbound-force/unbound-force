@@ -246,6 +246,8 @@ type triageRecord struct {
 type triageItem struct {
 	ThreadID         string `json:"thread_id"`
 	Reviewer         string `json:"reviewer"`
+	ReviewerRole     string `json:"reviewer_role"`
+	Classification   string `json:"classification"`
 	File             string `json:"file"`
 	Line             int    `json:"line"`
 	Decision         string `json:"decision"`

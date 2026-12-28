@@ -40,12 +40,22 @@ var Outcomes = []Outcome{
 // (openspec/changes/council-field-outcomes, design D8).
 var ErrRateLimited = errors.New("rate limited")
 
-// Reviewer is one council run that raised a finding.
+// Reviewer is one council run that raised a finding, or, on a
+// triage-only row, the reviewer a triage item names.
 type Reviewer struct {
 	Agent    string `json:"agent"`
 	Model    string `json:"model"`
 	Provider string `json:"provider,omitempty"`
+	// Role is the triage item's reviewer_role (bot, human), on a
+	// triage-only row.
+	Role string `json:"role,omitempty"`
 }
+
+// SourceTriage marks a triage-only row: a review comment known from a
+// feedback-triage item alone, with no council dispatch at or before
+// the triage for its PR (design D9). A row with no source is a
+// council finding from a dispatch artifact.
+const SourceTriage = "triage"
 
 // Issue is the state of an issue filed from a finding, as an
 // IssueLookup returns it.
@@ -82,9 +92,13 @@ type Triage struct {
 	IssueNumber int    `json:"issue_number,omitempty"`
 }
 
-// Row is one council finding with its outcome and the sources the
-// outcome came from.
+// Row is one council finding, or one triage-only review comment
+// (Source SourceTriage), with its outcome and the sources the
+// outcome came from. A triage-only row has no correlation id, head
+// SHA, severity or description; its Dispatched is when it was
+// triaged and its Category the triage classification.
 type Row struct {
+	Source        string     `json:"source,omitempty"`
 	Key           string     `json:"key"`
 	CorrelationID string     `json:"correlation_id"`
 	Repo          string     `json:"repo"`

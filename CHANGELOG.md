@@ -66,6 +66,17 @@ Each entry follows the format: `- <change-name>: <summary>`.
   tree. Checkout and local reviews are unchanged. Scaffold command
   mirror and contract tests updated. Refs #1722. (Spec:
   openspec/changes/review-council-gaze-root)
+- council-field-outcomes: `field-outcomes collect` now reports
+  review comments known only from feedback triage. A triage with no
+  council dispatch at or before it for its PR (another reviewer,
+  such as a review bot or a person, or a council run whose dispatch
+  was not collected) was counted as skipped; each of its items is
+  now a `source: "triage"` row attributed to the reviewer the item
+  names and labelled with the same outcome rules, one row per
+  review thread with the later round winning. The report, now
+  "Review finding outcomes", counts these apart from council
+  findings and lists their reviewers marked `(triage only)`.
+  (Spec: openspec/changes/council-field-outcomes, design D9)
 - council-field-outcomes: `field-outcomes collect` no
   longer stops when a GitHub issue lookup fails. The findings
   behind that issue get the new outcome `lookup-failed` with the
