@@ -234,7 +234,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@732223b8df104eb507c051069ad4e2a43d1ec213  # v2.9.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@8afafe17c5257ffe1e8a488d12881b4cd67ed4f9  # v2.10.0
     with:
       coverage-artifact: coverage-out
       # Keep equal to the CRAP_GATE_* limits in the Makefile.
