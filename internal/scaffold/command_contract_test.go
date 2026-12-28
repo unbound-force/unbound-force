@@ -882,7 +882,9 @@ func TestCommandContracts_FeedbackLoopScope(t *testing.T) {
 // resolution run through one post_feedback_replies call between the
 // two human gates; the tool records the reply-comments checkpoint;
 // write_feedback_triage_artifact clears progress after writing the
-// feedback-triage 1.1.0 artifact (#1022).
+// feedback-triage 1.2.0 artifact (#1022), passing the frozen head_sha
+// so the tool can name the dispatch the round answers
+// (triage-dispatch-link).
 func TestCommandContracts_FeedbackReplyTools(t *testing.T) {
 	assertCommandCopies(t, "uf.address-feedback.md", true, []commandClause{
 		{name: "both gates before the call", all: []string{"ask this before posting, so one tool call does both.", "the question must be answered before posting."}},
@@ -890,7 +892,8 @@ func TestCommandContracts_FeedbackReplyTools(t *testing.T) {
 		{name: "tool-rendered summary", all: []string{"print the returned `summary` line verbatim;"}},
 		{name: "no hand retries", all: []string{"do not post, file, or resolve anything by hand: the re-run resumes from the cache."}},
 		{name: "checkpoint and clear", all: []string{"it records the `reply-comments` checkpoint.", "cleared by `write_feedback_triage_artifact` after the artifact is written"}},
-		{name: "schema 1.1.0", all: []string{"uses schema 1.1.0", "`schemas/feedback-triage/v1.1.0.schema.json`"}},
+		{name: "schema 1.2.0", all: []string{"uses schema 1.2.0", "`schemas/feedback-triage/v1.2.0.schema.json`"}},
+		{name: "frozen head for the dispatch link", all: []string{"`head_sha`: the frozen section 1.2 `head_sha`, unchanged"}},
 		{name: "issue filing tool", all: []string{"`file_feedback_issue`, which takes `pr_number`, `comment_kind`, `comment_id`, `title`, and `body`"}},
 	})
 
@@ -905,6 +908,7 @@ func TestCommandContracts_FeedbackReplyTools(t *testing.T) {
 			`"hero": "cobalt-crush",`,
 			`"artifact_type": "feedback-triage",`,
 			`"schema_version": "1.1.0",`,
+			`"schema_version": "1.2.0",`,
 			"scan existing files for the highest round number",
 			"write to a temp file first, then rename",
 			"after the artifact is written, call `clear_progress`",

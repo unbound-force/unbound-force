@@ -1411,7 +1411,7 @@ describe("golden output shapes -- write_feedback_triage_artifact (uf.address-fee
     )
 
     // Write→read: the artifact reads back from disk as the rendered envelope
-    // and its payload passes the 1.1.0 zod mirror the sample set pins.
+    // and its payload passes the 1.2.0 zod mirror the sample set pins.
     const written = JSON.parse(await readFile(data.path, "utf8")) as {
       hero: string
       artifact_type: string
@@ -1420,7 +1420,7 @@ describe("golden output shapes -- write_feedback_triage_artifact (uf.address-fee
     }
     expect(written.hero).toBe("cobalt-crush")
     expect(written.artifact_type).toBe("feedback-triage")
-    expect(written.schema_version).toBe("1.1.0")
+    expect(written.schema_version).toBe("1.2.0")
     expect(FeedbackTriagePayloadSchema.safeParse(written.payload).success).toBe(true)
 
     // The cleared progress state reads back through get_progress as absent

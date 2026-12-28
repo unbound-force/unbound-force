@@ -55,7 +55,7 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, Looku
 	for _, t := range triages {
 		k := prKey{t.Repo, t.PR}
 		triaged[k] = true
-		corr := latestDispatch(rows, byPR[k], t)
+		corr := answeredDispatch(rows, byPR[k], t)
 		if corr == "" {
 			skips[SkipTriageNoDispatch]++
 			continue
@@ -132,6 +132,22 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, Looku
 		r.Outcome = Label(r.Triage, r.Issue)
 	}
 	return skips, stats
+}
+
+// answeredDispatch returns the correlation id of the dispatch a
+// triage answers: the one it records, when that dispatch was
+// collected for the same repo and PR, and otherwise the newest
+// dispatch written no later than the triage
+// (openspec/changes/triage-dispatch-link, design D3).
+func answeredDispatch(rows []Row, idx []int, t *triageRecord) string {
+	if t.DispatchID != "" {
+		for _, i := range idx {
+			if rows[i].CorrelationID == t.DispatchID {
+				return t.DispatchID
+			}
+		}
+	}
+	return latestDispatch(rows, idx, t)
 }
 
 // latestDispatch returns the correlation id of the newest dispatch

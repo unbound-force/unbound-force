@@ -25,13 +25,16 @@ author decisions, and execution outcomes.
 | `items` | array | Per-item triage records (thread_id, reviewer, reviewer_role, classification, tier, evidence, recommendation, decision, decision_reasoning, commit_sha, divisor_agents_used, tier2_unavailable, conflict_flag) |
 | `summary` | object | Aggregate statistics (total_items, accepted, modified, rejected, asked, tier1_count, tier2_count, divisor_agents_invoked) |
 
-New producers emit schema 1.1.0 (`v1.1.0.schema.json`); 1.0.0
-(`v1.0.0.schema.json`) stays for historical reads.
+New producers emit schema 1.2.0 (`v1.2.0.schema.json`); 1.1.0
+(`v1.1.0.schema.json`) and 1.0.0 (`v1.0.0.schema.json`) stay for
+historical reads.
 
 ## Optional Fields
 
 | Field | Type | Description |
 |-------|------|-------------|
+| `dispatch_correlation_id` | string (uuid) | `correlation_id` of the review-council dispatch whose review this round answers; absent when unknown (1.2.0) |
+| `head_sha` | string | PR head commit the round triaged, 40 lowercase hex; absent when unknown (1.2.0) |
 | `items[].file` | string or null | File path (null for general PR comments) |
 | `items[].line` | integer or null | Line number (null for general PR comments) |
 | `items[].decision_reasoning` | string or null | Author's reasoning for reject/modify/ask decisions |
@@ -62,7 +65,23 @@ Version 1.0.0 has no such decisions. Artifacts written before 1.1.0
 count them under `rejected`. A reader of historical 1.0.0 artifacts
 tells them apart from a genuine reject by that prefix.
 
+## Dispatch Link
+
+A council dispatch artifact (`schemas/review-dispatch`) names itself
+by `correlation_id` and the head it reviewed by
+`input_context.head_sha`. Version 1.2.0 lets a triage round name the
+dispatch it answers, so a consumer such as the field-outcomes tool
+joins the two by id instead of guessing by time.
+`write_feedback_triage_artifact` records `head_sha` from the head
+`/uf.address-feedback` froze, and `dispatch_correlation_id` from its
+caller or, failing that, from the newest review-council dispatch in
+`.uf/artifacts/dispatch/` for the same PR at that head. When neither
+finds one, the field is left out.
+
 ## Version Compatibility
+
+1.2.0 is a strict superset of 1.1.0: both new fields are optional,
+and a 1.1.0 reader rejects them.
 
 1.1.0 is a strict superset of 1.0.0: every 1.0.0 artifact validates
 under 1.1.0, and the new fields are optional. A reader pinned to the
@@ -81,5 +100,6 @@ gracefully when consuming artifacts from newer minor versions.
 
 | Version | Date | Changes |
 |---------|------|---------|
+| 1.2.0 | 2026-12-28 | Adds the optional `dispatch_correlation_id` and `head_sha` payload fields |
 | 1.1.0 | 2026-11-08 | Adds the `file` and `reply` decisions, `filed_issue_number`, `filed_issue_url`, and the `filed` and `replied` summary counts (#999) |
 | 1.0.0 | 2026-05-13 | Initial release |

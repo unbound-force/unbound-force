@@ -93,7 +93,7 @@ func LoadSchemas(dir string) (*Schemas, error) {
 	if err := load(s.Dispatch, "review-dispatch", "1.0.0"); err != nil {
 		return nil, err
 	}
-	if err := load(s.Triage, "feedback-triage", "1.0.0", "1.1.0"); err != nil {
+	if err := load(s.Triage, "feedback-triage", "1.0.0", "1.1.0", "1.2.0"); err != nil {
 		return nil, err
 	}
 	return s, nil
@@ -237,7 +237,10 @@ type triageRecord struct {
 	Repo    string
 	PR      int
 	Written time.Time
-	Items   []triageItem
+	// DispatchID is the correlation id of the council dispatch the
+	// round answers (feedback-triage 1.2.0); empty when unknown.
+	DispatchID string
+	Items      []triageItem
 }
 
 type triageItem struct {
@@ -262,9 +265,10 @@ func ReadTriage(path string, data []byte, owner string, s *Schemas) (*triageReco
 		return nil, reason
 	}
 	var p struct {
-		PRNumber int          `json:"pr_number"`
-		PRURL    string       `json:"pr_url"`
-		Items    []triageItem `json:"items"`
+		PRNumber   int          `json:"pr_number"`
+		PRURL      string       `json:"pr_url"`
+		DispatchID string       `json:"dispatch_correlation_id"`
+		Items      []triageItem `json:"items"`
 	}
 	if err := json.Unmarshal(e.Payload, &p); err != nil {
 		return nil, SkipSchema
@@ -276,7 +280,10 @@ func ReadTriage(path string, data []byte, owner string, s *Schemas) (*triageReco
 	if !inOwner(m[1], owner) {
 		return nil, SkipOwner
 	}
-	return &triageRecord{Path: path, Repo: m[1], PR: p.PRNumber, Written: e.Timestamp, Items: p.Items}, ""
+	return &triageRecord{
+		Path: path, Repo: m[1], PR: p.PRNumber, Written: e.Timestamp,
+		DispatchID: p.DispatchID, Items: p.Items,
+	}, ""
 }
 
 // filedIssue returns the repo and number of the issue an item filed.

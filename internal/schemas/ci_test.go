@@ -198,6 +198,11 @@ var handAuthoredSchemas = []handAuthoredSchema{
 		schemaFile: filepath.Join("feedback-triage", "v1.1.0.schema.json"),
 		samplesDir: filepath.Join("feedback-triage", "samples", "v1.1.0"),
 	},
+	{
+		typeName:   "feedback-triage-v1.2.0",
+		schemaFile: filepath.Join("feedback-triage", "v1.2.0.schema.json"),
+		samplesDir: filepath.Join("feedback-triage", "samples", "v1.2.0"),
+	},
 }
 
 func handAuthoredPaths(schemasDir string, handAuthored handAuthoredSchema) (string, string) {
@@ -389,6 +394,67 @@ func TestFeedbackTriageSchema_MinorVersionCompatibility(t *testing.T) {
 		for _, required := range doc.Properties.Summary.Required {
 			if required == count {
 				t.Errorf("1.1.0 summary %q must stay optional (minor version)", count)
+			}
+		}
+	}
+}
+
+// TestFeedbackTriageSchema_V120Compatibility verifies the
+// feedback-triage 1.2.0 schema is a strict superset of 1.1.0
+// (triage-dispatch-link, FTA-FR-009): every 1.1.0 and 1.0.0 artifact
+// still validates under 1.2.0, the dispatch_correlation_id and
+// head_sha fields stay optional, and 1.1.0 rejects them.
+func TestFeedbackTriageSchema_V120Compatibility(t *testing.T) {
+	schemasDir := repoSchemasDir()
+	v110 := filepath.Join(schemasDir, "feedback-triage", "v1.1.0.schema.json")
+	v120 := filepath.Join(schemasDir, "feedback-triage", "v1.2.0.schema.json")
+
+	var checked int
+	for _, dir := range []string{
+		filepath.Join(schemasDir, "feedback-triage", "samples"),
+		filepath.Join(schemasDir, "feedback-triage", "samples", "v1.1.0"),
+	} {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatalf("read samples %s: %v", dir, err)
+		}
+		for _, entry := range entries {
+			if entry.IsDir() || strings.HasPrefix(entry.Name(), "invalid-") || filepath.Ext(entry.Name()) != ".json" {
+				continue
+			}
+			checked++
+			if err := schemas.ValidateArtifact(v120, filepath.Join(dir, entry.Name())); err != nil {
+				t.Errorf("sample %s must validate under 1.2.0: %v", filepath.Join(dir, entry.Name()), err)
+			}
+		}
+	}
+	if checked < 2 {
+		t.Fatalf("checked %d earlier positive samples, want at least 2", checked)
+	}
+
+	v120Sample := filepath.Join(schemasDir, "feedback-triage", "samples", "v1.2.0", "sample-feedback-triage.json")
+	if err := schemas.ValidateArtifact(v110, v120Sample); err == nil {
+		t.Error("1.1.0 schema must reject dispatch_correlation_id and head_sha")
+	}
+
+	data, err := os.ReadFile(v120)
+	if err != nil {
+		t.Fatalf("read 1.2.0 schema: %v", err)
+	}
+	var doc struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse 1.2.0 schema: %v", err)
+	}
+	for _, field := range []string{"dispatch_correlation_id", "head_sha"} {
+		if _, ok := doc.Properties[field]; !ok {
+			t.Errorf("1.2.0 payload missing %q", field)
+		}
+		for _, required := range doc.Required {
+			if required == field {
+				t.Errorf("1.2.0 %q must stay optional (minor version)", field)
 			}
 		}
 	}
