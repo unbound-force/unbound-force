@@ -148,21 +148,19 @@ crapload-check: ensure-gaze coverage ## check for CRAP regressions against basel
 
 ##@ CRAP Gate (required on code PRs through CI OK)
 
-# The whole-repo limits CI OK enforces on every code PR (the CRAP Gate
-# job in ci_local.yml) and the push-time Gaze AI Report repeats; keep
-# that job's inputs equal to these. Never raise a limit to make a PR
-# pass: bring the numbers back under it.
+# What CI OK enforces on every code PR (the CRAP Gate job in
+# ci_local.yml, Gaze's reusable gate): the change fails when it adds a
+# function over the thresholds in .gaze.yaml (CRAP or GazeCRAP > 15) or
+# makes a function worse on a metric now over them, compared with the
+# base commit measured with the same test command; then the whole-repo
+# contract coverage must stay at or above the minimum. Keep the minimum
+# equal to that job's min-contract-coverage input. Never raise a
+# threshold or lower the minimum to make a PR pass. The push-time Gaze
+# AI Report keeps its own whole-repo limits on main, for reading.
 GAZE ?= gaze
-CRAP_GATE_MAX_CRAPLOAD := 30
-CRAP_GATE_MAX_GAZE_CRAPLOAD := 12
+CRAP_GATE_BASE ?= origin/main
 CRAP_GATE_MIN_CONTRACT_COVERAGE := 55
 CRAP_GATE_REPORT ?= .gaze/report.json
 
-crap-gate: ## enforce the CRAPload, GazeCRAPload and contract coverage limits on an existing coverage.out (no AI; needs gaze v2)
-	@test -s $(GAZE_COVERPROFILE) || { echo "crap-gate: $(GAZE_COVERPROFILE) is missing or empty; run 'make coverage' first" >&2; exit 2; }
-	@mkdir -p $(dir $(CRAP_GATE_REPORT))
-	$(GAZE) report ./... --format=json --coverprofile=$(GAZE_COVERPROFILE) \
-		--max-crapload=$(CRAP_GATE_MAX_CRAPLOAD) \
-		--max-gaze-crapload=$(CRAP_GATE_MAX_GAZE_CRAPLOAD) \
-		--min-contract-coverage=$(CRAP_GATE_MIN_CONTRACT_COVERAGE) \
-		> $(CRAP_GATE_REPORT)
+crap-gate: ## gate the change against its merge base with CRAP_GATE_BASE (default origin/main) as CI does, from an existing coverage.out (no AI; needs gaze v2.11+ and jq)
+	GAZE=$(GAZE) scripts/crap-gate.sh $(CRAP_GATE_BASE) $(GAZE_COVERPROFILE) $(CRAP_GATE_REPORT) $(CRAP_GATE_MIN_CONTRACT_COVERAGE)

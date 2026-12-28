@@ -4,9 +4,10 @@
 # ========
 # Project-specific checks that cannot be delegated to
 # org-infra reusable workflows: build, test with race
-# detection, coverage ratchet enforcement, the CRAP gate (whole-repo
-# CRAPload, GazeCRAPload and contract coverage limits, no AI), and a
-# push-to-main gaze AI quality report.
+# detection, coverage ratchet enforcement, the CRAP gate on pull
+# requests (Gaze's reusable gate: fails on functions the PR added over
+# the thresholds or made worse past them, plus the whole-repo contract
+# coverage minimum; no AI), and a push-to-main gaze AI quality report.
 
 name: Local CI
 
@@ -176,57 +177,74 @@ jobs:
       - name: Compare the shipped files with the stock files
         run: make check-shipped
 
-  # Enforces the whole-repo CRAPload, GazeCRAPload and contract
-  # coverage limits on every code PR, before merge, from the coverage
-  # build-and-test made. No AI and no secrets, so fork and Dependabot
-  # PRs run it too. The limits live in the Makefile (crap-gate); the
-  # Gaze AI Report below repeats them on push for reading.
-  crap-gate:
-    needs: [changes, build-and-test]
-    if: needs.changes.outputs.code == 'true'
-    name: CRAP Gate
+  # Coverage of the pull request's base commit for the CRAP gate. Runs
+  # alongside build-and-test, with the same test command, so the gate
+  # compares like with like. Pull requests only: pushes have no base.
+  base-coverage:
+    needs: [changes]
+    if: github.event_name == 'pull_request' && needs.changes.outputs.code == 'true'
+    name: Base Coverage
     runs-on: ubuntu-latest
     env:
-      # Same gaze release the Gaze AI Report's reusable workflow installs
-      # (its gaze-version default at the pinned v2.9.0), so both score alike.
-      GAZE_VERSION: v2.9.0
+      GOTOOLCHAIN: auto
     steps:
-      - name: Checkout Code
+      - name: Checkout the base commit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
 
       - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
         with:
-          # Not go-version-file: gaze v2.9.0 requires go >= 1.27.5 while
-          # go.mod pins 1.25.0, and setup-go exports GOTOOLCHAIN=local,
-          # which both blocks Go's toolchain download and overrides any
-          # job-level GOTOOLCHAIN. Same go-version default the Gaze AI
-          # Report's reusable workflow installs gaze with.
-          go-version: '1.27'
+          go-version-file: 'go.mod'
 
-      - name: Download coverage
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        with:
-          name: coverage-out
-          path: .
+      # Keep equal to build-and-test's Test step (a test checks it).
+      - name: Test
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
 
-      - name: Install gaze
+      # The gate scores the base with a bare `gaze crap`, which compares
+      # with a committed .gaze/baseline.json when one is there and stops
+      # on that file's old absolute paths. The gate extracts this
+      # artifact into its base worktree, so an empty copy here replaces
+      # the committed one and the base is scored on its own (gaze skips
+      # an empty baseline). `make crap-gate` does the same.
+      - name: Blank the committed CRAP baseline
         run: |
-          go install github.com/unbound-force/gaze/v2/cmd/gaze@"$GAZE_VERSION"
-          gaze --version
+          mkdir -p .gaze
+          : > .gaze/baseline.json
 
-      - name: Enforce the CRAP limits
-        run: make crap-gate
-
-      - name: Upload gaze report
-        if: always()
+      - name: Upload base coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: crap-gate-report
-          path: .gaze/report.json
-          if-no-files-found: ignore
+          name: base-coverage-out
+          path: |
+            coverage.out
+            .gaze/baseline.json
+          include-hidden-files: true
+          if-no-files-found: error
+
+  # Gaze's reusable gate on every code PR, before merge: it scores the
+  # PR and its base commit and fails only on functions the PR added over
+  # the thresholds in .gaze.yaml or made worse past them, then checks
+  # the whole-repo contract coverage minimum. No AI and no secrets, so
+  # fork and Dependabot PRs run it too. It fails closed when either
+  # coverage artifact is missing, so it runs even when a coverage job
+  # failed (!cancelled()); CI OK fails on any result but success on a
+  # code PR. `make crap-gate` runs the same checks locally.
+  crap-gate:
+    needs: [changes, build-and-test, base-coverage]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && needs.changes.outputs.code == 'true' }}
+    name: CRAP Gate
+    permissions:
+      contents: read
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea  # v2.11.0
+    with:
+      coverage-artifact: coverage-out
+      base-coverage-artifact: base-coverage-out
+      gaze-version: v2.11.0
+      # Keep equal to CRAP_GATE_MIN_CONTRACT_COVERAGE in the Makefile.
+      min-contract-coverage: 55
 
   gaze-ai-report:
     name: Gaze AI Report
@@ -234,10 +252,11 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@8afafe17c5257ffe1e8a488d12881b4cd67ed4f9  # v2.10.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea  # v2.11.0
     with:
       coverage-artifact: coverage-out
-      # Keep equal to the CRAP_GATE_* limits in the Makefile.
+      # Whole-repo limits on main, for reading; pull requests are gated
+      # on what they change by the CRAP Gate job above.
       max-crapload: 30
       max-gaze-crapload: 12
       min-contract-coverage: 55
@@ -247,14 +266,16 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-and-test, crap-gate, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
+    needs: [changes, build-and-test, base-coverage, crap-gate, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
     runs-on: ubuntu-latest
     steps:
       - name: Verify detection passed and the gated jobs it chose ran
         env:
+          EVENT: ${{ github.event_name }}
           SCOPE: ${{ needs.changes.result }}
           CODE: ${{ needs.changes.outputs.code }}
           BUILD_AND_TEST: ${{ needs.build-and-test.result }}
+          BASE_COVERAGE: ${{ needs.base-coverage.result }}
           CRAP_GATE: ${{ needs.crap-gate.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
           COUNCIL_REVIEW_ACTION_TESTS: ${{ needs.council-review-action-tests.result }}
@@ -270,10 +291,22 @@ jobs:
             false) want=skipped ;;
             *) echo "::error::unexpected scope code '$CODE'"; exit 1 ;;
           esac
-          for pair in "build-and-test=$BUILD_AND_TEST" "crap-gate=$CRAP_GATE" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
-            if [ "${pair#*=}" != "$want" ]; then
-              echo "::error::${pair%%=*} is ${pair#*=}, expected $want (code=$CODE)"
+          # The CRAP gate and its base coverage run on code PRs only; their
+          # skip is intended on a push and on a chore PR, nowhere else.
+          want_pr=skipped
+          if [ "$EVENT" = pull_request ] && [ "$CODE" = true ]; then
+            want_pr=success
+          fi
+          for pair in "build-and-test=$BUILD_AND_TEST" "base-coverage=$BASE_COVERAGE:$want_pr" "crap-gate=$CRAP_GATE:$want_pr" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
+            name="${pair%%=*}"
+            got="${pair#*=}"
+            expect="$want"
+            case "$got" in
+              *:*) expect="${got#*:}"; got="${got%%:*}" ;;
+            esac
+            if [ "$got" != "$expect" ]; then
+              echo "::error::$name is $got, expected $expect (event=$EVENT, code=$CODE)"
               exit 1
             fi
           done
-          echo "CI OK passed (code=$CODE)."
+          echo "CI OK passed (event=$EVENT, code=$CODE)."
