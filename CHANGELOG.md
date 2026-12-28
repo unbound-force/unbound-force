@@ -6,6 +6,25 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- finding-action-verdict: every council finding now says whether
+  acting on it is worth the cost: `action` (`act-now`, `defer` or
+  `dont-act`), a one-line `value_reason` and an `effort` (`S`, `M`
+  or `L`), defined in the new `.opencode/uf/packs/action.md`.
+  `submit_review_findings` requires them and enforces severity
+  floors (CRITICAL is `act-now`, HIGH is never `dont-act`); the
+  merge verdict still uses severity alone. Dispatch artifacts are
+  written as review-dispatch 1.1.0, which adds the fields as
+  optional; 1.0.0 stays for historical reads. Merged duplicates
+  keep the most urgent action and largest effort. `/uf.review-pr`
+  renders an `Action` bullet after Change and Check and records the
+  fields in `--result`. `/uf.address-feedback` files MEDIUM and LOW
+  findings marked `act-now` or `defer` and replies to `dont-act`
+  ones with their reason; findings with no verdict keep the old
+  rule. Filed issues end with a hidden `uf-finding` JSON marker
+  built by the tool, and get the label in `feedback.issue_label`
+  (`.uf/config.yaml`) when set. field-outcomes reads 1.1.0 and
+  reports outcomes by action and per-reviewer calibration. (Spec:
+  openspec/changes/finding-action-verdict)
 - field-outcomes-evidence: `field-outcomes collect -evidence`
   records, beside each council finding's outcome, whether the
   finding was posted (`inline`, `summary` or `no`, counting only

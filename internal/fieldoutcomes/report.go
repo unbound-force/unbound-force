@@ -71,6 +71,7 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 	writeGroup(&b, "By reviewer", "Reviewer", rows, reviewerKeys)
 	writeGroup(&b, "By severity", "Severity", council, func(r Row) []string { return []string{r.Severity} })
 	writeGroup(&b, "By model", "Model", council, modelKeys)
+	writeActionCalibration(&b, council)
 	writeEvidence(&b, council)
 
 	writeLeftOut(&b, skips)
@@ -295,4 +296,95 @@ func writeLookupFailures(b *strings.Builder, rows []Row) {
 		fmt.Fprintf(b, "| %s | %d |\n", strings.ReplaceAll(strings.Join(strings.Fields(k), " "), "|", "\\|"), reasons[k])
 	}
 	b.WriteString("\n")
+}
+
+// noVerdict is the "By action" key of findings without an action
+// verdict (review-dispatch 1.0.0, or a reviewer that gave none).
+const noVerdict = "(no verdict)"
+
+// actions are the action verdicts, most urgent first.
+var actions = []string{"act-now", "defer", "dont-act"}
+
+// actionKeys is a row's group key in the "By action" table.
+func actionKeys(r Row) []string {
+	if r.Action == "" {
+		return []string{noVerdict}
+	}
+	return []string{r.Action}
+}
+
+// writeActionCalibration writes the "By action" table, the count of
+// dont-act findings later fixed, and the per-reviewer table of
+// acted-on rates by action (finding-action-verdict D9, CFO-FR-002).
+// A reviewer's verdicts are useful when its act-now rate is clearly
+// above its dont-act rate.
+func writeActionCalibration(b *strings.Builder, council []Row) {
+	writeGroup(b, "By action", "Action", council, actionKeys)
+	fixed := 0
+	for _, r := range council {
+		if r.Action == "dont-act" && (r.Outcome == FixedInPR || r.Outcome == FixedLater) {
+			fixed++
+		}
+	}
+	fmt.Fprintf(b, "`dont-act` findings fixed anyway (in the PR or later): %d.\n\n", fixed)
+	writeReviewerCalibration(b, council)
+}
+
+// writeReviewerCalibration writes, per reviewer with any verdict, the
+// acted-on rate of its triaged findings for each action.
+func writeReviewerCalibration(b *strings.Builder, council []Row) {
+	byReviewer := map[string]map[string]tally{}
+	for _, r := range council {
+		if r.Action == "" {
+			continue
+		}
+		for _, name := range uniqueAgents(r) {
+			if byReviewer[name] == nil {
+				byReviewer[name] = map[string]tally{}
+			}
+			if byReviewer[name][r.Action] == nil {
+				byReviewer[name][r.Action] = tally{}
+			}
+			byReviewer[name][r.Action][r.Outcome]++
+		}
+	}
+	b.WriteString("## Action calibration by reviewer\n\n")
+	if len(byReviewer) == 0 {
+		b.WriteString("No findings carry an action verdict yet.\n\n")
+		return
+	}
+	b.WriteString("Acted on, of triaged findings, by the reviewer's action.\n\n" +
+		"| Reviewer | `act-now` | `defer` | `dont-act` |\n|---|---|---|---|\n")
+	names := make([]string, 0, len(byReviewer))
+	for n := range byReviewer {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	for _, n := range names {
+		fmt.Fprintf(b, "| %s |", n)
+		for _, a := range actions {
+			t := byReviewer[n][a]
+			fmt.Fprintf(b, " %s |", rate(t.actedOn(), t.triaged()))
+		}
+		b.WriteString("\n")
+	}
+	b.WriteString("\n")
+}
+
+// uniqueAgents is a row's distinct reviewer agents, an empty name
+// shown as unknown.
+func uniqueAgents(r Row) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, rv := range r.Reviewers {
+		name := rv.Agent
+		if name == "" {
+			name = "(unknown)"
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
 }

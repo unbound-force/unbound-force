@@ -447,6 +447,114 @@ describe("consolidate_dispatch", () => {
     expect(payload.verdict).toBe("REQUEST CHANGES")
   })
 
+  // finding-action-verdict D5 (FAV-FR-005): merged duplicates keep the
+  // most urgent action with its reason, and the largest effort.
+  it("merges duplicate verdicts to the most urgent action and largest effort", async () => {
+    await setupDispatchSession([
+      runFixture({
+        agent: "divisor-guard",
+        findings: [
+          {
+            severity: "MEDIUM", category: "security", description: "Deferred", root_cause: "Missing validation",
+            file: "src/handler.ts", line: 10, action: "defer", value_reason: "Guard reason", effort: "S",
+          },
+        ],
+      }),
+      runFixture({
+        agent: "divisor-adversary",
+        findings: [
+          {
+            severity: "MEDIUM", category: "security", description: "Urgent", root_cause: "Missing validation",
+            file: "src/handler.ts", line: 10, action: "act-now", value_reason: "Adversary reason", effort: "M",
+          },
+        ],
+      }),
+    ])
+
+    const tool = createConsolidateDispatchTool(createFinalizationDependencies(tmpdir()))
+    const payload = JSON.parse((await tool.execute({}, noopContext())).output)
+
+    expect(payload.findings).toHaveLength(1)
+    expect(payload.findings[0]).toMatchObject({ action: "act-now", value_reason: "Adversary reason", effort: "M" })
+  })
+
+  it("keeps the largest effort when the more severe duplicate's action wins", async () => {
+    await setupDispatchSession([
+      runFixture({
+        agent: "divisor-guard",
+        findings: [
+          {
+            severity: "LOW", category: "style", description: "Low", root_cause: "Same cause",
+            file: "a.ts", line: 1, action: "dont-act", value_reason: "Low reason", effort: "L",
+          },
+        ],
+      }),
+      runFixture({
+        agent: "divisor-adversary",
+        findings: [
+          {
+            severity: "HIGH", category: "style", description: "High", root_cause: "Same cause",
+            file: "a.ts", line: 1, action: "defer", value_reason: "High reason", effort: "S",
+          },
+        ],
+      }),
+    ])
+
+    const tool = createConsolidateDispatchTool(createFinalizationDependencies(tmpdir()))
+    const payload = JSON.parse((await tool.execute({}, noopContext())).output)
+
+    expect(payload.findings[0]).toMatchObject({ severity: "HIGH", action: "defer", value_reason: "High reason", effort: "L" })
+  })
+
+  it("drops a borrowed verdict that would break the kept severity's floor", async () => {
+    await setupDispatchSession([
+      runFixture({
+        agent: "divisor-guard",
+        findings: [
+          {
+            severity: "LOW", category: "style", description: "Low", root_cause: "Mixed versions",
+            file: "a.ts", line: 1, action: "dont-act", value_reason: "Low reason", effort: "S",
+          },
+        ],
+      }),
+      runFixture({
+        agent: "divisor-adversary",
+        findings: [
+          // A verdict-less (pre-1.1.0 shape) finding of higher severity.
+          { severity: "HIGH", category: "style", description: "High", root_cause: "Mixed versions", file: "a.ts", line: 1 },
+        ],
+      }),
+    ])
+
+    const tool = createConsolidateDispatchTool(createFinalizationDependencies(tmpdir()))
+    const payload = JSON.parse((await tool.execute({}, noopContext())).output)
+
+    expect(payload.findings[0].severity).toBe("HIGH")
+    expect(payload.findings[0].action).toBeUndefined()
+    expect(payload.findings[0].value_reason).toBeUndefined()
+    expect(payload.findings[0].effort).toBe("S")
+  })
+
+  // finding-action-verdict FAV-FR-006: the merge verdict is severity-only.
+  it("gives a dont-act LOW finding the same verdict as any LOW finding", async () => {
+    await setupDispatchSession([
+      runFixture({
+        agent: "divisor-guard",
+        findings: [
+          {
+            severity: "LOW", category: "style", description: "Nit", root_cause: "Naming",
+            file: "a.ts", line: 1, action: "dont-act", value_reason: "Test-only helper", effort: "S",
+          },
+        ],
+      }),
+    ])
+
+    const tool = createConsolidateDispatchTool(createFinalizationDependencies(tmpdir()))
+    const payload = JSON.parse((await tool.execute({}, noopContext())).output)
+
+    expect(payload.verdict).toBe("APPROVE WITH ADVISORIES")
+  })
+
   it("counts run statuses correctly", async () => {
     const correlationId = await setupDispatchSession([
       runFixture({ agent: "divisor-guard", status: "success" }),

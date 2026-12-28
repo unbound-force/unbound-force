@@ -199,6 +199,11 @@ var handAuthoredSchemas = []handAuthoredSchema{
 		samplesDir: filepath.Join("feedback-triage", "samples", "v1.1.0"),
 	},
 	{
+		typeName:   "review-dispatch-v1.1.0",
+		schemaFile: filepath.Join("review-dispatch", "v1.1.0.schema.json"),
+		samplesDir: filepath.Join("review-dispatch", "samples", "v1.1.0"),
+	},
+	{
 		typeName:   "feedback-triage-v1.2.0",
 		schemaFile: filepath.Join("feedback-triage", "v1.2.0.schema.json"),
 		samplesDir: filepath.Join("feedback-triage", "samples", "v1.2.0"),
@@ -638,4 +643,65 @@ func TestReviewMatrixSchema_ModelPatternMatchesModelMatrix(t *testing.T) {
 // isSchemaFile returns true if the path ends with .schema.json.
 func isSchemaFile(path string) bool {
 	return strings.HasSuffix(path, ".schema.json")
+}
+
+// TestReviewDispatchSchema_V110Compatibility verifies the
+// review-dispatch 1.1.0 schema is a strict superset of 1.0.0
+// (finding-action-verdict, FAV-FR-004): every 1.0.0 artifact still
+// validates under 1.1.0, the action, value_reason and effort fields
+// stay optional, and 1.0.0 rejects them.
+func TestReviewDispatchSchema_V110Compatibility(t *testing.T) {
+	schemasDir := repoSchemasDir()
+	v100 := filepath.Join(schemasDir, "review-dispatch", "v1.0.0.schema.json")
+	v110 := filepath.Join(schemasDir, "review-dispatch", "v1.1.0.schema.json")
+
+	dir := filepath.Join(schemasDir, "review-dispatch", "samples")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read 1.0.0 samples: %v", err)
+	}
+	var checked int
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), "invalid-") || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		checked++
+		if err := schemas.ValidateArtifact(v110, filepath.Join(dir, entry.Name())); err != nil {
+			t.Errorf("1.0.0 sample %s must validate under 1.1.0: %v", entry.Name(), err)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no 1.0.0 positive samples found")
+	}
+
+	v110Sample := filepath.Join(dir, "v1.1.0", "sample-review-dispatch.json")
+	if err := schemas.ValidateArtifact(v100, v110Sample); err == nil {
+		t.Error("1.0.0 schema must reject the 1.1.0 verdict fields")
+	}
+
+	data, err := os.ReadFile(v110)
+	if err != nil {
+		t.Fatalf("read 1.1.0 schema: %v", err)
+	}
+	var doc struct {
+		Defs map[string]struct {
+			Required   []string                   `json:"required"`
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse 1.1.0 schema: %v", err)
+	}
+	for _, def := range []string{"runFinding", "consolidatedFinding"} {
+		for _, field := range []string{"action", "value_reason", "effort"} {
+			if _, ok := doc.Defs[def].Properties[field]; !ok {
+				t.Errorf("1.1.0 %s missing %q", def, field)
+			}
+			for _, required := range doc.Defs[def].Required {
+				if required == field {
+					t.Errorf("1.1.0 %s %q must stay optional (minor version)", def, field)
+				}
+			}
+		}
+	}
 }

@@ -90,7 +90,7 @@ func LoadSchemas(dir string) (*Schemas, error) {
 		}
 		return nil
 	}
-	if err := load(s.Dispatch, "review-dispatch", "1.0.0"); err != nil {
+	if err := load(s.Dispatch, "review-dispatch", "1.0.0", "1.1.0"); err != nil {
 		return nil, err
 	}
 	if err := load(s.Triage, "feedback-triage", "1.0.0", "1.1.0", "1.2.0"); err != nil {
@@ -161,6 +161,10 @@ type dispatchPayload struct {
 		File        string   `json:"file"`
 		Line        int      `json:"line"`
 		RunIDs      []string `json:"run_ids"`
+		// Action and Effort are the finding's verdict (review-dispatch
+		// 1.1.0, finding-action-verdict); empty in 1.0.0 artifacts.
+		Action string `json:"action"`
+		Effort string `json:"effort"`
 	} `json:"findings"`
 }
 
@@ -215,6 +219,8 @@ func ReadDispatch(path string, data []byte, repo, owner string, s *Schemas) ([]R
 			File:          f.File,
 			Line:          f.Line,
 			Description:   f.Description,
+			Action:        f.Action,
+			Effort:        f.Effort,
 			Dispatch:      path,
 		}
 		for _, id := range f.RunIDs {

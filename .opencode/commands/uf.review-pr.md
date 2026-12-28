@@ -1437,12 +1437,15 @@ it as a current finding with its `id` and severity when it is still
 OPEN: a prior id leaves the review only when it is RESOLVED, never
 because the council did not repeat it. For each finding,
 write a one-line `title` (the problem), `change` (the change
-wanted), and `check` (how to verify the fix). Then call
-`render_review_findings` with
-`{findings: [{id?, severity, file, line, title, change, check}],
-prior_ids: <the ids in PRIOR_FINDINGS>, finding_id_floor:
-FINDING_ID_FLOOR}` (`file` and `line` are null for a finding with
-no location; a finding with no recognized severity is HIGH). The
+wanted), and `check` (how to verify the fix). Copy a council
+finding's `action`, `value_reason` and `effort` unchanged when it
+has them (all three or none; a carried-over prior finding has
+none). Then call `render_review_findings` with
+`{findings: [{id?, severity, file, line, title, change, check,
+action?, value_reason?, effort?}], prior_ids: <the ids in
+PRIOR_FINDINGS>, finding_id_floor: FINDING_ID_FLOOR}` (`file` and
+`line` are null for a finding with no location; a finding with no
+recognized severity is HIGH). The
 tool assigns new ids, orders the findings, renders the numbered
 body entries, and lists the prior ids no current finding carries
 as `resolved`; do not restate, recompute, or override its ids or

@@ -894,7 +894,7 @@ func TestCommandContracts_FeedbackReplyTools(t *testing.T) {
 		{name: "checkpoint and clear", all: []string{"it records the `reply-comments` checkpoint.", "cleared by `write_feedback_triage_artifact` after the artifact is written"}},
 		{name: "schema 1.2.0", all: []string{"uses schema 1.2.0", "`schemas/feedback-triage/v1.2.0.schema.json`"}},
 		{name: "frozen head for the dispatch link", all: []string{"`head_sha`: the frozen section 1.2 `head_sha`, unchanged"}},
-		{name: "issue filing tool", all: []string{"`file_feedback_issue`, which takes `pr_number`, `comment_kind`, `comment_id`, `title`, and `body`"}},
+		{name: "issue filing tool", all: []string{"`file_feedback_issue`, which takes `pr_number`, `comment_kind`, `comment_id`, `title`, `body`, and an optional `finding`", "`issue: {title, body, finding?}`"}},
 	})
 
 	// The Section 4.7 mechanics that write_feedback_triage_artifact
