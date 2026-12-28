@@ -44,6 +44,9 @@ today.
 - The report adds a section for untriaged and unmatched findings
   split by evidence, labelled as inferred. Acted-on and declined
   rates keep their current definitions.
+- The accounts the council posts from are a repeatable
+  `-council-login` flag, so other people's reviews of the same
+  commit do not count as the council's. None are built in.
 - GitHub calls are REST only and cached on disk, so a nightly run
   fetches only PRs and heads it has not seen.
 
@@ -65,8 +68,8 @@ today.
   to posted comments and summary reviews, classifying replies,
   reading compare hunks; pure, with injected lookups.
 - `internal/fieldoutcomes/report.go`: the evidence sections.
-- `cmd/field-outcomes/`: `-evidence` and `-evidence-cache` flags
-  and the REST lookups through `gh api`.
+- `cmd/field-outcomes/`: `-evidence`, `-evidence-cache` and
+  `-council-login` flags and the REST lookups through `gh api`.
 - Dataset rows gain an optional `evidence` object; datasets
   without it still merge and report.
 - Read-only on GitHub. About 4 REST calls per PR and 1 per
