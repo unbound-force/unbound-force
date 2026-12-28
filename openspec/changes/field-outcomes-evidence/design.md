@@ -121,7 +121,16 @@ Only the first reply to the root is read, and only its opening:
 (2) `#N` or a cross-repo `owner/repo#N`.
 
 An `addressed` commit is checked against the PR's commits
-(`pulls/{n}/commits`) and recorded as `commit_in_pr`. A `filed`
+(`pulls/{n}/commits`) and recorded as `commit_in_pr`. A rebase
+after the reply rewrites the SHA it names: on the first live run,
+96 of 206 addressed replies named a commit the PR no longer had,
+42 of them on one rebased PR. So when the SHA is not among the
+PR's commits, the tool looks the commit up (`commits/{sha}`, one
+REST call, cached for good) and counts it in the PR when a PR
+commit has the same message, recording that commit as
+`rewritten_as`. A commit squashed or reworded by the rebase still
+reads as outside the PR. A closed PR cached before messages were
+kept is fetched again once. A `filed`
 issue goes through the existing `IssueLookup` and its cache, so a
 reply-filed issue costs no more than a triage-filed one. Free-form
 replies stay `other`; this change does not try to read them.

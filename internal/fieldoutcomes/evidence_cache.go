@@ -15,8 +15,9 @@ import (
 // CachedSource answers from JSON files under Dir before asking Next
 // (openspec/changes/field-outcomes-evidence, design D6). A merged or
 // closed PR's answer is kept for good; an open PR is asked again on
-// every run, since its comments and head still move. A compare of two
-// commits never changes and is always kept.
+// every run, since its comments and head still move, and so is one
+// cached before commit messages were kept. A compare of two commits,
+// and a commit, never change and are always kept.
 type CachedSource struct {
 	Dir  string
 	Next EvidenceSource
@@ -47,7 +48,7 @@ func (c CachedSource) PR(repo string, number int) (PRData, error) {
 	var pr PRData
 	if ok, err := readCache(path, &pr); err != nil {
 		return PRData{}, err
-	} else if ok && !strings.EqualFold(pr.Info.State, "open") {
+	} else if ok && !strings.EqualFold(pr.Info.State, "open") && (len(pr.Commits) == 0 || pr.Messages != nil) {
 		return pr, nil
 	}
 	pr, err = c.Next.PR(repo, number)
@@ -76,6 +77,27 @@ func (c CachedSource) Compare(repo, base, head string) (Compare, error) {
 		return Compare{}, err
 	}
 	return cmp, writeCache(path, cmp)
+}
+
+// Commit implements EvidenceSource.
+func (c CachedSource) Commit(repo, sha string) (Commit, error) {
+	dir, err := c.repoDir("commit", repo)
+	if err != nil {
+		return Commit{}, err
+	}
+	if !safeSHA.MatchString(sha) {
+		return Commit{}, fmt.Errorf("bad commit %q", sha)
+	}
+	path := filepath.Join(dir, sha+".json")
+	var cm Commit
+	if ok, err := readCache(path, &cm); err != nil || ok {
+		return cm, err
+	}
+	cm, err = c.Next.Commit(repo, sha)
+	if err != nil {
+		return Commit{}, err
+	}
+	return cm, writeCache(path, cm)
 }
 
 // readCache decodes path into v, reporting whether it existed.

@@ -31,3 +31,10 @@
 - [x] 4.1 Fixture REST answers under `testdata/evidence/`; tests
   for every scenario in the spec; coverage gate
 - [x] 4.2 CHANGELOG and AGENTS.md (Field outcomes bullet)
+
+## 5. Rebased PRs
+
+- [x] 5.1 Match an addressed reply's commit to a PR commit with
+  the same message when a rebase rewrote its SHA; cache the
+  commit lookup; refetch closed PRs cached without messages
+  (design D3)

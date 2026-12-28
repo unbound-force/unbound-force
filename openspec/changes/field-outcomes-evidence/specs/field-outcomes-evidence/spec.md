@@ -117,8 +117,9 @@ For a posted finding the tool MUST classify the first reply to
 its comment as `addressed`, `filed`, `acknowledged`, `declined`
 or `other` from the reply's opening (design D3). For `addressed`
 it MUST record the named commit and whether that commit is one of
-the PR's commits. For `filed` it MUST record the issue and look
-up its state through the existing issue lookup.
+the PR's commits, by SHA or, when a rebase rewrote it, by a PR
+commit with the same message. For `filed` it MUST record the
+issue and look up its state through the existing issue lookup.
 
 #### Scenario: Addressed with a commit outside the PR
 
@@ -126,6 +127,15 @@ up its state through the existing issue lookup.
   commits do not include `deadbee`
 - **WHEN** the tool classifies it
 - **THEN** the form is `addressed` with `commit_in_pr: false`
+
+#### Scenario: Addressed with a commit a rebase rewrote
+
+- **GIVEN** a reply "Addressed in `e95ab7e`: ..." and a PR whose
+  commits do not include `e95ab7e` but include `de9d025` with the
+  same message
+- **WHEN** the tool classifies it
+- **THEN** the form is `addressed` with `commit_in_pr: true` and
+  `rewritten_as` naming `de9d025`
 
 #### Scenario: Free-form answer
 
