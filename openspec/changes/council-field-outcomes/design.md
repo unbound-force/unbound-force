@@ -188,6 +188,12 @@ dispatch is on no machine collected.
   its file and line, its classification as category, and the
   triage time in `dispatched`. It has no correlation id, head SHA,
   severity or description.
+- **Bot spellings.** Triage records name one GitHub App both with
+  and without its `[bot]` suffix (`fullsend-ai-review` and
+  `fullsend-ai-review[bot]`). A bare reviewer name is given the
+  suffix when another triage-only row spells it so; a bare name
+  never seen with the suffix stays as written. `triage.reviewer`
+  keeps the record's own spelling.
 - **Labels.** The row is labelled from its item with the D3 rules,
   including the filed-issue lookup and D8; it is never `untriaged`
   or `unmatched`.

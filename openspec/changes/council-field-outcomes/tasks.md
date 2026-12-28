@@ -55,6 +55,8 @@
   issue), the report split, and `Collect` end to end
 - [x] 4a.4 Run on the telemetry store's views: 315 triage-only
   comments on 29 PRs reported under their reviewers
+- [x] 4a.5 A reviewer named with and without `[bot]` is reported
+  under the `[bot]` name
 
 ## 5. Verify
 

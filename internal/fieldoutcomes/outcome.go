@@ -73,10 +73,38 @@ func triageOf(t *triageRecord, it triageItem) *Triage {
 	return tr
 }
 
+// botSuffix ends the login of a GitHub App account.
+const botSuffix = "[bot]"
+
+// mergeBotSpellings gives the triage-only rows at idx one name per
+// GitHub App: triage records name an App reviewer both with and
+// without its "[bot]" suffix, so a bare name is given the suffix
+// when another triage-only row spells it so. A bare name never
+// spelled with the suffix is left as it is. Triage.Reviewer keeps
+// the spelling the triage record used.
+func mergeBotSpellings(rows []Row, idx map[string]int) {
+	bots := map[string]bool{}
+	for _, i := range idx {
+		for _, rv := range rows[i].Reviewers {
+			if strings.HasSuffix(rv.Agent, botSuffix) {
+				bots[rv.Agent] = true
+			}
+		}
+	}
+	for _, i := range idx {
+		for j, rv := range rows[i].Reviewers {
+			if rv.Agent != "" && bots[rv.Agent+botSuffix] {
+				rows[i].Reviewers[j].Agent = rv.Agent + botSuffix
+			}
+		}
+	}
+}
+
 // Join matches triage items to findings and labels every row. A
 // triage with no council dispatch at or before it for its PR adds a
 // triage-only row per item instead (design D9); a later round's
-// item replaces an earlier one of the same thread. It looks up each
+// item replaces an earlier one of the same thread, and a reviewer
+// named both with and without "[bot]" gets the "[bot]" name. It looks up each
 // filed issue once through lookup. A failed lookup labels that
 // issue's rows LookupFailed instead of stopping, and after a
 // rate-limit failure no further lookups are made. Rows keep their
@@ -120,6 +148,7 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) ([]Row, Looku
 			rows[row].Issue = nil
 		}
 	}
+	mergeBotSpellings(rows, triageOnly)
 	type answer struct {
 		iss Issue
 		err string
