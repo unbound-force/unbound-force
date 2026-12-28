@@ -1463,6 +1463,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- gaze-pr-gate: the `CRAP Gate` on code PRs now judges what the PR
+  changed instead of whole-repo totals. It calls Gaze v2.11.0's
+  `reusable_gaze_gate.yml`, which scores the PR and its base commit
+  (a new `Base Coverage` job runs the same test command at the base
+  in parallel with `Build and Test`) and fails on a function the PR
+  added over CRAP or GazeCRAP 15 (`.gaze.yaml`) or made worse past
+  it; contract coverage must stay at 55%. `CI OK` fails when the
+  gate or its base coverage is anything but successful on a code PR,
+  or anything but skipped on a push or chore PR. `make crap-gate`
+  runs the same comparison against its merge base with
+  `CRAP_GATE_BASE` (default `origin/main`). The push-time Gaze AI
+  Report moves to v2.11.0 and keeps its whole-repo limits. (#1834)
 - crap-gate-on-prs: the CRAPload (30), GazeCRAPload (12) and
   contract coverage (55%) limits now block code PRs instead of
   only failing after merge. A new `CRAP Gate` job in
