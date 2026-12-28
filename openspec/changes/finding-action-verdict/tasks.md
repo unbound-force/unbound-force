@@ -48,4 +48,4 @@
 - [x] 5.1 CHANGELOG entry; AGENTS.md field-outcomes bullet
 - [x] 5.2 `make check` and `make eval-scenarios` pass;
   `severity.md`, coverage thresholds and CI flags unchanged
-- [ ] 5.3 File the documentation issue for the user-facing change
+- [x] 5.3 File the documentation issue for the user-facing change (#1839)
