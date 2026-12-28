@@ -15,8 +15,9 @@
   reviews and compare, with rate-limit detection (design D6)
 - [ ] 2.2 On-disk cache keyed by repo, PR and heads; reuse closed
   PRs' answers (design D6)
-- [ ] 2.3 `collect -evidence` and `-evidence-cache` flags; no
-  calls without `-evidence`
+- [ ] 2.3 `collect -evidence`, `-evidence-cache` and repeatable
+  `-council-login` flags; no calls without `-evidence` (design
+  D6, D7)
 
 ## 3. Report
 

@@ -77,21 +77,20 @@ the finding's when it has the same path, its `line` or
 `lineWindow`), and its first 80 characters name the finding's
 severity. When several fit, take the one whose body contains the
 first 30 characters of the description, then the nearest line.
-Each comment is used once per dispatch. No account name is built
-in: the council's posting account differs between fleets.
+Each comment is used once per dispatch. Only comments by a
+council account count (D7).
 
 **Summary.** A finding with no fitting root is `posted: summary`
 when its dispatch was posted as a review: fetch the PR's reviews
 once (`pulls/{n}/reviews`), and take a review with a non-empty
-body whose `commit_id` is the finding's reviewed head and which
-was submitted no earlier than the dispatch and within 3 hours of
-it (the backfill's longest run). The row records the review's id.
-The review's prose is not read: a summary that names a finding
-only in passing, or groups several, still showed the PR's author
-the whole review, and the operator decided (2026-12-28) that this
-counts as posted. The author is not excluded, because on an
-author's own PR the council posts its verdict as a comment from
-the author's account (GitHub refuses self-approval).
+body, posted by a council account (D7), whose `commit_id` is the
+finding's reviewed head and which was submitted no earlier than
+the dispatch and within 3 hours of it (the backfill's longest
+run). When several fit, take the earliest. The row records the
+review's id. The review's prose is not read: a summary that
+names a finding only in passing, or groups several, still showed
+the PR's author the whole review, and the operator decided
+(2026-12-28) that this counts as posted.
 
 **Not posted.** A finding with neither is `posted: no`: its
 dispatch never reached GitHub, for example a local council run or
@@ -182,6 +181,35 @@ outcomes` stops issue lookups, and the affected rows are
 Cold-cache cost for the 2026-12-27 store: about 2,000 PR calls
 and 750 compares. Later nightly runs fetch only new and open PRs.
 
+### D7: Council accounts are configured
+
+Other people review the same PRs, often with their own AI
+reviewers, so a review or comment from any account on the
+reviewed head can be someone else's. `collect` takes a repeatable
+`-council-login LOGIN` flag naming the accounts the council posts
+from; only their inline comments and reviews count for `posted`.
+Nothing is built in: the repo is public and every fleet's
+accounts differ.
+
+- **The operator's own account.** On an author's own PR the
+  council posts its verdict as a comment from the author's
+  account, because GitHub refuses self-approval (one of the six
+  sampled reviews). An operator whose council does that lists
+  their own login too. Their hand reviews of the same head within
+  the window then also count; that is their own activity, and
+  rarer than other people's.
+- **No login given.** Any account counts, as a fallback for a
+  first look at a new fleet. The report says so in the evidence
+  section's heading ("council accounts: not set, any account
+  counted"), so a reader knows `summary` may include others'
+  reviews.
+- **Replies are not filtered.** A reply's form is read whoever
+  wrote it, because the person answering is usually the PR's
+  author; a reply from someone else in a fixed form is rare and
+  harmless, and free-form replies are `other` regardless.
+- The logins used are written into the report's evidence section,
+  so a dataset can be read with the setting that produced it.
+
 ## Risks / Trade-offs
 
 - **Touched is not fixed.** A refactor near the line, or a fix
@@ -202,10 +230,13 @@ and 750 compares. Later nightly runs fetch only new and open PRs.
 - **Summary is generous.** `summary` says the review reached the
   PR, not that the finding was named in it. A finding the summary
   dropped still counts as posted. That is the decided reading.
-- **Another review in the window.** A person's review of the
-  same head within 3 hours of the dispatch also satisfies the
-  summary rule. It needs no account name to work, which is worth
-  the rare false `summary`.
+- **A council account changes.** If the council starts posting
+  from an account not listed, its findings read as `posted: no`.
+  A sudden rise in `no` in the report shows it; the flag is the
+  one place to update.
+- **The operator's own reviews.** Listing the operator's account
+  (D7) lets their hand review of a reviewed head within 3 hours
+  count as `summary`.
 
 ## Constitution Alignment
 
