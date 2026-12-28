@@ -53,7 +53,14 @@ func TestParseDispatchLog(t *testing.T) {
 
 func TestParseDispatchLog_LongLine(t *testing.T) {
 	line := "2026/12/09 09:00:00 " + strings.Repeat("x", 17<<20) + "\n"
-	if _, _, err := ParseDispatchLog(strings.NewReader(line), est); err == nil {
+	runs, st, err := ParseDispatchLog(strings.NewReader(line), est)
+	if len(runs) != 0 {
+		t.Errorf("runs = %d, want none from a damaged log", len(runs))
+	}
+	if st != (LogStats{}) {
+		t.Errorf("stats = %+v, want none from a damaged log", st)
+	}
+	if err == nil {
 		t.Error("a line over the buffer: want an error")
 	}
 }
@@ -302,6 +309,26 @@ func TestStage(t *testing.T) {
 	res, err := SelectArtifacts(BackfillOptions{Root: root, Runs: runs, Slack: 2 * time.Minute})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if res == nil {
+		t.Fatal("SelectArtifacts returned no result")
+	}
+	sruns, sst, serr := ParseRunRecords(readState(t, root), false)
+	if len(sruns) != 3 {
+		t.Errorf("ParseRunRecords = %d runs, want 3", len(sruns))
+	}
+	if sst != (StateStats{Records: 6, Remote: 1, Manual: 1, Bad: 1}) {
+		t.Errorf("ParseRunRecords stats = %+v", sst)
+	}
+	if serr != nil {
+		t.Errorf("ParseRunRecords: %v", serr)
+	}
+	checkouts, cerr := FindCheckouts([]string{root})
+	if len(checkouts) == 0 {
+		t.Errorf("FindCheckouts found no checkout under the fixture root: %v", cerr)
+	}
+	if cerr != nil {
+		t.Errorf("FindCheckouts: %v", cerr)
 	}
 	out := filepath.Join(t.TempDir(), "stage")
 	opts := StageOptions{

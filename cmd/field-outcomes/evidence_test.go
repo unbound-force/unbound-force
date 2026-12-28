@@ -155,6 +155,28 @@ func TestRun_CollectEvidence(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(out, "evidence-cache")); !os.IsNotExist(err) {
 		t.Errorf("a failed lookup should cache nothing: %v", err)
 	}
+	if o := evidenceOptions(out, "", nil, nil); o == nil {
+		t.Error("evidenceOptions returned nil options")
+	} else if c, ok := o.Source.(fieldoutcomes.CachedSource); !ok || c.Dir != filepath.Join(out, "evidence-cache") {
+		t.Errorf("options = %+v", o.Source)
+	}
+	runs, lerr := loadRuns(&backfillConfig{}, &stdout)
+	if len(runs) != 0 {
+		t.Errorf("loadRuns = %d runs, %v", len(runs), lerr)
+	}
+	if lerr != nil {
+		t.Errorf("loadRuns: %v", lerr)
+	}
+	rows, rerr := readDataset(filepath.Join(out, datasetName))
+	if len(rows) == 0 {
+		t.Errorf("readDataset = %d rows, %v", len(rows), rerr)
+	}
+	if rerr != nil {
+		t.Errorf("readDataset: %v", rerr)
+	}
+	if werr := write(filepath.Join(t.TempDir(), "w"), rows, fieldoutcomes.Skips{}); werr != nil {
+		t.Errorf("write = %v", werr)
+	}
 }
 
 func TestEvidenceOptionsAndPrint(t *testing.T) {

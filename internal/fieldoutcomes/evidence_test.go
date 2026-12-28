@@ -109,7 +109,7 @@ func TestAddEvidence_PostedStates(t *testing.T) {
 			pr := basePR()
 			tc.pr(&pr)
 			src := &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}, compares: map[string]Compare{}}
-			AddEvidence(tc.rows, EvidenceOptions{Source: src, CouncilLogins: tc.logins})
+			st := AddEvidence(tc.rows, EvidenceOptions{Source: src, CouncilLogins: tc.logins})
 			for i, w := range tc.want {
 				if got := tc.rows[i].Evidence.Posted; got != w {
 					t.Errorf("row %d posted = %q, want %q", i, got, w)
@@ -122,6 +122,9 @@ func TestAddEvidence_PostedStates(t *testing.T) {
 			if tc.rows[0].Outcome != Untriaged {
 				t.Errorf("outcome changed to %q", tc.rows[0].Outcome)
 			}
+			if st.PRs != 1 || st.PRsFailed != 0 {
+				t.Errorf("stats = %+v", st)
+			}
 		})
 	}
 }
@@ -133,12 +136,15 @@ func TestAddEvidence_EarliestSummaryAndOriginalLine(t *testing.T) {
 	late.ID, early.ID = 2, 1
 	pr.Reviews = []Review{late, early}
 	pr.Comments = []ReviewComment{{ID: 5, Login: "bot", Path: "b.go", OriginalLine: 10, Body: "**LOW**: y"}}
-	AddEvidence(rows, EvidenceOptions{Source: &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}}})
+	st := AddEvidence(rows, EvidenceOptions{Source: &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}}})
 	if rows[0].Evidence.ReviewID != 1 {
 		t.Errorf("summary review = %d, want the earliest (1)", rows[0].Evidence.ReviewID)
 	}
 	if rows[1].Evidence.Posted != PostedInline || rows[1].Evidence.CommentID != 5 {
 		t.Errorf("original_line match = %+v", rows[1].Evidence)
+	}
+	if st.PRs != 1 || st.PRsFailed != 0 {
+		t.Errorf("stats = %+v", st)
 	}
 }
 
@@ -206,8 +212,11 @@ func TestAddEvidence_Replies(t *testing.T) {
 			pr := basePR()
 			pr.Comments = append([]ReviewComment{root}, tc.replies...)
 			rows := []Row{row}
-			AddEvidence(rows, EvidenceOptions{Source: &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}}, Lookup: tc.lookup})
+			st := AddEvidence(rows, EvidenceOptions{Source: &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}}, Lookup: tc.lookup})
 			tc.check(t, rows[0].Evidence.Reply)
+			if st.PRs != 1 || st.PRsFailed != 0 {
+				t.Errorf("stats = %+v", st)
+			}
 		})
 	}
 }
@@ -410,9 +419,12 @@ func TestCachedSource(t *testing.T) {
 	}
 	warm := &fakeSource{}
 	rows := []Row{evRow("c1", "a.go", 40, "HIGH", "x")}
-	AddEvidence(rows, EvidenceOptions{Source: CachedSource{Dir: dir, Next: warm}})
+	st := AddEvidence(rows, EvidenceOptions{Source: CachedSource{Dir: dir, Next: warm}})
 	if warm.calls != 0 || rows[0].Evidence.Diff.Signal != DiffTouched {
 		t.Errorf("warm cache: calls = %d, evidence = %+v", warm.calls, rows[0].Evidence.Diff)
+	}
+	if st.PRs != 1 || st.PRsFailed != 0 {
+		t.Errorf("stats = %+v", st)
 	}
 }
 
@@ -548,7 +560,56 @@ func TestCollect_WithEvidence(t *testing.T) {
 	if err != nil || r.Evidence == nil || r.Evidence.PRs != 0 {
 		t.Fatalf("Collect = %+v, %v", r, err)
 	}
+	if r == nil || r.Checkouts != 0 {
+		t.Fatalf("Collect result = %+v", r)
+	}
 	if r, err := Collect(CollectOptions{Dirs: []string{t.TempDir()}, RepoOf: func(string) string { return "" }}); err != nil || r.Evidence != nil {
 		t.Errorf("without evidence: %+v, %v", r, err)
+	}
+	// Direct return-value checks for the helpers Collect composes.
+	co := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(co, ".uf", "artifacts"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	checkouts, ferr := FindCheckouts([]string{co})
+	if len(checkouts) != 1 || checkouts[0] != co {
+		t.Errorf("FindCheckouts = %v, %v", checkouts, ferr)
+	}
+	if ferr != nil {
+		t.Errorf("FindCheckouts: %v", ferr)
+	}
+	joined, lookups := Join([]Row{evRow("c1", "a.go", 40, "HIGH", "x")}, nil, nil)
+	if len(joined) != 1 || lookups != (LookupStats{}) {
+		t.Errorf("Join = %d rows, %+v", len(joined), lookups)
+	}
+	if got := Label(&Triage{Decision: "reject"}, nil); got != Declined {
+		t.Errorf("Label = %q, want %q", got, Declined)
+	}
+	base := evRow("c1", "a.go", 40, "HIGH", "x")
+	moved := base
+	moved.Line = 41
+	if k := RowKey(base); k == RowKey(moved) {
+		t.Errorf("RowKey ignores the finding's line: %q", k)
+	}
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
+	drows, dskips, dreason := ReadDispatch("d.json", []byte("{}"), "a/b", "a", s)
+	if len(drows) != 0 {
+		t.Errorf("ReadDispatch = %d rows, reason %q", len(drows), dreason)
+	}
+	if len(dskips) != 0 {
+		t.Errorf("ReadDispatch skips = %v, want none", dskips)
+	}
+	if dreason != SkipNotEnvelope {
+		t.Errorf("ReadDispatch reason = %q, want %q", dreason, SkipNotEnvelope)
+	}
+	tr, treason := ReadTriage("t.json", []byte("{}"), "a", s)
+	if tr != nil {
+		t.Errorf("ReadTriage = %v, want none", tr)
+	}
+	if treason != SkipNotEnvelope {
+		t.Errorf("ReadTriage reason = %q, want %q", treason, SkipNotEnvelope)
 	}
 }

@@ -118,7 +118,10 @@ func TestReadDispatch_AttributesFindingToItsRun(t *testing.T) {
 // genuinely-invalid model field still counts as SkipModelDrift and keeps
 // its row.
 func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
-	s := loadSchemas(t)
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
 	cases := map[string]struct {
 		mutate    func(p map[string]any)
 		wantDrift int
@@ -173,7 +176,10 @@ func TestReadDispatch_ToleratesModelFieldDrift(t *testing.T) {
 }
 
 func TestReadDispatch_Skips(t *testing.T) {
-	s := loadSchemas(t)
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
 	local := readSample(t, "review-dispatch/samples/valid-local-review-dispatch.json")
 	cases := map[string]struct {
 		data   []byte
@@ -217,7 +223,14 @@ func TestReadDispatch_UnknownRunID(t *testing.T) {
 	data := dispatch(t, t0, func(p map[string]any) {
 		finding(p)["run_ids"] = []any{"11111111-1111-4111-8111-111111111111", "99999999-9999-4999-8999-999999999999"}
 	})
-	rows, skips, reason := ReadDispatch("d.json", data, "a/b", "", loadSchemas(t))
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
+	rows, skips, reason := ReadDispatch("d.json", data, "a/b", "", s)
+	if len(rows) != 1 {
+		t.Fatalf("rows = %d, want 1: %v %v", len(rows), skips, reason)
+	}
 	if reason != "" {
 		t.Fatalf("skipped: %s", reason)
 	}
@@ -227,7 +240,10 @@ func TestReadDispatch_UnknownRunID(t *testing.T) {
 }
 
 func TestReadTriage(t *testing.T) {
-	s := loadSchemas(t)
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
 	ok := triage(t, t0, "https://github.com/unbound-force/x/pull/42", 42, map[string]any{"file": "a.go", "line": 3})
 	tr, reason := ReadTriage("t.json", ok, "unbound-force", s)
 	if reason != "" || tr.Repo != "unbound-force/x" || tr.PR != 42 || len(tr.Items) != 1 {
@@ -323,6 +339,9 @@ func TestJoin_LabelsEveryOutcome(t *testing.T) {
 	if lookups != 6 {
 		t.Errorf("lookups = %d, want 6 (none for settled or unfiled findings)", lookups)
 	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
+	}
 }
 
 func TestJoin_UsesLatestEarlierDispatchAndNearestLine(t *testing.T) {
@@ -334,6 +353,12 @@ func TestJoin_UsesLatestEarlierDispatchAndNearestLine(t *testing.T) {
 	}
 	rows[2].Description = "second"
 	rows[2].Key = RowKey(rows[2])
+	if RowKey(rows[2]) != rows[2].Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(rows[2]), rows[2].Key)
+	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
+	}
 	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), Items: []triageItem{
 		{File: "a.go", Line: 12, Decision: "reject"},
 		{File: "a.go", Line: 11, Decision: "accept", CommitSHA: "abc"},
@@ -368,6 +393,9 @@ func TestJoin_LaterTriageWinsAndEmptyOrphanAddsNoRow(t *testing.T) {
 	if len(rows) != 1 {
 		t.Errorf("rows = %+v, want no triage-only row from an orphan triage with no items", rows)
 	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
+	}
 }
 
 // filedRows builds n findings on PR 1 and a triage that filed issue
@@ -389,6 +417,12 @@ func filedRows(n int) ([]Row, []*triageRecord) {
 
 func TestJoin_RateLimitStopsLookups(t *testing.T) {
 	rows, triages := filedRows(4) // issues 1, 1, 2, 3
+	if RowKey(rows[0]) != rows[0].Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(rows[0]), rows[0].Key)
+	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
+	}
 	orphan := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(-time.Hour)}
 	var calls []int
 	lookup := func(repo string, n int) (Issue, error) {
@@ -424,6 +458,12 @@ func TestJoin_RateLimitStopsLookups(t *testing.T) {
 
 func TestJoin_OtherErrorKeepsLookingUp(t *testing.T) {
 	rows, triages := filedRows(4) // issues 1, 1, 2, 3
+	if RowKey(rows[0]) != rows[0].Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(rows[0]), rows[0].Key)
+	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
+	}
 	calls := 0
 	lookup := func(repo string, n int) (Issue, error) {
 		calls++
@@ -553,6 +593,9 @@ func TestWriteReport_TriageOnly(t *testing.T) {
 
 func TestMerge_LookedUpRowReplacesLookupFailed(t *testing.T) {
 	failed, open, later := row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0)
+	if RowKey(failed) != failed.Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(failed), failed.Key)
+	}
 	failed.Outcome, failed.LookupError = LookupFailed, "rate limited"
 	open.Outcome, later.Outcome = Open, Declined
 	got := Merge([]Row{failed}, []Row{failed}, []Row{open}, []Row{later})
@@ -595,6 +638,9 @@ func TestWriteReport_LookupFailures(t *testing.T) {
 
 func TestMerge_OneRowPerKey(t *testing.T) {
 	a := []Row{row(2, "c", "b.go", 1, t0), row(1, "c", "a.go", 1, t0)}
+	if RowKey(a[0]) != a[0].Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(a[0]), a[0].Key)
+	}
 	b := []Row{row(1, "c", "a.go", 1, t0)}
 	got := Merge(a, b)
 	if len(got) != 2 {
@@ -684,7 +730,10 @@ func TestCollect_EndToEnd(t *testing.T) {
 		triage(t, t0.Add(time.Hour), "https://github.com/unbound-force/x/pull/43", 43,
 			map[string]any{"thread_id": "T43", "file": "b.go", "line": 2, "decision": "reply", "filed_issue_number": nil, "filed_issue_url": nil}))
 
-	s := loadSchemas(t)
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
 	res, err := Collect(CollectOptions{
 		Dirs: []string{root, filepath.Join(root, "ws1")}, Owner: "unbound-force", Schemas: s,
 		RepoOf: func(string) string { return "unbound-force/x" },
@@ -707,13 +756,25 @@ func TestCollect_EndToEnd(t *testing.T) {
 	if res.Skips["dispatch: "+SkipBadJSON] != 1 || res.Skips["triage: "+SkipOwner] != 1 {
 		t.Errorf("skips = %v", res.Skips)
 	}
+	if k := RowKey(res.Rows[0]); k != res.Rows[0].Key {
+		t.Errorf("RowKey = %q, want the row's key %q", k, res.Rows[0].Key)
+	}
+	if got := Label(&Triage{Decision: "reject"}, nil); got != Declined {
+		t.Errorf("Label = %q, want %q", got, Declined)
+	}
 
 	var buf bytes.Buffer
 	if err := WriteJSONL(&buf, res.Rows); err != nil {
 		t.Fatal(err)
 	}
 	back, err := ReadJSONL(&buf)
-	if err != nil || len(back) != 2 || back[0].Key != res.Rows[0].Key || back[0].Issue.Number != 7 || back[1].Source != SourceTriage {
+	if len(back) != 2 {
+		t.Fatalf("round trip: %d rows, %v", len(back), err)
+	}
+	if err != nil {
+		t.Fatalf("ReadJSONL: %v", err)
+	}
+	if back[0].Key != res.Rows[0].Key || back[0].Issue.Number != 7 || back[1].Source != SourceTriage {
 		t.Errorf("round trip = %+v, %v", back, err)
 	}
 }
@@ -755,6 +816,12 @@ func TestCollect_Errors(t *testing.T) {
 	}
 	if len(res.Rows) != 1 || res.Rows[0].Outcome != LookupFailed || res.Lookups.Failed != 1 || res.Lookups.Issues != 1 {
 		t.Errorf("result = %+v, want one lookup-failed row and 1 of 1 lookups failed", res)
+	}
+	if k := RowKey(res.Rows[0]); k != res.Rows[0].Key {
+		t.Errorf("RowKey = %q, want the row's key %q", k, res.Rows[0].Key)
+	}
+	if got := Label(&Triage{Decision: "reject"}, nil); got != Declined {
+		t.Errorf("Label = %q, want %q", got, Declined)
 	}
 }
 
@@ -819,7 +886,10 @@ func TestRepoFromProvenance(t *testing.T) {
 // TestReadTriage_V120DispatchLink reads the 1.2.0 sample and keeps
 // the dispatch it names (triage-dispatch-link, CFO-FR-003).
 func TestReadTriage_V120DispatchLink(t *testing.T) {
-	s := loadSchemas(t)
+	s, serr := LoadSchemas(schemasDir)
+	if serr != nil || s == nil {
+		t.Fatalf("LoadSchemas: %v", serr)
+	}
 	p := readSample(t, "feedback-triage/samples/v1.2.0/sample-feedback-triage.json")
 	tr, reason := ReadTriage("t.json", envelopeOf(t, "feedback-triage", "1.2.0", t0, p), "unbound-force", s)
 	if reason != "" {
@@ -864,9 +934,15 @@ func TestJoin_PrefersRecordedDispatch(t *testing.T) {
 			tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(2 * time.Hour), DispatchID: tc.dispatchID, Items: []triageItem{
 				{File: "a.go", Line: 10, Decision: "accept", CommitSHA: "abc"},
 			}}
-			rows, _ = Join(rows, []*triageRecord{tr}, nil)
+			rows, jstats := Join(rows, []*triageRecord{tr}, nil)
 			if len(rows) != 3 {
 				t.Errorf("Join returned %d rows, want 3: no triage-only row when a dispatch matches", len(rows))
+			}
+			if jstats != (LookupStats{}) {
+				t.Errorf("Join stats = %+v, want none with no lookup", jstats)
+			}
+			if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+				t.Error("TriageRowKey ignores the PR")
 			}
 			for i, r := range rows {
 				if r.Outcome != tc.want[i] {
@@ -887,9 +963,21 @@ func TestJoin_RecordedDispatchOtherPR(t *testing.T) {
 	tr := &triageRecord{Repo: "o/r", PR: 1, Written: t0.Add(time.Hour), DispatchID: "theirs", Items: []triageItem{
 		{File: "a.go", Line: 10, Decision: "reject"},
 	}}
-	Join(rows, []*triageRecord{tr}, nil)
+	joined, jstats := Join(rows, []*triageRecord{tr}, nil)
+	if len(joined) != 2 {
+		t.Errorf("Join returned %d rows, want 2", len(joined))
+	}
+	if jstats != (LookupStats{}) {
+		t.Errorf("Join stats = %+v, want none with no lookup", jstats)
+	}
 	if rows[0].Outcome != Declined || rows[1].Outcome != Untriaged {
 		t.Errorf("outcomes = %s, %s; want %s, %s", rows[0].Outcome, rows[1].Outcome, Declined, Untriaged)
+	}
+	if got := Label(&Triage{Decision: "reject"}, nil); got != Declined {
+		t.Errorf("Label = %q, want %q", got, Declined)
+	}
+	if TriageRowKey("o/r", 1, "T") == TriageRowKey("o/r", 2, "T") {
+		t.Error("TriageRowKey ignores the PR")
 	}
 }
 
@@ -1000,6 +1088,9 @@ func TestLabel_Precedence(t *testing.T) {
 
 func TestMerge_KeepsFirstCopy(t *testing.T) {
 	first, second := row(1, "c", "a.go", 1, t0), row(1, "c", "a.go", 1, t0)
+	if RowKey(first) != first.Key {
+		t.Errorf("RowKey drift: %q vs %q", RowKey(first), first.Key)
+	}
 	first.Outcome, second.Outcome = Declined, Open
 	got := Merge([]Row{first}, []Row{second})
 	if len(got) != 1 || got[0].Outcome != Declined {
@@ -1023,6 +1114,9 @@ func TestFindCheckouts_DepthOrderAndDuplicates(t *testing.T) {
 	got, err := FindCheckouts([]string{filepath.Join(root, "b"), root})
 	if err != nil {
 		t.Fatalf("FindCheckouts: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("checkouts = %v, want the two below", got)
 	}
 	want := []string{filepath.Join(root, "a"), filepath.Join(root, "b", "repo")}
 	if !slices.Equal(got, want) {
