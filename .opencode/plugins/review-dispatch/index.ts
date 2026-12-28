@@ -13341,6 +13341,32 @@ export function parseGazeThresholds(logText: string): {
   return { results: [...byMetric.values()], changeGateFailed }
 }
 
+/** The Actions runner's own lines when it is stopped under a job, in order. */
+const RUNNER_SHUTDOWN_LINE = "##[error]The runner has received a shutdown signal."
+const RUNNER_SHUTDOWN_END = new Set([
+  "##[error]Process completed with exit code 143.",
+  "##[error]The operation was canceled.",
+])
+
+/**
+ * Whether a failed job's log shows its runner was shut down under it, so
+ * the check has a failure conclusion without a result. The last two error
+ * lines must be the shutdown and the end it causes: a step that failed on
+ * its own ends with its own exit code. A log without recognized threshold
+ * lines is not enough, since a gate can print its numbers in a form
+ * parseGazeThresholds does not read.
+ * @param logText The job log (untrusted data, only matched).
+ * @returns Whether the runner was shut down before the job finished.
+ */
+export function runnerWasShutDown(logText: string): boolean {
+  const errors = logText
+    .split("\n")
+    .map((line) => stripGazeLogTimestamp(line.replace(/\r$/, "")).trim())
+    .filter((line) => line.startsWith("##[error]"))
+  const [shutdown, end] = errors.slice(-2)
+  return shutdown !== undefined && end !== undefined && shutdown.startsWith(RUNNER_SHUTDOWN_LINE) && RUNNER_SHUTDOWN_END.has(end)
+}
+
 /** Head-vs-base verdict for a failing Gaze gate. */
 export interface GazeComparison {
   readonly noWorse: boolean
@@ -13765,6 +13791,12 @@ async function assessGateRun(
   const reason = notMeasuredReason(run)
   if (reason !== null) return { ...base, state: "not_measured", blocking: false, detail: reason }
   if (run.conclusion !== "failure") return { ...base, state: "passed", blocking: false, detail: "passed" }
+  const headLog = await io.readLog(run.id)
+  const head = parseGazeThresholds(headLog ?? "")
+  const reportedFailure = head.changeGateFailed || head.results.some((result) => !result.passed)
+  if (headLog !== null && !reportedFailure && runnerWasShutDown(headLog)) {
+    return { ...base, state: "not_measured", blocking: false, detail: "its runner was shut down before it finished" }
+  }
   if (gate.kind !== "gaze") {
     return {
       ...base,
@@ -13773,11 +13805,9 @@ async function assessGateRun(
       detail: "the check failed and its output gives no per-PR comparison, so the base cannot excuse it",
     }
   }
-  const headLog = await io.readLog(run.id)
   if (headLog === null) {
     return { ...base, state: "failed", blocking: true, detail: "the check failed and its log could not be read" }
   }
-  const head = parseGazeThresholds(headLog)
   const baseRun = latestGateRuns(await io.loadBaseRuns(), io.baseSha, [run.name]).find((entry) => entry.name === run.name)
   let baseResults: readonly GazeThresholdResult[] | null = null
   if (baseRun !== undefined && notMeasuredReason(baseRun) === null) {

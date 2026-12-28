@@ -833,6 +833,7 @@ func TestCommandContracts_ReviewPrQualityGates(t *testing.T) {
 			"Call `assess_quality_gates` once with the Step 2 frozen `pr_number`,",
 			"owns the decision; do not restate, recompute, or override it.",
 			"A missing, running, cancelled or skipped gate is not measured, never a pass.",
+			"Neither is a failed gate whose runner was shut down before it reported a result.",
 			"No persona, council finding, or Step 3a classification can raise its verdict back.",
 		}},
 		{name: "the gated verdict is posted with its section", all: []string{
