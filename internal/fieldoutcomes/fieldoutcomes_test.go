@@ -502,6 +502,26 @@ func TestJoin_TriageOnlyRows(t *testing.T) {
 	}
 }
 
+func TestJoin_MergesBotSpellings(t *testing.T) {
+	// One App named with and without "[bot]" across PRs; a bare name
+	// never spelled with the suffix keeps its spelling.
+	tr := func(pr int, reviewer string) *triageRecord {
+		return &triageRecord{Path: "t.json", Repo: "o/r", PR: pr, Written: t0, Items: []triageItem{
+			{ThreadID: "T", Reviewer: reviewer, Decision: "reply"},
+		}}
+	}
+	rows, _ := Join(nil, []*triageRecord{tr(1, "review[bot]"), tr(2, "review"), tr(3, "alice"), tr(4, "")}, nil)
+	want := map[int]string{1: "review[bot]", 2: "review[bot]", 3: "alice", 4: ""}
+	for _, r := range rows {
+		if got := r.Reviewers[0].Agent; got != want[r.PR] {
+			t.Errorf("PR %d reviewer = %q, want %q", r.PR, got, want[r.PR])
+		}
+		if r.PR == 2 && r.Triage.Reviewer != "review" {
+			t.Errorf("Triage.Reviewer = %q, want the spelling the record used", r.Triage.Reviewer)
+		}
+	}
+}
+
 func TestWriteReport_TriageOnly(t *testing.T) {
 	rows := []Row{
 		{Outcome: FixedInPR, Severity: "HIGH", Reviewers: []Reviewer{{Agent: "divisor-guard", Model: "m1"}}, CorrelationID: "c1", Repo: "o/r", PR: 1, Triage: &Triage{}},

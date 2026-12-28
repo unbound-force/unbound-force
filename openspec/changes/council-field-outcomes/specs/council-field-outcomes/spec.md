@@ -143,6 +143,13 @@ reviewers, marked as triage only.
 - **THEN** the dataset has one row for that thread, labelled from
   the later round
 
+#### Scenario: One bot, two spellings
+
+- **GIVEN** triage-only rows whose reviewer is `review[bot]` on one
+  PR and `review` on another
+- **WHEN** the tool labels them
+- **THEN** both rows name the reviewer `review[bot]`
+
 ### Requirement: Offline test
 
 The join and labelling MUST run against recorded artifacts and
