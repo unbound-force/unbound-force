@@ -34,21 +34,48 @@ func rate(n, d int) string {
 }
 
 // WriteReport writes the Markdown outcome report for rows. skips
-// lists what Collect left out; pass nil when unknown.
+// lists what Collect left out; pass nil when unknown. Council
+// findings and triage-only rows (design D9) are counted apart; the
+// reviewer table holds both, and the severity and model tables
+// council findings only.
 func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 	var b strings.Builder
-	all := tally{}
+	var council, triageOnly []Row
 	for _, r := range rows {
+		if r.Source == SourceTriage {
+			triageOnly = append(triageOnly, r)
+		} else {
+			council = append(council, r)
+		}
+	}
+	all, tri := tally{}, tally{}
+	for _, r := range council {
 		all[r.Outcome]++
 	}
+	for _, r := range triageOnly {
+		tri[r.Outcome]++
+	}
 	prs := map[prKey]bool{}
-	for _, r := range rows {
+	for _, r := range council {
 		prs[prKey{r.Repo, r.PR}] = true
 	}
-	fmt.Fprintf(&b, "# Council finding outcomes\n\n")
+	fmt.Fprintf(&b, "# Review finding outcomes\n\n")
 	fmt.Fprintf(&b, "%d findings on %d PRs. %d reached a triage decision; "+
 		"of those, %s were acted on (fixed in the PR or later) and %s declined.\n\n",
-		len(rows), len(prs), all.triaged(), rate(all.actedOn(), all.triaged()), rate(all[Declined], all.triaged()))
+		len(council), len(prs), all.triaged(), rate(all.actedOn(), all.triaged()), rate(all[Declined], all.triaged()))
+	if len(triageOnly) > 0 {
+		tprs := map[prKey]bool{}
+		for _, r := range triageOnly {
+			tprs[prKey{r.Repo, r.PR}] = true
+		}
+		fmt.Fprintf(&b, "Triage only: %d more review comments on %d PRs are known from "+
+			"feedback triage alone, with no council dispatch here at or before the triage: "+
+			"other reviewers (review bots, people) or a council run elsewhere. "+
+			"%d reached a triage decision; of those, %s were acted on and %s declined. "+
+			"They are counted apart from council findings, and appear in the reviewer "+
+			"table marked `(triage only)`.\n\n",
+			len(triageOnly), len(tprs), tri.triaged(), rate(tri.actedOn(), tri.triaged()), rate(tri[Declined], tri.triaged()))
+	}
 	b.WriteString("Triage decisions in this data may have been made by an agent: " +
 		"the feedback-triage schema does not record who decided. " +
 		"An outcome describes what the pipeline did, not a person's judgement, " +
@@ -58,13 +85,20 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 		"`unmatched` (triage exists, no item fits) and `lookup-failed` (the filed issue " +
 		"could not be looked up) are shown but not in the denominator.\n\n")
 
-	b.WriteString("## Outcomes\n\n| Outcome | Findings |\n|---|---|\n")
-	for _, o := range Outcomes {
-		fmt.Fprintf(&b, "| `%s` | %d |\n", o, all[o])
+	if len(triageOnly) > 0 {
+		b.WriteString("## Outcomes\n\n| Outcome | Findings | Triage only |\n|---|---|---|\n")
+		for _, o := range Outcomes {
+			fmt.Fprintf(&b, "| `%s` | %d | %d |\n", o, all[o], tri[o])
+		}
+	} else {
+		b.WriteString("## Outcomes\n\n| Outcome | Findings |\n|---|---|\n")
+		for _, o := range Outcomes {
+			fmt.Fprintf(&b, "| `%s` | %d |\n", o, all[o])
+		}
 	}
 	b.WriteString("\n")
 	if all[Unmatched] > 0 {
-		other := unmatchedOutsideTriagedDispatch(rows)
+		other := unmatchedOutsideTriagedDispatch(council)
 		fmt.Fprintf(&b, "Of the %d `unmatched` findings, %d come from a dispatch no triage "+
 			"was matched against (an earlier round or a re-review); the other %d are in a "+
 			"triaged dispatch but match no triage item (for example, never posted inline).\n\n",
@@ -76,12 +110,20 @@ func WriteReport(w io.Writer, rows []Row, skips Skips) error {
 	writeGroup(&b, "By reviewer", "Reviewer", rows, func(r Row) []string {
 		var out []string
 		for _, rv := range r.Reviewers {
+			if r.Source == SourceTriage {
+				name := rv.Agent
+				if name == "" {
+					name = "(unknown)"
+				}
+				out = append(out, name+" (triage only)")
+				continue
+			}
 			out = append(out, rv.Agent)
 		}
 		return out
 	})
-	writeGroup(&b, "By severity", "Severity", rows, func(r Row) []string { return []string{r.Severity} })
-	writeGroup(&b, "By model", "Model", rows, func(r Row) []string {
+	writeGroup(&b, "By severity", "Severity", council, func(r Row) []string { return []string{r.Severity} })
+	writeGroup(&b, "By model", "Model", council, func(r Row) []string {
 		var out []string
 		for _, rv := range r.Reviewers {
 			out = append(out, rv.Model)

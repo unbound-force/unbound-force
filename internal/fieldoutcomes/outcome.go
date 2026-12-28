@@ -14,10 +14,6 @@ import (
 // line may be and still match (design D2).
 const lineWindow = 3
 
-// SkipTriageNoDispatch counts triage artifacts with no earlier
-// council dispatch for their PR.
-const SkipTriageNoDispatch = "triage with no earlier dispatch"
-
 // RowKey is a row's identity across runs and machines: the dispatch
 // correlation id plus a hash of severity, file, line and description
 // (design D4).
@@ -37,27 +33,80 @@ type prKey struct {
 // limit.
 const notLookedUp = "not looked up: an earlier lookup was rate limited"
 
-// Join matches triage items to findings and labels every row. It
-// looks up each filed issue once through lookup. A failed lookup
-// labels that issue's rows LookupFailed instead of stopping, and
-// after a rate-limit failure no further lookups are made. Rows keep
-// their order; triage records are applied oldest first, so a later
-// triage of the same dispatch wins.
-func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, LookupStats) {
-	skips := Skips{}
+// TriageRowKey is the key of a triage-only row: its repo, PR and
+// review thread (design D9). Every round's triage of one thread
+// gives the same key.
+func TriageRowKey(repo string, pr int, threadID string) string {
+	h := sha256.Sum256([]byte(threadID))
+	return SourceTriage + ":" + repo + "#" + strconv.Itoa(pr) + ":" + hex.EncodeToString(h[:8])
+}
+
+// triageRow is the row for a triage item with no council dispatch
+// to match against (design D9): the review comment it triaged,
+// attributed to the reviewer the item names.
+func triageRow(t *triageRecord, it triageItem) Row {
+	r := Row{
+		Source:     SourceTriage,
+		Key:        TriageRowKey(t.Repo, t.PR, it.ThreadID),
+		Repo:       t.Repo,
+		PR:         t.PR,
+		Dispatched: t.Written,
+		Category:   it.Classification,
+		File:       it.File,
+		Line:       it.Line,
+		Reviewers:  []Reviewer{{Agent: it.Reviewer, Role: it.ReviewerRole}},
+		Triage:     triageOf(t, it),
+	}
+	return r
+}
+
+// triageOf is the Triage a row records for item it of t.
+func triageOf(t *triageRecord, it triageItem) *Triage {
+	tr := &Triage{
+		Artifact:  t.Path,
+		ThreadID:  it.ThreadID,
+		Reviewer:  it.Reviewer,
+		Decision:  strings.ToLower(it.Decision),
+		CommitSHA: it.CommitSHA,
+	}
+	tr.IssueRepo, tr.IssueNumber = it.filedIssue(t.Repo)
+	return tr
+}
+
+// Join matches triage items to findings and labels every row. A
+// triage with no council dispatch at or before it for its PR adds a
+// triage-only row per item instead (design D9); a later round's
+// item replaces an earlier one of the same thread. It looks up each
+// filed issue once through lookup. A failed lookup labels that
+// issue's rows LookupFailed instead of stopping, and after a
+// rate-limit failure no further lookups are made. Rows keep their
+// order, with triage-only rows after them; triage records are
+// applied oldest first, so a later triage of the same dispatch
+// wins. It returns the rows, which share rows' backing array only
+// when no triage-only row was added.
+func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) ([]Row, LookupStats) {
 	byPR := map[prKey][]int{}
 	for i, r := range rows {
 		k := prKey{r.Repo, r.PR}
 		byPR[k] = append(byPR[k], i)
 	}
 	triaged := map[prKey]bool{}
+	triageOnly := map[string]int{}
 	sort.SliceStable(triages, func(a, b int) bool { return triages[a].Written.Before(triages[b].Written) })
 	for _, t := range triages {
 		k := prKey{t.Repo, t.PR}
 		triaged[k] = true
 		corr := answeredDispatch(rows, byPR[k], t)
 		if corr == "" {
-			skips[SkipTriageNoDispatch]++
+			for _, it := range t.Items {
+				r := triageRow(t, it)
+				if i, ok := triageOnly[r.Key]; ok {
+					rows[i] = r
+					continue
+				}
+				triageOnly[r.Key] = len(rows)
+				rows = append(rows, r)
+			}
 			continue
 		}
 		var cands []int
@@ -67,16 +116,7 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, Looku
 			}
 		}
 		for item, row := range matchItems(rows, cands, t.Items) {
-			it := t.Items[item]
-			tr := &Triage{
-				Artifact:  t.Path,
-				ThreadID:  it.ThreadID,
-				Reviewer:  it.Reviewer,
-				Decision:  strings.ToLower(it.Decision),
-				CommitSHA: it.CommitSHA,
-			}
-			tr.IssueRepo, tr.IssueNumber = it.filedIssue(t.Repo)
-			rows[row].Triage = tr
+			rows[row].Triage = triageOf(t, t.Items[item])
 			rows[row].Issue = nil
 		}
 	}
@@ -131,7 +171,7 @@ func Join(rows []Row, triages []*triageRecord, lookup IssueLookup) (Skips, Looku
 		}
 		r.Outcome = Label(r.Triage, r.Issue)
 	}
-	return skips, stats
+	return rows, stats
 }
 
 // answeredDispatch returns the correlation id of the dispatch a

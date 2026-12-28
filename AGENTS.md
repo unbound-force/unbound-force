@@ -55,7 +55,7 @@ make lint-instructions
 # Offline check of the council eval scenarios (no model calls)
 make eval-scenarios
 
-# Council finding outcomes from fleet checkouts (needs gh; read-only)
+# Review finding outcomes from fleet checkouts (needs gh; read-only)
 make eval-field FIELD_DIRS="<checkouts or folders holding them>"
 make eval-field-test   # offline tests of that tool
 
@@ -252,7 +252,10 @@ imported externally.
   `.uf/field/dataset.jsonl` and `report.md` (gitignored). A
   triage joins to the dispatch its `dispatch_correlation_id`
   names (feedback-triage 1.2.0), else to the newest dispatch for
-  its PR written before it. It keeps
+  its PR written before it. A triage with no council dispatch for
+  its PR adds `source: "triage"` rows under the reviewer each
+  item names (review bots, people), reported apart and marked
+  `(triage only)`. It keeps
   dispatch artifacts whose only schema errors are in run model
   fields (#1713). A failed issue lookup labels that
   issue's findings `lookup-failed` (reason in `lookup_error`)

@@ -92,9 +92,8 @@ func Collect(opts CollectOptions) (*Result, error) {
 	// two machines can hold copies of one artifact: keep one row per
 	// key before joining.
 	res.Rows = Merge(res.Rows)
-	skips, lookups := Join(res.Rows, triages, opts.Lookup)
-	res.Skips.Add(skips)
-	res.Lookups = lookups
+	res.Rows, res.Lookups = Join(res.Rows, triages, opts.Lookup)
+	SortRows(res.Rows)
 	return res, nil
 }
 

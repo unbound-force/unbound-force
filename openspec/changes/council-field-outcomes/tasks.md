@@ -43,6 +43,19 @@
 - [x] 4.4 Tests with fake lookups (rate limit part way, other
   error, all failed) and recorded gh error bodies
 
+## 4a. Triage with no council dispatch (design D9)
+
+- [x] 4a.1 `Join` adds a `source: "triage"` row per item of a
+  triage with no earlier dispatch, keyed by repo, PR and thread,
+  the later round winning, and labels it with D3 and D8
+- [x] 4a.2 The report counts triage-only rows apart, lists their
+  reviewers marked `(triage only)` and keeps them out of the
+  severity and model tables
+- [x] 4a.3 Tests: triage-only rows (rounds, machine copies, filed
+  issue), the report split, and `Collect` end to end
+- [x] 4a.4 Run on the telemetry store's views: 315 triage-only
+  comments on 29 PRs reported under their reviewers
+
 ## 5. Verify
 
 - [x] 5.1 Run `make check` (tests, lint, coverage gate)

@@ -114,6 +114,35 @@ the data may have been made by an agent.
 - **THEN** every rate in it is shown with its numerator and
   denominator
 
+### Requirement: Triage with no council dispatch
+
+When a feedback-triage artifact has no council dispatch at or
+before it for its PR, the tool MUST add one row per triage item,
+marked `source: "triage"` and attributed to the reviewer the item
+names, and MUST label it from the item as for a council finding.
+Its key MUST be its repo, PR and review thread, so a later round's
+item of the same thread replaces an earlier one. The report MUST
+count these rows apart from council findings and MUST list their
+reviewers, marked as triage only.
+
+#### Scenario: Review bot comment triaged
+
+- **GIVEN** a PR with no council dispatch and a feedback-triage
+  artifact whose item from `review[bot]` was accepted with a
+  commit
+- **WHEN** the tool labels it
+- **THEN** the dataset has a `source: "triage"` row for that item,
+  attributed to `review[bot]`, with outcome `fixed-in-pr`, and the
+  report's reviewer table lists `review[bot] (triage only)`
+
+#### Scenario: Two rounds of one thread
+
+- **GIVEN** two triage rounds of one PR with no council dispatch,
+  each with an item for the same review thread
+- **WHEN** the tool labels them
+- **THEN** the dataset has one row for that thread, labelled from
+  the later round
+
 ### Requirement: Offline test
 
 The join and labelling MUST run against recorded artifacts and
