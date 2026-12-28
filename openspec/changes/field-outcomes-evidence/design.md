@@ -71,8 +71,8 @@ prefers a looked-up row over `lookup-failed`.
 ### D2: Posted state: inline, summary or not posted
 
 **Inline.** Fetch the PR's review comments once
-(`pulls/{n}/comments`). A root comment (no `in_reply_to_id`) is the finding's when it has
-the same path, its `line` or `original_line` is within 3 of the
+(`pulls/{n}/comments`). A root comment (no `in_reply_to_id`)
+is the finding's when it has the same path, its `line` or `original_line` is within 3 of the
 finding's (the join's `lineWindow`), and its first 80 characters
 name the finding's severity. When several fit, take the one whose
 body contains the first 30 characters of the description, then
