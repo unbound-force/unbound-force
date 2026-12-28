@@ -2,7 +2,8 @@
 
 - [ ] 1.1 Add the `evidence` row object and make `Merge` prefer a
   row with evidence (design D1)
-- [ ] 1.2 Match findings to root review comments (design D2)
+- [ ] 1.2 Match findings to root review comments, then to the
+  summary review of their head (design D2)
 - [ ] 1.3 Classify first replies and check `addressed` commits
   against the PR's commits (design D3)
 - [ ] 1.4 Parse compare patches and compute the diff signal
@@ -10,8 +11,8 @@
 
 ## 2. Lookups and CLI
 
-- [ ] 2.1 REST lookups through `gh api` for PR, comments, commits
-  and compare, with rate-limit detection (design D6)
+- [ ] 2.1 REST lookups through `gh api` for PR, comments, commits,
+  reviews and compare, with rate-limit detection (design D6)
 - [ ] 2.2 On-disk cache keyed by repo, PR and heads; reuse closed
   PRs' answers (design D6)
 - [ ] 2.3 `collect -evidence` and `-evidence-cache` flags; no

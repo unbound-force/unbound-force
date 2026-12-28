@@ -29,8 +29,9 @@ today.
 
 - `collect` gains an opt-in `-evidence` mode. For each finding it
   records, beside the outcome and without changing it:
-  - **posted**: whether the finding was posted as an inline
-    review comment on its PR;
+  - **posted**: whether the finding reached its PR, as an inline
+    review comment (`inline`) or only in the council's summary
+    review of that head (`summary`), or not at all (`no`);
   - **reply**: the form of the first reply to that comment
     (`addressed` with a commit in the PR, `filed` with an issue,
     `acknowledged`, `declined`, `other`);
@@ -61,14 +62,14 @@ today.
 ## Impact
 
 - `internal/fieldoutcomes/evidence.go` (new): matching findings
-  to posted comments, classifying replies, reading compare
-  hunks; pure, with injected lookups.
+  to posted comments and summary reviews, classifying replies,
+  reading compare hunks; pure, with injected lookups.
 - `internal/fieldoutcomes/report.go`: the evidence sections.
 - `cmd/field-outcomes/`: `-evidence` and `-evidence-cache` flags
   and the REST lookups through `gh api`.
 - Dataset rows gain an optional `evidence` object; datasets
   without it still merge and report.
-- Read-only on GitHub. About 3 REST calls per PR and 1 per
-  reviewed head on a cold cache (about 2,500 for the current
+- Read-only on GitHub. About 4 REST calls per PR and 1 per
+  reviewed head on a cold cache (about 2,750 for the current
   store), none on the shared GraphQL quota.
 - No schema, scaffold or CI change.
