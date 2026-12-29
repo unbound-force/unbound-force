@@ -352,11 +352,13 @@ These rules are non-negotiable. Violations are CRITICAL severity.
   choreography, output template rendering, enumeration loops)
   to commands, agents, or skills where an executable tool is
   feasible. Violations are CRITICAL severity.
-- **Review council**: MUST run `/uf.review-council` before PR
-  submission (already executed as `/uf.unleash` Step 6, Code
-  Review; do not re-run). Resolve all REQUEST CHANGES. No code
-  changes between APPROVE and PR. Exempt: constitution
-  amendments, docs-only, emergency hotfixes.
+- **Review council**: A council review MUST approve every PR
+  before it merges. `/uf.review-council` MAY run before or after
+  the PR opens (already executed as `/uf.unleash` Step 6, Code
+  Review; do not re-run). Resolve all REQUEST CHANGES. Code
+  changes after APPROVE MUST be approved again before merge; an
+  APPROVE from `/uf.review-pr` counts, including its light check.
+  Exempt: constitution amendments, docs-only, emergency hotfixes.
 - **Branch protection**: MUST NOT commit directly to `main`.
   All changes via feature branches and PRs.
 - **Documentation gate**: Before marking a task complete,
@@ -396,7 +398,7 @@ These rules are non-negotiable. Violations are CRITICAL severity.
 
 | Command | When | Scope |
 |---------|------|-------|
-| `/uf.review-council` | Pre-PR (local; runs in `/uf.unleash` Step 6, Code Review) | 5+ Divisor agents |
+| `/uf.review-council` | Before merge, pre- or post-PR (local; runs in `/uf.unleash` Step 6, Code Review) | 5+ Divisor agents |
 | `/uf.review-pr [N]` | Post-PR (GitHub) | Single agent, CI analysis, resolves fixed threads and reports global unresolved count |
 | `/uf.fix-ci [N]` | Post-PR (GitHub) | Diagnose + fix failing checks |
 | `/uf.address-feedback [N]` | Post-PR (GitHub) | Triage + address reviewer feedback, backstop approvals and global unresolved count |
