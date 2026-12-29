@@ -207,10 +207,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   staging, doctor dependency checks and package-provenance fixtures
   updated in lockstep; `.opencode/` vitest suite covers the v2 path
   (`invoke-agent-v2.test.ts`, plus prompt-file confinement cases in
-  `invoke-agent-boundaries.test.ts`). v2 verification: plugin loads
-  under v2.6.6 (no load errors; `invoke_agent` visible to the model),
-  all v1 tests pass unchanged. Instruction-text delta (instruction-
-  lint): AGENTS.md lines 506 -> 508 (+2), tokens 6483 -> 6537 (+54).
+  `invoke-agent-boundaries.test.ts`). Child message errors follow the
+  pinned v2 SDK shape (`{ type, message, status?, response?,
+  retryAfterMs? }`): an interrupted child (`error.type: "aborted"`,
+  spike R7) reports its type with `retryable: false`, and a linked
+  abort that fires before classification reclassifies the result by
+  the watchdog's cause (timeout, idle, storm or cancelled) instead of
+  surfacing as `child_message_error` — the v1-shaped `name` /
+  `data.isRetryable` fields the first cut read are never sent by v2.
+  v2 verification: plugin loads under v2.6.6 (no load errors;
+  `invoke_agent` visible to the model), all v1 tests pass unchanged.
+  Instruction-text delta (instruction-lint): AGENTS.md lines
+  585 -> 587 (+2), tokens 7748 -> 7802 (+54).
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON  under `.opencode/test/fixtures/storm-replay/`) through the real
   compaction-storm detector at every 30 s sampling phase and pins

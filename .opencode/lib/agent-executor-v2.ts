@@ -13,6 +13,11 @@
  *   transcript with `session.context`
  * - usage/cost: read directly from the assistant message
  *   (`cost`, `tokens`) — no step-finish part walk
+ * - child errors: the assistant message's `error` carries the v2
+ *   `SessionError` shape (`{ type, message, status?, response?,
+ *   retryAfterMs? }`); an interrupted child ends with `finish: "error"`
+ *   and `error.type: "aborted"` (spike R7) — `name` and
+ *   `data.isRetryable` are v1-only fields, never sent by v2
  * - abort: `session.interrupt({ sessionID, resume: false })`
  *   (the v2 API has no `continue` flag; the closed-session form is
  *   `resume: false`)
@@ -261,6 +266,35 @@ export function extractV2Assistant(messages: ReadonlyArray<V2SessionMessageInfo>
 }
 
 /**
+ * Structural read of a v2 child-message error (the `SessionError.Error`
+ * shape on an assistant message in the pinned `@opencode/schema`):
+ * `type` identifies the failure (`"aborted"` after an interrupt, spike
+ * R7), `message` is the human-readable text, and `retryAfterMs` is the
+ * provider's retry delay when it asked for one. The v1-shaped `name` /
+ * `data.isRetryable` fields the v1 executor reads do not exist on v2,
+ * so they are deliberately absent here — reading them would silently
+ * classify every v2 abort as `unknown` and retryable.
+ */
+export interface V2MessageError {
+  readonly type?: string
+  readonly message?: string
+  readonly retryAfterMs?: number
+}
+
+/** Narrow an unknown v2 message error onto the structural shape above. */
+export function readV2MessageError(error: unknown): V2MessageError {
+  if (typeof error !== "object" || error === null) {
+    return {}
+  }
+  const candidate = error as { type?: unknown; message?: unknown; retryAfterMs?: unknown }
+  return {
+    type: typeof candidate.type === "string" ? candidate.type : undefined,
+    message: typeof candidate.message === "string" ? candidate.message : undefined,
+    retryAfterMs: typeof candidate.retryAfterMs === "number" ? candidate.retryAfterMs : undefined,
+  }
+}
+
+/**
  * Introspect the host session's current assistant message to resolve
  * the active host model identity and variant (v2 counterpart of
  * resolveHostModel in agent-executor.ts).
@@ -389,6 +423,13 @@ export async function executeAgentSessionV2(
     // read is the documented trade-off.
     const messages = await deps.session.context({ sessionID: childID }, { signal: linkedAbort.signal })
     watchdog.markSettled()
+    // Reclassify abort-driven outcomes: when the linked abort fired, the
+    // child's own error (an interrupt lands as `error.type: "aborted"` in
+    // v2, spike R7) must not mask the watchdog's cause. Mirrors the v1
+    // guard after prompt returns.
+    if (linkedAbort.signal.aborted) {
+      throw linkedAbort.signal.reason
+    }
 
     const assistant = extractV2Assistant(messages)
     const childModel = assistant.model
@@ -399,18 +440,18 @@ export async function executeAgentSessionV2(
     const finishReason = assistant.finishReason
 
     if (assistant.error !== undefined) {
-      const structured = assistant.error as { name?: string; message?: string; data?: { isRetryable?: boolean } }
+      const structured = readV2MessageError(assistant.error)
       return withChild({
         ...failedResult(
           provenance,
           "child_message_error",
           errorText(structured.message ?? assistant.error),
-          typeof structured.data?.isRetryable === "boolean" ? structured.data.isRetryable : structured.name !== "MessageAbortedError",
+          structured.type !== "aborted",
           "failed",
           text,
           usage,
         ),
-        message_error_name: structured.name ?? "unknown",
+        message_error_name: structured.type ?? "unknown",
       })
     }
     if (text.trim().length === 0) {

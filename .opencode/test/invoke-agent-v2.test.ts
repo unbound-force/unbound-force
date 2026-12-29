@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 
 import InvokeAgentPlugin, { invokeAgent, type InvokeAgentDependencies } from "../plugins/invoke-agent/index.js"
-import { createV2ProbeClient, executeAgentSessionV2, extractV2Assistant, resolveHostModelV2, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
+import { createV2ProbeClient, executeAgentSessionV2, extractV2Assistant, readV2MessageError, resolveHostModelV2, v2MessageToMessageLike } from "../lib/agent-executor-v2.js"
 import { probeSubtreeActivity, registerDeadline, registeredProbeCounters, unregisterDeadline } from "../lib/delegation-budget.js"
 import { shapeSyntheticFinalText } from "../lib/agent-executor.js"
 import manifestFixture from "./fixtures/review-dispatch/manifest.json"
@@ -36,6 +36,8 @@ interface FakeV2Options {
   readonly createError?: unknown
   readonly hangWait?: boolean
   readonly messages?: ReadonlyArray<Record<string, unknown>>
+  /** Runs synchronously after each context() resolution, before the executor inspects the messages. */
+  readonly afterContext?: () => void
 }
 
 function assistantMessage(options: FakeV2Options = {}, messageID = "message-child"): Record<string, unknown> {
@@ -116,17 +118,20 @@ function fakeV2Session(options: FakeV2Options = {}): { readonly session: V2Sessi
     },
     context: async (input: Record<string, unknown>): Promise<ReadonlyArray<Record<string, unknown>>> => {
       calls.contexts.push(input)
+      let resolved: ReadonlyArray<Record<string, unknown>>
       if (options.contextSeries !== undefined) {
         const step = options.contextSeries[Math.min(steps, options.contextSeries.length - 1)]
         steps += 1
-        return step
+        resolved = step
+      } else if (options.messages !== undefined) {
+        resolved = options.messages
+      } else {
+        const host = parentAssistantMessage(options)
+        const child = assistantMessage(options)
+        resolved = input.sessionID === "parent-session" ? [host] : [child]
       }
-      if (options.messages !== undefined) {
-        return options.messages
-      }
-      const host = parentAssistantMessage(options)
-      const child = assistantMessage(options)
-      return input.sessionID === "parent-session" ? [host] : [child]
+      options.afterContext?.()
+      return resolved
     },
     interrupt: async (input: Record<string, unknown>): Promise<Record<string, unknown>> => {
       calls.interrupts.push(input)
@@ -245,14 +250,76 @@ describe("invoke_agent v2 execution", () => {
     expect(result.error?.code).toBe("host_model_unavailable")
   })
 
-  it("reports child message errors with the message name preserved", async () => {
-    const fake = fakeV2Session({ childError: { name: "MessageAbortedError", message: "interrupted" } })
+  it("reports a v2-aborted child message error as non-retryable with its type preserved", async () => {
+    // Spike R7 shape: an interrupted v2 child ends with finish "error" and
+    // error.type "aborted" — the v1 `name`/`data.isRetryable` fields are
+    // never sent by v2 (@opencode/schema SessionError.Error).
+    const fake = fakeV2Session({ childError: { type: "aborted", message: "interrupted" } })
     const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
 
     expect(result.status).toBe("failed")
     expect(result.error?.code).toBe("child_message_error")
     expect(result.error?.retryable).toBe(false)
-    expect(result.message_error_name).toBe("MessageAbortedError")
+    expect(result.message_error_name).toBe("aborted")
+  })
+
+  it("reports a provider child message error as retryable with its type preserved", async () => {
+    const fake = fakeV2Session({
+      childError: { type: "rate_limited", message: "rate limit exceeded", status: 429, retryAfterMs: 30_000 },
+    })
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("child_message_error")
+    expect(result.error?.retryable).toBe(true)
+    expect(result.message_error_name).toBe("rate_limited")
+  })
+
+  it("fails closed on a child message error with an unrecognized shape", async () => {
+    const fake = fakeV2Session({ childError: "boom" })
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("child_message_error")
+    expect(result.error?.retryable).toBe(true)
+    expect(result.message_error_name).toBe("unknown")
+  })
+
+  it("narrows malformed child message error fields instead of trusting them", async () => {
+    // readV2MessageError must not echo a non-string type or non-number
+    // retryAfterMs: a drifted shape degrades to "unknown"/retryable, never
+    // to a fabricated identity.
+    const fake = fakeV2Session({ childError: { type: 42, message: null, retryAfterMs: "soon" } })
+    const result = await invokeAgent(explicitInput(), hostContext(), dependencies(fake.session))
+
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("child_message_error")
+    expect(result.error?.retryable).toBe(true)
+    expect(result.message_error_name).toBe("unknown")
+  })
+
+  it("reclassifies an aborted child message as the watchdog's cause when the linked abort fired", async () => {
+    // Race guard: wait() and context() can both resolve after the linked
+    // abort fired (our own interrupt lands in the child as error.type
+    // "aborted"); the result must report the abort cause, never
+    // child_message_error. The explicit-model run makes exactly one
+    // context() call, so the hook fires between the final read and the
+    // error classification.
+    const controller = new AbortController()
+    const fake = fakeV2Session({
+      childError: { type: "aborted", message: "interrupted" },
+      afterContext: () => controller.abort(new Error("stop")),
+    })
+    const result = await invokeAgent(
+      explicitInput(),
+      hostContext(controller),
+      dependencies(fake.session, 1_000, controller.signal),
+    )
+
+    expect(result.status).toBe("cancelled")
+    expect(result.error?.code).toBe("cancelled")
+    expect(result.message_error_name).toBeUndefined()
+    expect(fake.calls.interrupts[0]).toMatchObject({ sessionID: "child-session", resume: false })
   })
 
   it("fails closed on an empty final assistant text", async () => {
@@ -675,6 +742,27 @@ describe("extractV2Assistant edge arms", () => {
   it("resolveHostModelV2 throws StructuralHostModelError when the current message is not assistant", async () => {
     const fake = fakeV2Session({ messages: [{ id: "u1", type: "user", time: { created: 1 }, text: "hi" }] })
     await expect(resolveHostModelV2(fake.session, "parent-session", "u1")).rejects.toThrow(/assistant/)
+  })
+})
+
+describe("readV2MessageError", () => {
+  it("reads the v2 SessionError shape: type, message, retryAfterMs", () => {
+    expect(readV2MessageError({ type: "aborted", message: "interrupted" })).toEqual({
+      type: "aborted",
+      message: "interrupted",
+      retryAfterMs: undefined,
+    })
+    expect(readV2MessageError({ type: "rate_limited", message: "slow down", status: 429, retryAfterMs: 30_000 })).toEqual({
+      type: "rate_limited",
+      message: "slow down",
+      retryAfterMs: 30_000,
+    })
+  })
+
+  it("returns an empty shape for non-object errors and drops malformed fields", () => {
+    expect(readV2MessageError("boom")).toEqual({})
+    expect(readV2MessageError(null)).toEqual({})
+    expect(readV2MessageError({ type: 42, message: null, retryAfterMs: "soon" })).toEqual({})
   })
 })
 
