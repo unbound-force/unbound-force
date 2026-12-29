@@ -215,10 +215,25 @@ Each entry follows the format: `- <change-name>: <summary>`.
   the watchdog's cause (timeout, idle, storm or cancelled) instead of
   surfacing as `child_message_error` — the v1-shaped `name` /
   `data.isRetryable` fields the first cut read are never sent by v2.
-  v2 verification: plugin loads under v2.6.6 (no load errors;
-  `invoke_agent` visible to the model), all v1 tests pass unchanged.
-  Instruction-text delta (instruction-lint): AGENTS.md lines
-  585 -> 587 (+2), tokens 7748 -> 7802 (+54).
+  Real-binary v2 verification (pinned `@opencode/cli@2.6.6`,
+  throwaway worktree in a `node:22-slim` container,
+  EnMaaS-driven sessions): the plugin loads with no load errors
+  while the three unported plugins fail v2's schema check as
+  expected; the model reaches `invoke_agent` through v2's
+  `execute` tool (Code Mode mediation, matching spike R7); a
+  child run returns text, model, cost and tokens with a parented
+  child session; a 2 s wall-clock timeout interrupts the child
+  and reports `code: "timeout"` (`kind: "wall_clock"`, elapsed
+  2003 ms) while the child ends `finish: "error"`,
+  `error.type: "aborted"` — the watchdog cause wins over the
+  raw child error; a parent SIGINT mid-child interrupts the
+  child (finish error, no cost or tokens, no orphaned session)
+  and the aborted tool part persists v2's canonical `aborted`
+  error — v2 discards the executor's return value on parent
+  abort, so the durable contract is the interrupt; `git status
+  --ignored` before and after is byte-identical. All v1 tests
+  pass unchanged. Instruction-text delta (instruction-lint):
+  AGENTS.md lines 585 -> 587 (+2), tokens 7748 -> 7802 (+54).
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON  under `.opencode/test/fixtures/storm-replay/`) through the real
   compaction-storm detector at every 30 s sampling phase and pins
