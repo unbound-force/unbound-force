@@ -1496,6 +1496,11 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- council-before-merge: the Review council rule in `AGENTS.md` now
+  asks for a council approval before a PR merges, not before it
+  opens. Code changes after an approval need a new one, and an
+  approval from `/uf.review-pr`, including its light check, counts.
+  The exemptions are unchanged. (Issue #1849)
 - gaze-pr-gate: the `CRAP Gate` on code PRs now judges what the PR
   changed instead of whole-repo totals. It calls Gaze v2.11.0's
   `reusable_gaze_gate.yml`, which scores the PR and its base commit

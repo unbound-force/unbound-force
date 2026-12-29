@@ -594,7 +594,7 @@ enforce. Rules are tagged by severity:
 
 | Command | When | What Happens |
 |---------|------|--------------|
-| `/uf.review-council` | Pre-PR (local) | Discovers available personas, runs them in parallel, produces APPROVE or REQUEST CHANGES |
+| `/uf.review-council` | Before merge, pre- or post-PR (local) | Discovers available personas, runs them in parallel, produces APPROVE or REQUEST CHANGES |
 | `/uf.review-pr [N]` | Post-PR (GitHub) | Reviews a specific PR and analyzes CI results; a re-review after a small fix push runs a light check instead of the council |
 | `/uf.fix-ci [N]` | Post-PR (GitHub) | Diagnose and fix failing CI checks with a gated fix loop (rebase only, never merge) |
 | `/uf.address-feedback [N]` | Post-PR (GitHub) | Triage + address reviewer feedback |
