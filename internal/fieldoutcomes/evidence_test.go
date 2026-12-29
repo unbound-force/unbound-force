@@ -16,7 +16,21 @@ type fakeSource struct {
 	compares map[string]Compare
 	prErr    map[string]error
 	cmpErr   error
+	commits  map[string]Commit
+	commErr  error
 	calls    int
+}
+
+func (f *fakeSource) Commit(repo, sha string) (Commit, error) {
+	f.calls++
+	if f.commErr != nil {
+		return Commit{}, f.commErr
+	}
+	c, ok := f.commits[repo+"@"+sha]
+	if !ok {
+		return Commit{}, errors.New("not found")
+	}
+	return c, nil
 }
 
 func (f *fakeSource) PR(repo string, n int) (PRData, error) {
@@ -54,6 +68,11 @@ func basePR() PRData {
 	return PRData{
 		Info:    PRInfo{State: "closed", Merged: true, Head: "bbbbbbb2"},
 		Commits: []string{"aaaaaaa1000", "33440da344f3", "bbbbbbb2000"},
+		Messages: map[string]string{
+			"aaaaaaa1000":  "feat: first",
+			"33440da344f3": "fix: guard the cache\n\nBody.",
+			"bbbbbbb2000":  "test: cover the guard",
+		},
 	}
 }
 
@@ -218,6 +237,87 @@ func TestAddEvidence_Replies(t *testing.T) {
 				t.Errorf("stats = %+v", st)
 			}
 		})
+	}
+}
+
+func TestAddEvidence_RewrittenCommit(t *testing.T) {
+	root := ReviewComment{ID: 11, Login: "bot", Path: "a.go", Line: 40, Body: "**HIGH**: x", Created: evT0}
+	replied := func(sha string) ReviewComment {
+		return ReviewComment{ID: 12, ReplyTo: 11, Login: "alice", Body: "Addressed in `" + sha + "`: fixed", Created: evT0.Add(time.Minute)}
+	}
+	cases := []struct {
+		name      string
+		sha       string
+		commits   map[string]Commit
+		commErr   error
+		noMsgs    bool
+		inPR      bool
+		rewritten string
+		lookupErr string
+		lookups   int
+	}{
+		{"same message after a rebase", "e95ab7e", map[string]Commit{"acme/widget@e95ab7e": {SHA: "e95ab7e7000", Message: "fix: guard the cache\n\nBody.\n"}},
+			nil, false, true, "33440da344f3", "", 1},
+		{"no PR commit with its message", "e95ab7e", map[string]Commit{"acme/widget@e95ab7e": {SHA: "e95ab7e7000", Message: "fix: something else"}},
+			nil, false, false, "", "", 1},
+		{"empty message never matches", "e95ab7e", map[string]Commit{"acme/widget@e95ab7e": {SHA: "e95ab7e7000"}},
+			nil, false, false, "", "", 1},
+		{"commit lookup fails", "e95ab7e", nil, errors.New("gone"), false, false, "", "commit lookup failed: gone", 1},
+		{"in the PR by SHA needs no lookup", "33440da", nil, nil, false, true, "", "", 0},
+		{"no messages kept, no lookup", "e95ab7e", nil, nil, true, false, "", "", 0},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := basePR()
+			if tc.noMsgs {
+				pr.Messages = nil
+			}
+			pr.Comments = []ReviewComment{root, replied(tc.sha)}
+			// two findings on one comment's lines share a lookup.
+			rows := []Row{evRow("c1", "a.go", 40, "HIGH", "x"), evRow("c2", "a.go", 40, "HIGH", "x")}
+			pr.Comments = append(pr.Comments, ReviewComment{ID: 21, Login: "bot", Path: "a.go", Line: 40, Body: "**HIGH**: x", Created: evT0},
+				ReviewComment{ID: 22, ReplyTo: 21, Login: "alice", Body: replied(tc.sha).Body, Created: evT0.Add(time.Minute)})
+			src := &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}, commits: tc.commits, commErr: tc.commErr}
+			st := AddEvidence(rows, EvidenceOptions{Source: src})
+			for _, r := range rows {
+				rp := r.Evidence.Reply
+				if rp == nil {
+					t.Fatalf("no reply: %+v", r.Evidence)
+				}
+				if rp.CommitInPR != tc.inPR || rp.RewrittenAs != tc.rewritten || rp.LookupError != tc.lookupErr {
+					t.Errorf("reply = %+v", rp)
+				}
+			}
+			if st.Commits != tc.lookups {
+				t.Errorf("commit lookups = %d, want %d", st.Commits, tc.lookups)
+			}
+			if tc.commErr != nil && (st.CommitsFailed != 1 || st.FirstError == nil) {
+				t.Errorf("stats = %+v", st)
+			}
+		})
+	}
+}
+
+func TestAddEvidence_RewrittenCommitRateLimited(t *testing.T) {
+	pr := basePR()
+	pr.Comments = []ReviewComment{
+		{ID: 11, Login: "bot", Path: "a.go", Line: 40, Body: "**HIGH**: x", Created: evT0},
+		{ID: 12, ReplyTo: 11, Login: "alice", Body: "Addressed in `e95ab7e`: fixed", Created: evT0.Add(time.Minute)},
+		{ID: 21, Login: "bot", Path: "a.go", Line: 50, Body: "**HIGH**: y", Created: evT0},
+		{ID: 22, ReplyTo: 21, Login: "alice", Body: "Addressed in `f00dfee`: fixed", Created: evT0.Add(time.Minute)},
+	}
+	rows := []Row{evRow("c1", "a.go", 40, "HIGH", "x"), evRow("c1", "a.go", 50, "HIGH", "y")}
+	src := &fakeSource{prs: map[string]PRData{"acme/widget#7": pr}, commErr: fmt.Errorf("gh: %w", ErrRateLimited)}
+	st := AddEvidence(rows, EvidenceOptions{Source: src})
+	if !st.RateLimited || st.Commits != 1 {
+		t.Errorf("stats = %+v", st)
+	}
+	errs := []string{rows[0].Evidence.Reply.LookupError, rows[1].Evidence.Reply.LookupError}
+	if !strings.HasPrefix(errs[0], "commit lookup failed") && !strings.HasPrefix(errs[1], "commit lookup failed") {
+		t.Errorf("lookup errors = %q", errs)
+	}
+	if errs[0] != reasonRateLimited && errs[1] != reasonRateLimited {
+		t.Errorf("lookup errors = %q, want one skipped after the limit", errs)
 	}
 }
 
@@ -417,6 +517,28 @@ func TestCachedSource(t *testing.T) {
 	if next.calls != 4 {
 		t.Errorf("calls = %d, want 4", next.calls)
 	}
+	// a closed PR cached before messages were kept is asked again.
+	old := basePR()
+	old.Messages = nil
+	if err := writeCache(filepath.Join(dir, "pr", "acme", "widget", "9.json"), old); err != nil {
+		t.Fatal(err)
+	}
+	next.prs["acme/widget#9"] = basePR()
+	if pr, err := c.PR("acme/widget", 9); err != nil || pr.Messages == nil {
+		t.Errorf("stale PR = %+v, %v", pr, err)
+	}
+	if pr, err := c.PR("acme/widget", 9); err != nil || pr.Messages == nil || next.calls != 5 {
+		t.Errorf("refreshed PR = %+v, %v, calls %d", pr, err, next.calls)
+	}
+	next.commits = map[string]Commit{"acme/widget@e95ab7e": {SHA: "e95ab7e7000", Message: "fix"}}
+	for range 2 {
+		if cm, err := c.Commit("acme/widget", "e95ab7e"); err != nil || cm.Message != "fix" {
+			t.Errorf("Commit = %+v, %v", cm, err)
+		}
+	}
+	if next.calls != 6 {
+		t.Errorf("calls = %d, want 6", next.calls)
+	}
 	warm := &fakeSource{}
 	rows := []Row{evRow("c1", "a.go", 40, "HIGH", "x")}
 	st := AddEvidence(rows, EvidenceOptions{Source: CachedSource{Dir: dir, Next: warm}})
@@ -448,6 +570,15 @@ func TestCachedSource_Errors(t *testing.T) {
 	}
 	if _, err := c.PR("acme/widget", 9); err == nil {
 		t.Error("next PR fails: want error")
+	}
+	if _, err := c.Commit("bad repo", "e95ab7e"); err == nil {
+		t.Error("bad commit repo: want error")
+	}
+	if _, err := c.Commit("acme/widget", "../x"); err == nil {
+		t.Error("bad commit sha: want error")
+	}
+	if _, err := c.Commit("acme/widget", "e95ab7e"); err == nil {
+		t.Error("next commit fails: want error")
 	}
 	bad := filepath.Join(dir, "pr", "acme", "widget", "7.json")
 	if err := os.MkdirAll(filepath.Dir(bad), 0o755); err != nil {

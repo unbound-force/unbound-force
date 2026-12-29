@@ -35,7 +35,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
   adds an evidence section that checks each signal against triage
   decisions and shows untriaged and unmatched findings as
   inferred; outcomes and rates are unchanged. Lookups use gh's
-  REST calls, cached on disk, and stop after a rate limit
+  REST calls, cached on disk, and stop after a rate limit. An
+  addressed reply's commit that a rebase rewrote still counts as
+  in the PR when a PR commit has the same message (`rewritten_as`)
   (Spec: openspec/changes/field-outcomes-evidence)
 - triage-dispatch-link: feedback-triage schema 1.2.0 adds optional
   `dispatch_correlation_id` and `head_sha`, so a triage round names
@@ -1494,6 +1496,11 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- council-before-merge: the Review council rule in `AGENTS.md` now
+  asks for a council approval before a PR merges, not before it
+  opens. Code changes after an approval need a new one, and an
+  approval from `/uf.review-pr`, including its light check, counts.
+  The exemptions are unchanged. (Issue #1849)
 - gaze-pr-gate: the `CRAP Gate` on code PRs now judges what the PR
   changed instead of whole-repo totals. It calls Gaze v2.11.0's
   `reusable_gaze_gate.yml`, which scores the PR and its base commit
