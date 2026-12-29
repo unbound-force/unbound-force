@@ -142,7 +142,7 @@ The meta repo also repeats this transitive job on the daily schedule
 a push; hero repos copying the recipe should wire their copy into
 their own scheduled workflow the same way.
 
-## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect 4.1.0, @opencode/plugin 2.6.6, cross-spawn)
+## Plugin dependency pins (zod 4.6.6, toml 5.0.1, effect 4.1.0, @opencode/plugin 2.6.6, cross-spawn, glob, minimatch, tar)
 
 The throwaway-lock scan surfaced five HIGH advisories in the review
 plugin's dependencies. PR #957 fixed them in the scaffolded
@@ -172,10 +172,10 @@ it exactly, not merely to force a patched transitive. 4.1.0 is a
 later release on the same effect line and carries the
 GHSA-chp3-j5qr-2vfr remediation (cookie attribute injection,
 fixed in the 4.0.0-beta.103 line); `npm audit` on the installed
-plugin tree reports no `effect` advisories as of 2026-12-22 (the
-remaining transitive findings ride via `@opencode/util`'s npmcli
-tree — `tar`, `glob`, `minimatch` — and have no upstream fix at the
-pin).
+plugin tree reports no `effect` advisories as of 2026-12-22. The
+transitive findings that ride via `@opencode/util`'s npmcli tree
+(`tar`, `glob`, `minimatch`) are covered by their own overrides
+below.
 
 Two Windows advisories in `cross-spawn` 7.0.6 followed:
 GHSA-ghv9-86vm-4v8m (Critical — command injection when spawning
@@ -186,6 +186,20 @@ declares `cross-spawn` exactly at 7.0.6, so the `overrides` entry
 forces the nested copy onto 7.1.2, the latest 7.1.x patch. Drop the
 override once `@opencode-ai/sdk` declares 7.1.0 or later itself;
 an override would otherwise pin a newer upstream copy back down.
+
+The `@opencode/plugin` 2.6.6 migration surfaced the npmcli
+transitives under `@opencode/util`: it pins `glob` 13.0.5 and
+`minimatch` 10.2.5 exactly, and `tar` resolves through pacote's
+and node-gyp's `^7.x` ranges — none of which reach the fixed
+versions (glob 14.0.6 for GHSA-3g3m-2fjr-6pw4 and
+GHSA-qxr8-q827-836c, minimatch 11.0.8 for GHSA-c859-jr93-m5j4
+and GHSA-g3hv-75wg-m249, tar 8.1.6 for the GHSA-2h56-6pjq-xv8m
+cluster among twenty advisories). The `overrides` block forces
+`glob` 14.0.9, `minimatch` 11.0.31 and `tar` 8.2.3 — the latest
+patch of each fixing major — over every copy, the same mechanism
+the pins above use; the throwaway-lock scan is red with the
+upstream pins and green with these overrides. Drop each override
+once its declaring package carries a fixed version in range.
 
 **Picking up the fix in a hero repository.** Re-running `uf init`
 merges the new pins into `.opencode/package.json`: it adds missing
@@ -202,19 +216,21 @@ as drift. It does not read `overrides`, so confirm the nested copies
 with:
 
 ```bash
-(cd .opencode && npm ls zod toml effect cross-spawn @opencode/plugin)
+(cd .opencode && npm ls zod toml effect cross-spawn glob minimatch tar @opencode/plugin)
 ```
 
 Every `zod` entry should read 4.6.6, every `toml` entry 5.0.1,
 every `effect` entry 4.1.0, every `@opencode/plugin` entry 2.6.6,
-and every `cross-spawn` entry 7.1.2.
+every `cross-spawn` entry 7.1.2, every `glob` entry 14.0.9, every
+`minimatch` entry 11.0.31, and every `tar` entry 8.2.3.
 
 **Provenance.** This repository records the verification trail in
 `internal/scaffold/testdata/plugin-package-provenance.json`: for each
 direct pin its version, license, and registry maintainers (with the
 `@opencode/plugin` pin additionally carrying its upstream git head and
 npm integrity hash), and for
-each security override (`cross-spawn`, `effect`, `toml`, `uuid`, `zod`) its version, upstream
+each security override (`cross-spawn`, `effect`, `glob`,
+`minimatch`, `tar`, `toml`, `uuid`, `zod`) its version, upstream
 git head, and npm integrity hash, with the date they were verified
 (`verified_at`). A scaffold test fails if the shipped pins and that
 record drift apart. Rollback is a revert of the pin commit: PR
@@ -222,4 +238,7 @@ record drift apart. Rollback is a revert of the pin commit: PR
 override restores effect 4.0.0-beta.103 (its value before the
 2.6.6 migration — the pre-migration beta-83 note no longer
 applies); reverting the cross-spawn
-override restores cross-spawn 7.0.6.
+override restores cross-spawn 7.0.6; reverting the `glob`,
+`minimatch` or `tar` override restores the npmcli tree's
+vulnerable resolution (glob 13.0.5, minimatch 10.2.5,
+tar 7.5.24).

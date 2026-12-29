@@ -1885,6 +1885,9 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	expectedOverrides := map[string]string{
 		"cross-spawn": "7.1.2",
 		"effect":      "4.1.0",
+		"glob":        "14.0.9",
+		"minimatch":   "11.0.31",
+		"tar":         "8.2.3",
 		"toml":        "5.0.1",
 		"uuid":        "13.0.1",
 		"zod":         "4.6.6",
@@ -1974,8 +1977,8 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 		"@vitest/coverage-v8": {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"yaml":                {version: "2.9.1", project: "yaml", license: "ISC"},
 	}
-	if provenance.VerifiedAt != "2026-12-22" {
-		t.Errorf("provenance verification date = %q, want 2026-12-22", provenance.VerifiedAt)
+	if provenance.VerifiedAt != "2026-12-29" {
+		t.Errorf("provenance verification date = %q, want 2026-12-29", provenance.VerifiedAt)
 	}
 	if len(provenance.Packages) != len(expectedPackages) {
 		t.Errorf("provenance has %d packages, want %d", len(provenance.Packages), len(expectedPackages))
@@ -2029,6 +2032,30 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 			Integrity:    "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==",
 			MaintainedBy: "Effect",
 			ProjectURL:   "https://github.com/Effect-TS/effect",
+		},
+		"glob": {
+			Version:      "14.0.9",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "8936a8bcb713b474d2d38907bddc4e985a078241",
+			Integrity:    "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/node-glob",
+		},
+		"minimatch": {
+			Version:      "11.0.31",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "d88eafeae39f99612d4fcd5251357137cff899e0",
+			Integrity:    "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/minimatch",
+		},
+		"tar": {
+			Version:      "8.2.3",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "bcd8e21d630d701dcd4323a914f89c86facbe12f",
+			Integrity:    "sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/node-tar",
 		},
 		"toml": {
 			Version:      "5.0.1",
