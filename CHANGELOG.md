@@ -2136,6 +2136,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- npmcli-security-overrides: the `@opencode/plugin` 2.6.6 migration
+  surfaced the npmcli transitives under `@opencode/util` in the
+  plugin transitive OSV scan — 30 advisories across `glob` 13.0.5,
+  `minimatch` 10.2.5 and `tar` 7.5.24, which the declaring packages
+  pin exactly or cap below the fixed versions. The plugin suite
+  manifest (and its scaffold mirror) now override them to `glob`
+  14.0.9, `minimatch` 11.0.31 and `tar` 8.2.3 — the latest patch of
+  each fixing major — with provenance (upstream git head and npm
+  integrity) recorded in
+  `internal/scaffold/testdata/plugin-package-provenance.json`. The
+  throwaway-lock scan is the verification: red with the upstream
+  pins, green with the overrides. (Part of #1866; epic #1854)
 - review-pr-runner-shutdown: `/uf.review-pr` no longer requests
   changes over a quality gate whose Actions runner was shut down.
   GitHub records such a check as failed, so an approval turned into

@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-22",
+  "verified_at": "2026-12-29",
   "packages": {
     "@opencode-ai/plugin": {
       "version": "1.19.0",
@@ -83,6 +83,30 @@
       "integrity": "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==",
       "maintained_by": "Effect",
       "project_url": "https://github.com/Effect-TS/effect"
+    },
+    "glob": {
+      "version": "14.0.9",
+      "license": "BlueOak-1.0.0",
+      "git_head": "8936a8bcb713b474d2d38907bddc4e985a078241",
+      "integrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+      "maintained_by": "isaacs",
+      "project_url": "https://github.com/isaacs/node-glob"
+    },
+    "minimatch": {
+      "version": "11.0.31",
+      "license": "BlueOak-1.0.0",
+      "git_head": "d88eafeae39f99612d4fcd5251357137cff899e0",
+      "integrity": "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==",
+      "maintained_by": "isaacs",
+      "project_url": "https://github.com/isaacs/minimatch"
+    },
+    "tar": {
+      "version": "8.2.3",
+      "license": "BlueOak-1.0.0",
+      "git_head": "bcd8e21d630d701dcd4323a914f89c86facbe12f",
+      "integrity": "sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==",
+      "maintained_by": "isaacs",
+      "project_url": "https://github.com/isaacs/node-tar"
     },
     "toml": {
       "version": "5.0.1",
