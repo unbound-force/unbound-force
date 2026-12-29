@@ -1,10 +1,40 @@
-# Findings: OpenCode v2 coexistence check (#798)
+# OpenCode v2 spike findings (#798)
+
+Input for the migration spec (#799). R1 to R6 are by srslypleaswaite
+(from PR #1708, OpenCode 2.6.6, 2026-12-22), corrected on 2026-12-29.
+R7 was added on 2026-12-29 with OpenCode 2.7.0.
+
+## What the port has to handle
+
+- A plugin that only has the v1 `server()` form doesn't load on v2.
+  Every plugin needs `setup()` too (R2, R7).
+- Plugins can keep using `Bun.spawn` and `Bun.YAML` (R7).
+- `session.prompt` returns at once. Read the answer with `wait`, then
+  `context` (R7).
+- `OPENCODE_PERMISSION` does nothing on v2, and v2 allows paths
+  outside the project by default. Anything that relies on it to
+  confine an agent loses that protection without an error (R7).
+- `opencode attach`, `opencode export` and `run --pure` are gone (R6,
+  R7).
+- v1 and v2 need separate worktrees and separate serve ports (R3, R4).
+
+## Still open
+
+- The repo-write check (R2) ran with all four uf plugins failing to
+  load, so it doesn't show what they write on v2. Repeat it once they
+  are ported.
+- Whether every agent, command and skill loads and behaves on v2, and
+  whether v2 loses anything when it reads our v1-shaped config.
+- Usage and model-mismatch reporting through a real council run.
+- The fleet's own plugins on v2 (#1177).
+
+## Test setup for R1 to R6
 
 **Date**: 2026-12-22
-**Runner**: macOS arm64 hub (this machine) via `podman` 6.2.1
+**Runner**: the author's Mac (macOS arm64, not the fleet's hub) via `podman` 6.2.1
 (`podman-machine-default`, libkrun) for the container leg; direct
 host run for the FR-5 macOS confirmation.
-**Hub v2 install**: `~/.local/share/opencode-v2` (npm prefix,
+**v2 install on that Mac**: `~/.local/share/opencode-v2` (npm prefix,
 `@opencode/cli@2.6.6`, integrity
 `sha512-G+Wo5gYbI4NDi8pYgwHONLvk9mAjy15QH4rOjP55wNcjMEJrOx+oqC6hJN5Zvui9ZVZ9tVxE3QqIa9/4SQ3AtQ==`,
 matching the container's v2.6.6), invoked only through
@@ -48,9 +78,8 @@ bun cache, plugin watchers) landed under `/scratch`.
 
 ## R2 — Repo-write audit (FR-2)
 
-Procedure: `scripts/coexistence-audit.sh snapshot` → run v2 →
-`diff` → `classify`. Snapshot format TSV (sha1, size, mode, path),
-`.git/` excluded.
+Procedure: list every file (sha1, size, mode, path; `.git/` excluded),
+run v2, list again, compare. The script is in PR #1708.
 
 Run 1 (fresh worktree, no `npm install`): 5,400 files baseline.
 `opencode run "Reply with exactly: pong"` exited 0 with `pong`
@@ -58,7 +87,7 @@ Run 1 (fresh worktree, no `npm install`): 5,400 files baseline.
 container; Ollama reachable at `host.containers.internal:11434`).
 Delta: **1 create** —
 
-| Delta | Class (harness) | Provenance |
+| Delta | Class (by path) | Provenance |
 |---|---|---|
 | `.uf/replicator/replicator.log` (0 bytes) | v2-only (path regex) | Written by the `replicator serve` MCP server, not by v2; v1 writes the same file when the same MCP config loads. Gitignored (`*.log`). |
 
@@ -67,9 +96,11 @@ Plugin loads failed (expected, see below). Re-baseline after
 re-run `opencode run` (exit 0, `pong`):
 
 **Delta: 0 changes.** No create/modify/delete in `.opencode/`,
-`opencode.json`, lockfiles, or anywhere else in the repo.
+`opencode.json`, lockfiles, or anywhere else in the repo. This was a
+one-line prompt with no tool calls, and the four uf plugins didn't
+load, so it covers v2 itself and not our plugins.
 
-Harness caveat: the `v1-relevant` classifier is a path regex; the
+Caveat: the `v1-relevant` classifier is a path regex; the
 replicator log is tagged v2-only by path, but its provenance is a
 shared MCP server, i.e. benign and identical under v1.
 
@@ -106,17 +137,17 @@ wrapper or A/B harness must set explicit `--port` (or `--port 0`)
 for at least one side. Ephemeral server passwords are generated per
 run in both majors; not recorded here.
 
-## R5 — macOS hub confirmation (FR-5)
+## R5 — macOS confirmation (FR-5)
 
-Ran `~/.local/bin/opencode-v2 debug paths` on this hub (macOS arm64):
+Ran `~/.local/bin/opencode-v2 debug paths` on the author's Mac (arm64):
 
 | Entry | Resolved path | Follows wrapper XDG |
 |---|---|---|
-| home | /Users/swaite | n/a |
-| data | /Users/swaite/.local/share/opencode-v2/xdg/data/opencode | yes |
-| cache | /Users/swaite/.local/share/opencode-v2/xdg/cache/opencode | yes |
-| config | /Users/swaite/.local/share/opencode-v2/xdg/config/opencode | yes |
-| state | /Users/swaite/.local/share/opencode-v2/xdg/state/opencode | yes |
+| home | ~ | n/a |
+| data | ~/.local/share/opencode-v2/xdg/data/opencode | yes |
+| cache | ~/.local/share/opencode-v2/xdg/cache/opencode | yes |
+| config | ~/.local/share/opencode-v2/xdg/config/opencode | yes |
+| state | ~/.local/share/opencode-v2/xdg/state/opencode | yes |
 | tmp | /private/var/folders/wf/rmgl2mnd1_q790f3n2n_zmtm0000gn/T/opencode | no — per-user TMPDIR |
 | bin | .../xdg/cache/opencode/bin | yes |
 | log | .../xdg/data/opencode/log | yes |
@@ -129,24 +160,15 @@ defaults are XDG-shaped anyway: `~/.local/share/opencode`,
 `~/.cache/opencode`, `~/.config/opencode`, `~/.local/state/opencode`,
 tmp = per-user TMPDIR. Same layout as v1's defaults.
 
-Hub-specific findings that **contradict #797's verified facts**:
+Also seen on that Mac:
 
-- `/opt/homebrew/bin/opencode` is now **v2.4.5** (brew pulled v2).
-  PATH order still resolves `opencode` to `~/.local/bin/opencode`
-  (v1.19.6), but the brew copy is v2 — the exact accident #797's
-  Phase 0 v1-pin was meant to prevent. Any fresh shell with a
-  different PATH order (or a tool that resolves Homebrew first)
-  gets v2.4.5.
-- The hub no longer runs "opencode 1.19.0 from /opt/homebrew/bin"
-  (verified fact, 2026-11-16). v1 lives at
-  `~/.opencode-1.19.6/bin/opencode` (symlinked from `~/.local/bin`).
-- v1 and v2 on this hub share `$TMPDIR/opencode` (both resolve
-  `tmp` there). It is per-user, but it is not major-isolated.
-- This shell env sets `XDG_CONFIG_HOME=/Users/swaite/.config/opencode-enmaas`
-  and `XDG_DATA_HOME=/Users/swaite/.local/share/opencode-enmaas`
-  (enmaas profile); the wrapper overrides both, but any v2 process
-  started *without* the wrapper in such a shell inherits the enmaas
-  dirs and would share them with the v1 enmaas profile.
+- `/opt/homebrew/bin/opencode` was v2.4.5: Homebrew ships v2 now. PATH
+  order still picked v1.19.6. This is the accident the Phase 0 v1 pin
+  is meant to prevent, and any machine with a Homebrew copy can hit it.
+- v1 and v2 share `$TMPDIR/opencode`. It is per user, not per major.
+- A shell that already sets `XDG_CONFIG_HOME` or `XDG_DATA_HOME` passes
+  them to any v2 started without the wrapper, which would then share
+  those directories with v1.
 
 ## R4 — Isolation decision (FR-4)
 
@@ -164,11 +186,7 @@ Hub-specific findings that **contradict #797's verified facts**:
   CI.
 - Both sides must also pin explicit serve ports when running
   concurrently (see R3).
-- FR-5 resolved: wrapper XDG overrides hold on the macOS hub, and
-  v2's macOS defaults are XDG-shaped anyway (see R5). The hub itself
-  needs attention: brew's `opencode` is now v2.4.5 (see R5), so the
-  v1 pin the umbrella assumes is not currently enforced at
-  /opt/homebrew/bin.
+- FR-5 resolved: the wrapper's XDG overrides hold on macOS (see R5).
 
 ## Net assessment
 
@@ -177,10 +195,7 @@ original proposal: (1) worktree is mandatory by default (per R4), and
 (2) concurrent serve runs need distinct `--port` values (per R3).
 Plugin port (#714) is confirmed blocked on the default-export
 dual-entry form; nothing else in the repo write path is in v2's way.
-The macOS hub confirmation passed (R5) — but R5 also disproves
-#797's "hub runs opencode 1.19.0 from /opt/homebrew/bin" verified
-fact: Homebrew now ships v2.4.5 there. The wrapper's isolated XDG
-dirs, not PATH luck, are what keep this hub's v1 environment intact.
+The macOS confirmation passed (R5).
 
 ## R6 — Surface audits (#798, 2026-12-22)
 
@@ -191,21 +206,22 @@ LSP", Gaze protocol "LSP-like transport"). v2's lack of LSP is a
 non-issue for us.
 
 ### CLAUDE.md
-Root `CLAUDE.md` and `.cursorrules` were removed by
-`openspec/changes/remove-bridge-file-scaffolding`. No repo relies on
-the CLAUDE.md fallback — v2's AGENTS.md-only discovery breaks nothing
-here. Scaffold reference in `.specify/scripts/bash/update-agent-context.sh`
-(sets `CLAUDE_FILE`) is dead weight but harmless; noted, not changed.
+This repo has no root `CLAUDE.md`: `remove-bridge-file-scaffolding`
+removed it. But gaze, replicator, eval-infra, intake-kit and snake-eyes
+still have one (default branches, 2026-12-29). In the four
+unbound-force repos it imports `AGENTS.md`, an agent file and the
+convention packs. v2 reads only `AGENTS.md`, so it won't get those
+imports. gaze, replicator and eval-infra also name the packs in
+`AGENTS.md`. Check that this is enough when each repo moves (#1855).
 
 ### Server-API usage outside plugins
-- `cmd/unbound-force/sandbox.go` — prose only (`opencode attach`,
-  containerized sessions); no direct server-API calls.
-- `specs/028-sandbox-command/contracts/sandbox-api.md` — spec for the
-  sandbox wire protocol, mentions `127.0.0.1:4096` as the default
-  serve address; spec text only. Action: sandbox docs/spec assume v1
-  defaults on both ports and CLI behavior — re-check at #1180.
-- No Go/TS code calls the opencode HTTP API (no `/session` HTTP
-  clients, no fixed-4096 consumers) found.
+- `internal/sandbox` uses the server. It fixes the port at 4096
+  (`DefaultServerPort` in `config.go`), polls it for health, and runs
+  `opencode attach <url>` (`podman.go`). `attach` is gone in v2 (R7), so
+  `uf sandbox` breaks there. #1180 covers it.
+- `specs/028-sandbox-command/contracts/sandbox-api.md` documents the
+  same port.
+- No client for the session API was found outside the plugins.
 
 ### council-review-action (opencode CLI direct usage)
 `council-review-action/scripts/run-review.sh` invokes
@@ -223,6 +239,10 @@ Against v2.6.6:
 - Model format default `google-vertex-anthropic/claude-sonnet-4-6`
   (provider/model) — v2 wants `provider/model#variant` for variants;
   plain provider/model still accepted per help text.
+- A replacement was tested the next day: run from a copy of the PR
+  without its `.opencode/` or config, with every tool denied except
+  `read`, `glob` and `grep`. Details:
+  https://github.com/unbound-force/unbound-force/issues/798#issuecomment-7994716740
 - `ci_eval*.yml` install a pinned opencode and serve it on a fixed
   port for eval fixtures — same fixed-port concern as R3; pin lives
   in `.eval/lib/pins.sh` (not re-resolved here).
@@ -239,10 +259,8 @@ Production code (excluding tests/helpers):
 | invoke-agent | 0 | no Bun APIs — confirms its choice as the proof-of-pattern port |
 
 15 `Bun.spawn` sites across 2 plugins plus the shared YAML parser are
-the full Bun surface. v2's plugin runtime must provide all three
-(v2.6.6 container loaded plugins far enough to hit schema validation,
-not runtime — Bun availability unverified; treat Bun.spawn as the
-riskiest item after the default-export break).
+the full Bun surface at `cfa1aec1`. `main` moves: count again when each
+port starts. v2's plugin runtime provides all of it (R7).
 
 ### `experimental.todo: true` (risk register)
 A/B in container (v2.6.6, minimal config):
@@ -269,3 +287,81 @@ leave in shared v1-shaped config.
 Both full-shape repos (intake-kit, containerfile) track the same four
 plugins and will need the dual-entry port too; intake-kit's lingering
 `CLAUDE.md` bridge is independent of v2.
+
+## R7 — Plugin runtime, sessions and permissions (2026-12-29)
+
+Setup: `@opencode/cli@2.7.0` from npm in a throwaway
+`node:22-slim` container (Linux arm64), a two-file test repo, and small
+probe plugins written for this check. The model was v2's free default,
+`big-pickle`. One run each.
+
+### Bun
+
+Plugins run inside Bun 1.4.4. `Bun.spawn` ran a command and returned its
+output, and `Bun.YAML.parse` worked. The 15 `Bun.spawn` calls and
+`createBunYamlParser` don't need replacing for v2.7.0.
+
+### Loading
+
+- `{ id, setup }` in `.opencode/plugins/<name>/index.ts` loads with no
+  config entry.
+- `{ id, server }` fails with `Plugin must export a default definition
+  with an id and an effect or setup function`. `server()` never runs.
+  So a test plugin must have `setup()`, or it can't show that v2 loaded
+  it. The hostile-repo fixture in PR #1708 only has `server()`; fix
+  that when #1707 uses it.
+- A tool added with `ctx.tool.transform` wasn't offered to the model
+  directly. The model reached it through v2's `execute` tool (Code
+  Mode). Tools have a `codemode` option, which wasn't tested. The spec
+  should decide how the council's tools are exposed.
+
+### Child sessions
+
+A plugin tool created a child session, prompted it and read the answer:
+
+| Step | Result |
+|---|---|
+| `session.create({ parentID, title })` | Child created, `parentID` set |
+| `session.prompt({ sessionID, text })` | Returned in 2 ms with the queued message (`delivery: "steer"`) |
+| `session.wait({ sessionID })` | Returned nothing once the child was done (2 s) |
+| `session.context({ sessionID })` | Messages: `user`, `assistant`, `idle` |
+| `session.interrupt({ sessionID, continue: false })` | `{ interrupted: true }`; a following `wait` returned within 41 ms |
+
+- The assistant message carries `agent`, `model: { id, providerID }`,
+  `finish`, `cost` and `tokens: { input, output, reasoning, cache }`.
+  That covers what usage and model-mismatch reporting read.
+- Its text is in `content[]`, next to `reasoning` and tool entries.
+- After an interrupt, `finish` is `error`, `error.type` is `aborted`,
+  and there is **no `cost` or `tokens`**. `wait` doesn't throw, so the
+  executor must check `error` itself.
+- When a child ends, v2 also adds a `synthetic` message with its result
+  to the parent. The council must not read it as a second answer.
+
+### Command line
+
+| v1 | v2.7.0 |
+|---|---|
+| `opencode export <id>` | Gone (prints help). Use `opencode session export <id>`; it returns `info` and `messages` |
+| `opencode attach <url>` | Gone (prints help). `opencode --server <url>` is the documented replacement, not tested |
+| `opencode session list --format json` | Works, with `id`, `title`, `created`, `updated`, `directory`, `projectId` |
+
+In the export, `type` and `model` sit on the message itself, not under
+`info`, and the parts are in `content`.
+
+The unauthenticated `/global/health` and `/health` both answer
+200.
+
+### Permissions
+
+An agent was asked to read a file outside the project:
+
+| Setting | Result |
+|---|---|
+| None | Read it |
+| `OPENCODE_PERMISSION` with `external_directory` denied | **Read it** |
+| `OPENCODE_CONFIG_CONTENT` with the same rule | Refused: `Permission denied: external_directory` |
+
+The name `OPENCODE_PERMISSION` doesn't appear in the v2.7.0 program at
+all. Pass the rules through `OPENCODE_CONFIG_CONTENT` instead. It also
+refused without `--standalone`. A long-running background server wasn't
+tested.
