@@ -238,7 +238,7 @@ jobs:
     name: CRAP Gate
     permissions:
       contents: read
-    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@9b13f896c81e2a1d0395a2b674d3edc3602c27ea  # v2.11.0
+    uses: unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml@5583b130748915abf92643a350690c33f2eb4e11  # v2.11.1
     with:
       coverage-artifact: coverage-out
       base-coverage-artifact: base-coverage-out
