@@ -6,6 +6,24 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- uf-finale-gh-argv: `uf-finale`'s four `gh` subprocess call sites
+  (`uf_finale_pr_context`'s pr-view and repo-view, `uf_finale_create_pr`,
+  `uf_finale_ci_poll`'s merge pre-check) now execute through
+  `execFileSync("gh", [argv])` argument arrays instead of `execSync`
+  shell strings, removing the shell layer from every call so no
+  metacharacter in a user- or LLM-controlled title, body-file path,
+  repo slug, or PR number can alter the command (#1896 review
+  feedback, UF-FR-003). The `--body-file` temp path, `--repo` flag,
+  and `String(pr)` each pass as single argv elements, and the title
+  escaping machinery (backtick, `$()`, `${}`, quote doubling) is
+  deleted with the shell it defended. The scaffold mirror
+  (`internal/scaffold/assets/opencode/plugins/uf-finale/index.ts`)
+  is overwritten byte-identical in the same commit. All three suites
+  (`.opencode/test/uf-finale.test.ts`, `uf-finale-v2.test.ts`,
+  `golden-output-shape.test.ts`) now mock ONE `execFileSync`
+  subprocess router (git exact-key, gh ordered-regex over the joined
+  argv), and the create-PR assertion joins `mock.calls[0][1]` argv
+  instead of matching a shell string.
 - opencode-v2-uf-finale-port: the `uf-finale` plugin exports a dual
   v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
   same source loads under OpenCode v1 and OpenCode v2 (#1851, Phase 1

@@ -1,4 +1,4 @@
-import { execSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import {
   readFileSync,
   writeFileSync,
@@ -710,8 +710,9 @@ async function ufFinalePrContext(
     let existingPr: { number: number; url: string; title: string } | null =
       null
     try {
-      const prJson = execSync(
-        "gh pr view --json number,url,title",
+      const prJson = execFileSync(
+        "gh",
+        ["pr", "view", "--json", "number,url,title"],
         { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
       ).trim()
       const parsed = JSON.parse(prJson) as {
@@ -754,14 +755,15 @@ async function ufFinalePrContext(
       }
 
       // D2/D3: exactly one combined gh call per invocation. The
-      // slug passed the D3 allow-lists before this interpolation;
-      // anything else takes the no-argument form with gh's own
-      // default resolution.
-      const repoViewCommand =
+      // slug passed the D3 allow-lists; anything else takes the
+      // no-argument form with gh's own default resolution. The
+      // argument array keeps the shell layer out of the call
+      // entirely (UF-FR-003).
+      const repoViewArgs =
         slug === null
-          ? "gh repo view --json isFork,parent"
-          : `gh repo view ${slug.owner}/${slug.name} --json isFork,parent`
-      const repoJson = execSync(repoViewCommand, {
+          ? ["repo", "view", "--json", "isFork,parent"]
+          : ["repo", "view", `${slug.owner}/${slug.name}`, "--json", "isFork,parent"]
+      const repoJson = execFileSync("gh", repoViewArgs, {
         cwd,
         encoding: "utf-8",
         stdio: ["pipe", "pipe", "pipe"],
@@ -997,21 +999,24 @@ async function ufFinaleCreatePr(
 
     // Step 3: Execute gh pr create.
     // targetRepo was validated in Step 0 before any side effects.
-    const repoFlag = input.targetRepo
-      ? ` --repo ${input.targetRepo}`
-      : ""
-    // Shell-escape the title to prevent injection via backticks,
-    // $(), ${}, and double quotes.
-    const escapedTitle = input.title
-      .replace(/\\/g, "\\\\")
-      .replace(/"/g, '\\"')
-      .replace(/`/g, "\\`")
-      .replace(/\$\(/g, "\\$(")
-      .replace(/\$\{/g, "\\${")
-    const cmd =
-      `gh pr create --title "${escapedTitle}" --body-file "${bodyPath}"${repoFlag}`
+    // Argument-array execution removes the shell layer entirely
+    // (UF-FR-003): the title, body-file path, and repo flag each
+    // become single argv elements, so no shell metacharacter in
+    // the user- and LLM-controlled title or body can alter the
+    // call.
+    const createPrArgs = [
+      "pr",
+      "create",
+      "--title",
+      input.title,
+      "--body-file",
+      bodyPath,
+    ]
+    if (input.targetRepo) {
+      createPrArgs.push("--repo", input.targetRepo)
+    }
 
-    const output = execSync(cmd, {
+    const output = execFileSync("gh", createPrArgs, {
       cwd,
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
@@ -1261,7 +1266,7 @@ const UfFinaleCiPollInputSchema = z.object(UfFinaleCiPollArgs)
 /**
  * Core of the uf_finale_ci_poll tool, shared by the v1 and v2 adapters.
  * The injected GitExec is unused here (gh subprocesses run through
- * execSync and runGhCommandTolerant), matching the pre-port tool.
+ * execFileSync and runGhCommandTolerant), matching the pre-port tool.
  *
  * @param input - Validated tool input carrying the PR number and the
  *   optional watch bound.
@@ -1272,7 +1277,9 @@ async function ufFinaleCiPoll(
   input: z.output<typeof UfFinaleCiPollInputSchema>,
   cwd: string,
 ): Promise<ToolResult<Record<string, unknown>>> {
-  // Runtime validation for prNumber to prevent shell injection.
+  // Runtime validation for prNumber: bounds the value before it
+  // reaches argv (String(pr) is a single argument, so it cannot
+  // inject — UF-FR-003).
   const pr = Math.floor(Number(input.prNumber))
   if (!Number.isFinite(pr) || pr < 1 || pr > 999999) {
     return failure("Invalid PR number", {
@@ -1288,8 +1295,9 @@ async function ufFinaleCiPoll(
   try {
     // Check for merge conflicts first.
     try {
-      const prViewOutput = execSync(
-        `gh pr view ${pr} --json mergeable,mergeStateStatus`,
+      const prViewOutput = execFileSync(
+        "gh",
+        ["pr", "view", String(pr), "--json", "mergeable,mergeStateStatus"],
         { cwd, encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"] },
       ).trim()
       const prView = JSON.parse(prViewOutput) as {
