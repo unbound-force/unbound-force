@@ -245,7 +245,7 @@
   CI/infra-only) in the PR. Files (if needed):
   `CHANGELOG.md`, `AGENTS.md`. Depends on 2.x, 3.x.
 
-- [ ] 4.2 Verify constitution alignment from
+- [x] 4.2 Verify constitution alignment from
   proposal still holds after implementation: I.
   Autonomous Collaboration (same artifact contracts
   on both majors, additive version field, dispatch
