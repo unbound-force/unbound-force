@@ -6,6 +6,57 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- scaffold-v2-dual-emission: `uf init` now emits version-gated output,
+  branching on the shared version probe relocated into the new
+  `internal/runtimeversion` leaf package (SC-FR-025, strategic task
+  T012) — the single version decision point, importing neither scaffold
+  nor setup: scaffold re-exports it for existing callers, doctor and
+  setup delegate to it. A v1 runtime receives today's v1-shaped
+  `opencode.json` and package assets unchanged; a v2 runtime receives
+  v2-native shapes: `plugins` object form, `mcp.servers` nesting, a
+  `permissions` array, `agents`/`system` entries,
+  `experimental.todo: true`, and the `external_directory` ask rule
+  that preserves v1's deny-by-default posture under v2's
+  allow-by-default — the entry travels in the emitted `opencode.json`
+  and byte-matches the golden excerpt captured from the verified
+  `@opencode/cli@2.6.6`. When the version cannot be determined — probe
+  error, expiry (5 s default, configurable 1–60 s via
+  `scaffold.probe_timeout_seconds`), or a well-formed major other than
+  1 or 2 — `uf init` fails closed: a prominent error, no silent shape
+  fallback, no partial configuration. Existing v1 individual-file
+  plugin entries migrate to v2 directory form without duplicate
+  registration, idempotent on re-run (SC-FR-031), and scaffold drift
+  tests assert both golden shapes against a mocked probe — including a
+  failing case for a v2 emission omitting the ask rule — with
+  `*-custom.md` packs staying exempt (SC-FR-027). The embedded mirror
+  `internal/scaffold/assets/opencode/package.json` gains the pinned
+  `@opencode/plugin@2.6.6` alongside `@opencode-ai/plugin@1.19.0`,
+  with the `plugin-package-provenance.json` pin set updated
+  (SC-FR-026). `uf doctor`'s `reviewPluginPackages` covers the new pin
+  (the `9.9.9` broken-lock fixture included), and the opencode check
+  reports the installed major and exact version through named fields —
+  `installed_major` and `installed_version` in the JSON payload,
+  "installed — v2 (2.6.6)" in the text output (SC-FR-030, the single
+  owner of that doctor output contract). `uf setup --opencode v2` is
+  the opt-in v2 install path until cutover (SETUP-FR-002): the flag
+  accepts exactly `v1` or `v2`, case-sensitive — anything else aborts
+  before any install or detection step, naming the received value and
+  the accepted set, with no default fallback and no partial state —
+  and installs `@opencode/cli@2.6.6` via npm (never Homebrew), each
+  network step bounded (120 s default, configurable 1–900 s via
+  `setup.npm_timeout_seconds`) and verified fail-closed against the
+  recorded sha512 `dist.integrity`. Version-manager pins are honored
+  absolutely (SETUP-FR-001): an opencode managed by `mise`/`asdf` or
+  explicitly pinned is left alone — never a second unpinned copy
+  through brew or dnf, no override flag, detection failures treated as
+  pinned — and the post-install summary names the installed major and
+  exact version. The devcontainer's `opencode serve --port 4096` flags
+  are verified against both majors' serve help (SC-FR-028), and the
+  provenance probe resolves tool definitions under v2 with
+  directory-form plugin paths (SC-FR-029). Committed config stays
+  v1-shaped until cutover (D1, FR-006); on a v1 runtime there is no
+  observable change. (Spec: openspec/changes/scaffold-v2-dual-emission,
+  Fixes: #801, Docs: #1905, unbound-force/website#877)
 - opencode-v2-uf-workflow-port: the `uf-workflow` plugin exports a dual
   v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
   same source loads under OpenCode v1 and OpenCode v2 (#1852, Phase 1
