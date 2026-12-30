@@ -75,6 +75,7 @@ Controls what `uf init` deploys when scaffolding a new project.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `language` | string | `auto` | Target language for scaffold templates. Auto-detected from the project if omitted. |
+| `probe_timeout_seconds` | string | `5` | Seconds before `uf init`'s opencode version probe expires (1-60); an expired, failed, or unknown-major probe fails the emission closed. |
 
 Valid values for `language`: `auto`, `go`, `typescript`,
 `python`, `rust`.
@@ -117,6 +118,7 @@ Controls how `uf setup` installs tools.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `package_manager` | string | `auto` | System package manager to use. |
+| `npm_timeout_seconds` | string | `120` | Seconds per npm network step for `--opencode v2` installs (1-900). |
 | `skip` | list of strings | `[]` | Tool names to skip during installation. |
 | `tools` | map of string to `ToolConfig` | `{}` | Per-tool install method overrides. |
 

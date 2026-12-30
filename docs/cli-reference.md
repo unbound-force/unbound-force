@@ -38,6 +38,23 @@ listed under `disabled` (a flat agent list or a per-mode mapping)
 is never re-added by the merge and is skipped by dispatch in
 normal and full mode.
 
+The OpenCode project files are emitted version-gated, branching
+on a probe of the detected runtime -- the shared
+`internal/runtimeversion` decision point that `uf doctor` and
+`uf setup` also delegate to. A v1 runtime receives the v1-shaped
+`opencode.json` and package assets; a v2 runtime receives
+v2-native shapes: `plugins` object form, `mcp.servers` nesting,
+a `permissions` array, `agents`/`system` entries,
+`experimental.todo: true`, and the `external_directory` ask rule
+that preserves v1's deny-by-default posture under v2's
+allow-by-default. Existing v1 individual-file plugin entries
+migrate to v2 directory form without duplicate registration, and
+re-runs stay idempotent. When the runtime version cannot be
+determined -- probe error, expiry (5 s default, configurable via
+`scaffold.probe_timeout_seconds`), or a major other than v1 or
+v2 -- `uf init` fails closed with a prominent error: no silent
+shape fallback, no partial configuration.
+
 #### Speckit and OpenSpec files
 
 The Speckit and OpenSpec commands and skills come from the `specify`
@@ -170,6 +187,19 @@ with the detected version, while a below-floor install Warns
 upgrade hint. Version-command failures fail open to a "version
 could not be verified" warning.
 
+The opencode check reports the installed major and exact
+version alongside presence: the text output reads
+`installed — v2 (2.6.6)`, and `--format json` carries the named
+fields `installed_major` and `installed_version` on the
+opencode check. A major that cannot be verified is a warning
+naming the probe error, never a guessed default. The `Review
+Plugins` group compares the installed packages under
+`.opencode/` against the pinned runtime set --
+`@opencode-ai/plugin` 1.19.0, `@opencode/plugin` 2.6.6 and
+`zod` -- and fails when an installed version differs from its
+pin (a broken 9.9.9 lock, for example), with a repair hint
+naming the npm 11 runner.
+
 The `Review Matrix` group evaluates the deployed
 `.uf/review-matrix.yaml` against the shipped reviewer enrollment.
 A shipped review-capable persona that is neither listed in a
@@ -289,6 +319,26 @@ Detects existing version and package managers, installs missing
 tools, and scaffolds project files. Idempotent -- safe to run
 multiple times.
 
+OpenCode version-manager pins are honored absolutely: when
+opencode is managed by a version manager (`mise`, `asdf`) or an
+explicit version is configured, `uf setup` leaves it alone
+instead of installing a second unpinned copy through brew or
+dnf. The skip is reported with the detected manager name, a
+detection failure is treated as pinned, and no flag overrides a
+detected pin -- an operator who wants a different major changes
+their own version-manager config.
+
+`--opencode v2` is the opt-in v2 install path until v2 becomes
+the default: it installs the pinned `@opencode/cli@2.6.6` from
+npm -- never Homebrew -- verifying the download fail-closed
+against the recorded sha512 `dist.integrity`, with each npm
+network step bounded (120 s default, configurable via
+`setup.npm_timeout_seconds`). The flag accepts exactly `v1` or
+`v2`, case-sensitive; any other value aborts before any install
+or detection step, naming the received value and the accepted
+set. The completion summary names the installed major and exact
+version, for example `OpenCode installed: v2 (2.6.6)`.
+
 ```
 uf setup [flags]
 ```
@@ -298,6 +348,7 @@ uf setup [flags]
 | `--dry-run` | bool | `false` | Print actions without executing |
 | `--yes` | bool | `false` | Skip confirmation prompts |
 | `--dir` | string | `"."` | Target directory for setup |
+| `--opencode` | string | `""` | OpenCode major to install: `v1` or `v2` (v2 is opt-in; absent means the default v1 path) |
 
 **Example**
 
@@ -310,6 +361,9 @@ uf setup --dry-run
 
 # Non-interactive setup (CI-friendly)
 uf setup --yes
+
+# Opt in to the pinned OpenCode v2 runtime (npm, integrity-verified)
+uf setup --opencode v2
 ```
 
 ### uf sandbox

@@ -166,7 +166,7 @@ Checkpoint: `go test -race -count=1
 - [ ] 6.3 Obtain council review approval on v1 before merge
   per epic #1854 rule; rebase onto `main` before start,
   committed config stays v1-shaped until cutover (FR-006)
-- [ ] 6.4 Documentation: add a CHANGELOG entry; update
+- [x] 6.4 Documentation: add a CHANGELOG entry; update
   README/docs for the `--opencode v2` flag, version-manager
   pin honoring, doctor major reporting, and v2-native
   emission; file the in-repo and `unbound-force/website`
