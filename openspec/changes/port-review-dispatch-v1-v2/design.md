@@ -17,7 +17,7 @@ proved the same shape scales to 42 tools with 0
 `experimental.todo` dependency.
 
 `review-dispatch` is 14,118 lines on `main`
-(2026-12-29) — 20 tool registrations, the largest
+(2026-12-29) — 26 tool registrations, the largest
 plugin and the one that carries the deepest runtime
 semantics. It covers: dispatch planning,
 agent/model resolution via `model-matrix.ts`,
@@ -80,7 +80,7 @@ Deterministic Execution (tested libs, not prose).
 
 - Port `review-dispatch` to dual entry from one
   package with shared cores and thin adapters,
-  preserving all 20 tool contracts on v1 and
+  preserving all 26 tool contracts on v1 and
   exposing identical semantics on v2.
 - Satisfy 039 FR-009's split: each PR leaves v1
   working — (a) lib refactor if needed for
@@ -155,7 +155,7 @@ pair, the re-export contract, and the directory-
 capture pattern. uf-finale proved it scales to nine
 tools with `Bun.spawn`; uf-workflow proved it
 scales to 42 tools without `Bun.spawn`. This port
-scales it to 20 tools with 13 `Bun.spawn` sites by
+scales it to 26 tools with 13 `Bun.spawn` sites by
 reusing the same registration idiom — no new
 registration shape is invented.
 
@@ -198,7 +198,7 @@ behavioral truth — v1 and v2 cannot drift — and
 contract single-sourced.
 
 **Alternatives considered**: (a) Duplicate
-implementations per major — rejected: 20 tools x 2
+implementations per major — rejected: 26 tools x 2
 copies guarantees drift. (b) Hand-write JSON Schema
 — rejected: duplicates the schema, loses the
 existing `describe()` handling, and adds maintenance.

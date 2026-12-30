@@ -12,14 +12,14 @@
 
 ## 1. Foundations and Pin Verification
 
-- [ ] 1.1 Rebase the story branch onto `main` at work
+- [x] 1.1 Rebase the story branch onto `main` at work
   start per spec 039 D1 / epic #1854 before any
   edits, and record in the PR description that the
   branch was rebased (required for council review
   from a stable checkout). No file change yet.
   Ref: 039 FR-004 / D1.
 
-- [ ] 1.2 Re-resolve the v2 pin at work start:
+- [x] 1.2 Re-resolve the v2 pin at work start:
   confirm `2.6.6` is still the latest verified pin
   or adopt its successor per 039 FR-012, capture
   `npm view @opencode/plugin@<ver>
@@ -30,7 +30,7 @@
   `internal/scaffold/assets/opencode/package.json`.
   Ref: UF-FR-020 / 039 FR-012 / 039 FR-014.
 
-- [ ] 1.3 Run the Bun/gh-CLI probe against the
+- [x] 1.3 Run the Bun/gh-CLI probe against the
   pinned v2 pin from 1.2: install
   `@opencode/cli@<ver>` under an isolated prefix
   with dedicated XDG dirs (same isolation as
@@ -52,7 +52,7 @@
 
 ## 2. Port review-dispatch to Dual Entry (FR-009 a-d)
 
-- [ ] 2.1 Extract the runtime-agnostic surface that
+- [x] 2.1 Extract the runtime-agnostic surface that
   review-dispatch still needs beyond what prior ports
   already genericized in `.opencode/lib/` (FR-009
   step (a)): review-dispatch-specific tool cores,
@@ -67,7 +67,7 @@
   `.opencode/lib/<new-or-extended>` if needed.
   Ref: UF-FR-015 / D3. Depends on 1.1.
 
-- [ ] 2.2 Wire review-dispatch's v2 executor path
+- [x] 2.2 Wire review-dispatch's v2 executor path
   (FR-009 step (b)): make its `agent-executor`
   fan-out (`dispatch_agent_run` ->
   `agent-executor` -> `wait` -> `context` ->
@@ -85,7 +85,7 @@
   from invoke-agent's path). Ref: UF-FR-016 / D3.
   Depends on 1.1, 2.1.
 
-- [ ] 2.3 Port `.opencode/plugins/review-dispatch/
+- [x] 2.3 Port `.opencode/plugins/review-dispatch/
   index.ts` to
   `{ ...Plugin.define({ id:"review-dispatch",
   setup }), server() }` (FR-009 step (c)): extract
@@ -99,8 +99,8 @@
   `.opencode/plugins/review-dispatch/index.ts`.
   Ref: UF-FR-013 UF-FR-014 / D1 D2. Depends on 1.1.
 
-- [ ] 2.4 Migrate the per-tool-group surface on top
-  of 2.3 (FR-009 step (d)): wire all 20 tools'
+- [x] 2.4 Migrate the per-tool-group surface on top
+  of 2.3 (FR-009 step (d)): wire all 26 tools'
   shared cores through both adapters and verify the
   gh-CLI subprocess surface stays on
   `Bun.spawn(["gh", ...args])` argument arrays — no
@@ -119,7 +119,7 @@
   the YAML parser needs new wiring). Ref: UF-FR-014
   UF-FR-018 / D5. Depends on 2.3, 1.3.
 
-- [ ] 2.5 Carry model-matrix temperature on v2 (FR-
+- [x] 2.5 Carry model-matrix temperature on v2 (FR-
   009 step (d), completing the model-matrix branch
   of the executor wiring): choose one of the issue-
   named transports — the `context` session hook or a
@@ -136,7 +136,7 @@
   host helper is needed for the chosen transport).
   Ref: UF-FR-019 / D6. Depends on 2.2, 2.3.
 
-- [ ] 2.6 Add the OpenCode version to the dispatch
+- [x] 2.6 Add the OpenCode version to the dispatch
   artifact as one additive payload field,
   `opencode_version` — a string carrying the running
   version (e.g. "1.19.0" / "2.6.6"; leading integer
@@ -162,7 +162,7 @@
   logic needs the new field.
   Ref: UF-FR-017 / D4. Depends on 2.3.
 
-- [ ] 2.7 Mirror the ported plugin and package pins:
+- [x] 2.7 Mirror the ported plugin and package pins:
   overwrite
   `internal/scaffold/assets/opencode/plugins/review-
   dispatch/index.ts` byte-identical to the live file
@@ -182,7 +182,7 @@
 
 - [ ] 3.1 Keep v1 tests green and add v2-path tests
   verifying the port's seams per DE-007 — registration
-  surface (20 tools registered on both majors with
+  surface (26 tools registered on both majors with
   input-schema parity: v1 zod args vs v2
   `z.toJSONSchema` input), documented output shape
   (envelope golden assertions: `status`/`data` with
@@ -215,7 +215,7 @@
   coverage floor: locally run `make plugin-test` on
   v1, run the same suite in the isolated v2 env,
   and exercise the CI load-check expectation that
-  the plugin loads with 20 tools and no model
+  the plugin loads with 26 tools and no model
   calls; confirm 94% statements / 85% branches /
   55 contract floors hold and `make check` +
   `make crap-gate` pass. No file change (local
