@@ -11,7 +11,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
   regression on either major fails `CI OK`. The new
   `plugin-tests-v2` job in `ci_local.yml` installs the exact pinned
   `@opencode/cli@2.6.6` under a job-scoped prefix with dedicated XDG
-  directories (never on PATH as `opencode`), runs the same
+  directories (never on PATH as `opencode`), fails the job when the
+  registry's `dist.integrity` no longer matches the witnessed sha512
+  (spec 039 FR-014), runs the same
   `make plugin-test` suite as the v1 leg, then loads every
   `opencode.json`-registered plugin through the v2 binary with no
   model calls (`.opencode/lib/plugin-load-check.ts`). A ported
