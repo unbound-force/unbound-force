@@ -92,16 +92,23 @@ const ModelSchema = z
     const separator = value.indexOf("/")
     return separator > 0 && separator < value.length - 1
   }, "model must contain non-empty provider and model-id values separated by the first slash")
+/** Field schemas shared by the v1 tool args and the v2 JSON Schema emission. */
+const InvokeAgentArgs = {
+  agent: AgentSchema.describe("Manifest-declared divisor-* review agent."),
+  prompt: PromptSchema.optional().describe("Bounded full prompt for this single planned run."),
+  promptFile: PromptFileSchema.optional().describe(
+    "Path to a file containing the prompt text, resolved against and confined to the project directory; paths escaping the project root are rejected. Mutually exclusive with prompt. Max 1024 chars.",
+  ),
+  model: ModelSchema.optional().describe(
+    "Optional direct provider/model-id selected by the dispatch plan. Include the full slug with any @suffix (e.g. provider/model-id@default).",
+  ),
+  variant: VariantSchema.optional().describe("Optional direct-model runtime variant."),
+  read_only: z.boolean().optional().describe("Invocation provenance only; does not alter permissions."),
+  timeout: TimeoutSchema.optional().describe("Optional run timeout in milliseconds (bounded to 1_800_000)."),
+}
+
 const InvokeAgentInputSchema = z
-  .object({
-    agent: AgentSchema,
-    prompt: PromptSchema.optional(),
-    promptFile: PromptFileSchema.optional(),
-    model: ModelSchema.optional(),
-    variant: VariantSchema.optional(),
-    read_only: z.boolean().optional(),
-    timeout: TimeoutSchema.optional(),
-  })
+  .object(InvokeAgentArgs)
   .strict()
   .superRefine((input, context) => {
     if (input.model === undefined && input.variant !== undefined) {
@@ -319,19 +326,7 @@ export function createInvokeAgentTool(dependencies: InvokeAgentDependencies): Re
   return tool({
     description:
       "Execute one already-planned Divisor review-agent run in a parented child session with explicit model provenance.",
-    args: {
-      agent: AgentSchema.describe("Manifest-declared divisor-* review agent."),
-      prompt: PromptSchema.optional().describe("Bounded full prompt for this single planned run."),
-      promptFile: PromptFileSchema.optional().describe(
-        "Absolute path to a file containing the prompt text. Mutually exclusive with prompt. Max 1024 chars.",
-      ),
-      model: ModelSchema.optional().describe(
-        "Optional direct provider/model-id selected by the dispatch plan. Include the full slug with any @suffix (e.g. provider/model-id@default).",
-      ),
-      variant: VariantSchema.optional().describe("Optional direct-model runtime variant."),
-      read_only: z.boolean().optional().describe("Invocation provenance only; does not alter permissions."),
-      timeout: TimeoutSchema.optional().describe("Optional run timeout in milliseconds (bounded to 1_800_000)."),
-    },
+    args: InvokeAgentArgs,
     async execute(args, context): Promise<{ readonly output: string; readonly metadata: Record<string, unknown> }> {
       const result = await invokeAgent(args, context, dependencies)
       return {

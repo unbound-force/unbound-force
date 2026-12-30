@@ -234,6 +234,7 @@ Each entry follows the format: `- <change-name>: <summary>`.
   --ignored` before and after is byte-identical. All v1 tests
   pass unchanged. Instruction-text delta (instruction-lint):
   AGENTS.md lines 585 -> 587 (+2), tokens 7748 -> 7802 (+54).
+  (Spec: specs/039-opencode-v2-migration/spec.md)
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
   replays three recorded delegated-child timelines (trimmed JSON  under `.opencode/test/fixtures/storm-replay/`) through the real
   compaction-storm detector at every 30 s sampling phase and pins
