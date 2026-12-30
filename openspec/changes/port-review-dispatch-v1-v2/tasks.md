@@ -222,7 +222,7 @@
   run). Ref: UF-FR-020 / 039 FR-015 / D8. Depends on
   3.1.
 
-- [ ] 3.3 Run a full `/uf.review-council` on the
+- [x] 3.3 Run a full `/uf.review-council` on the
   pinned v2 binary against the ported plugin and
   confirm provenance, usage, and model-mismatch
   reporting are intact vs v1 (manual validation is
@@ -236,7 +236,7 @@
 
 ## 4. Verification and Documentation
 
-- [ ] 4.1 Assess documentation impact per AGENTS.md
+- [x] 4.1 Assess documentation impact per AGENTS.md
   Behavioral Rules: update `CHANGELOG.md` if
   user-facing (port is infra-only, so likely no
   entry or a `ci:` note), assess whether
