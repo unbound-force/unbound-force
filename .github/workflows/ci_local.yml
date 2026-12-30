@@ -24,6 +24,36 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # OpenCode v2 pin. Spec 039 FR-012: one exact v2 version everywhere
+  # (plugin SDK pin, CI v2 leg, container image), re-resolved at every
+  # work start. 2.6.7 and 2.7.0 exist (2.7.0 is npm latest), but the
+  # pin stays 2.6.6: the container image already pins 2.6.6 and the
+  # spec 039 spike verified R1-R6 on it; a bump must first re-check
+  # FR-013's list and move the SDK pin and image in step. Provenance
+  # witness (spec 039 FR-014): dist.integrity
+  # sha512-G+Wo5gYbI4NDi8pYgwHONLvk9mAjy15QH4rOjP55wNcjMEJrOx+oqC6hJN5Zvui9ZVZ9tVxE3QqIa9/4SQ3AtQ==
+  # dist.shasum 10f2a83d20aa1ebdfee763a0041607af21b7cdea; upstream
+  # release commit bd15a6c20e7fc1af357e209f5627f184e644c40c
+  # ("release: v2.6.6"). Rollback: revert the pin commit; the v1 leg
+  # keeps main green.
+  OPENCODE_V2_VERSION: '2.6.6'
+
+# OpenCode v2 isolation contract (spec 039 FR-015): the v2 binary
+# must never be installed on PATH as opencode or read or write a
+# v1 user's default XDG directories; inside this workflow it runs
+# only in the v2 leg jobs. Those jobs enforce the contract:
+# npm --prefix installs the pinned @opencode/cli into a job-scoped
+# prefix, the job exports dedicated XDG_CONFIG_HOME, XDG_DATA_HOME,
+# XDG_CACHE_HOME and XDG_STATE_HOME pointed at the job's temp dir,
+# and every invocation goes through the isolated binary path,
+# never a PATH lookup. The install step verifies the binary exists:
+# npm's allowScripts can block the CLI postinstall while the
+# platform binary still links into the prefix. Any v2 background
+# service is killed explicitly before the job ends, because
+# serve --service persists across CLI invocations and must
+# never outlive the CI job.
+
 jobs:
   # Decides whether the gated jobs must run. Pull requests whose files
   # are all Dewey learnings (.uf/dewey/learnings/*.md), or toolkit
@@ -80,6 +110,7 @@ jobs:
           name: coverage-out
           path: coverage.out
 
+  # v1 leg of the plugin suite; the v2 leg is plugin-tests-v2 below.
   plugin-tests:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -96,6 +127,91 @@ jobs:
 
       - name: Run plugin tests
         run: make plugin-test
+
+  # v2 leg of the plugin suite (spec 039 FR-016, #800): runs the
+  # same suite and a plugin load check against the pinned opencode
+  # v2, isolated per the FR-015 contract commented above jobs:
+  # never on PATH as opencode, never in default XDG dirs.
+  plugin-tests-v2:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
+    name: Plugin Tests (opencode v2)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Install opencode v2 into an isolated prefix
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+          npm --prefix "$RUNNER_TEMP/opencode-v2" install "@opencode/cli@${{ env.OPENCODE_V2_VERSION }}"
+
+      - name: Verify the isolated opencode v2 binary runs
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          bin="$RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode"
+          # npm's allowScripts can block the CLI postinstall while the
+          # platform binary still links into the prefix, so prove the
+          # binary runs instead of trusting the install step.
+          if ! "$bin" --version; then
+            echo "::error::opencode v${OPENCODE_V2_VERSION} at $bin is missing or does not run; see the stderr above"
+            exit 1
+          fi
+
+      # Design D3 (spec 039): the v2 leg runs the exact same suite and
+      # make target as the v1 leg above; no new harness. The target's
+      # pinned-npm install is the dependency-install parity (spike R2),
+      # and the 94-percent statements and 85-percent branches floors
+      # in .opencode/vitest.config.ts apply unchanged. The suite runs
+      # on node/vitest with fakes and never invokes the opencode
+      # binary (FR-010); the XDG re-exports follow the verify step so
+      # every run step of this job keeps the FR-015 isolation posture.
+      - name: Run plugin tests
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          make plugin-test
+
+      # FR-016 load probe: the pinned v2 binary must load every
+      # opencode.json-registered plugin, and a ported plugin must
+      # register its full declared tool list. Unported plugins are
+      # named as `pending: <id> — expected`, never hidden or failed
+      # (spec 039, plugin-dual-entry contract). No model calls: the
+      # probe reads `plugin list` output and plugin sources only. The
+      # XDG re-exports keep the FR-015 isolation posture; the probe
+      # shares the job's already-booted service, so first-query output
+      # can precede registration completion and the probe settles by
+      # polling on a deadline.
+      - name: Load plugins under OpenCode v2 (load probe)
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          node .opencode/lib/plugin-load-check.ts \
+            "$RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode" \
+            --root "$GITHUB_WORKSPACE" \
+            --xdg "$RUNNER_TEMP/opencode-v2/xdg"
+
+      # serve --service persists across CLI invocations and must never
+      # outlive the CI job (spec 039 FR-015 contract above jobs:).
+      - name: Kill any opencode v2 background service
+        if: always()
+        run: pkill -f "$RUNNER_TEMP/opencode-v2" || true
 
   council-review-action-tests:
     needs: [changes]
@@ -266,7 +382,7 @@ jobs:
   ci-ok:
     name: CI OK
     if: always()
-    needs: [changes, build-and-test, base-coverage, crap-gate, plugin-tests, council-review-action-tests, eval-scenarios, shipped-files]
+    needs: [changes, build-and-test, base-coverage, crap-gate, plugin-tests, plugin-tests-v2, council-review-action-tests, eval-scenarios, shipped-files]
     runs-on: ubuntu-latest
     steps:
       - name: Verify detection passed and the gated jobs it chose ran
@@ -278,6 +394,7 @@ jobs:
           BASE_COVERAGE: ${{ needs.base-coverage.result }}
           CRAP_GATE: ${{ needs.crap-gate.result }}
           PLUGIN_TESTS: ${{ needs.plugin-tests.result }}
+          PLUGIN_TESTS_V2: ${{ needs.plugin-tests-v2.result }}
           COUNCIL_REVIEW_ACTION_TESTS: ${{ needs.council-review-action-tests.result }}
           EVAL_SCENARIOS: ${{ needs.eval-scenarios.result }}
           SHIPPED_FILES: ${{ needs.shipped-files.result }}
@@ -297,7 +414,7 @@ jobs:
           if [ "$EVENT" = pull_request ] && [ "$CODE" = true ]; then
             want_pr=success
           fi
-          for pair in "build-and-test=$BUILD_AND_TEST" "base-coverage=$BASE_COVERAGE:$want_pr" "crap-gate=$CRAP_GATE:$want_pr" "plugin-tests=$PLUGIN_TESTS" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
+          for pair in "build-and-test=$BUILD_AND_TEST" "base-coverage=$BASE_COVERAGE:$want_pr" "crap-gate=$CRAP_GATE:$want_pr" "plugin-tests=$PLUGIN_TESTS" "plugin-tests-v2=$PLUGIN_TESTS_V2" "council-review-action-tests=$COUNCIL_REVIEW_ACTION_TESTS" "eval-scenarios=$EVAL_SCENARIOS" "shipped-files=$SHIPPED_FILES"; do
             name="${pair%%=*}"
             got="${pair#*=}"
             expect="$want"

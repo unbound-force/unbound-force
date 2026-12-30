@@ -95,8 +95,9 @@ function skipNonCode(text: string, i: number): number {
  * explanatory prose. String literals stay as code: regex literals
  * with embedded quotes would derail string-skipping, and a `//` inside
  * a string can only hide an entry guard on its own line, never fake
- * one. */
-function stripComments(text: string): string {
+ * one. Exported for plugin-load-check.ts: dual-entry detection must
+ * ignore header comments that quote the `Plugin.define` shape. */
+export function stripComments(text: string): string {
   let out = ""
   for (let i = 0; i < text.length; i++) {
     if (text[i] === "/" && text[i + 1] === "/") {

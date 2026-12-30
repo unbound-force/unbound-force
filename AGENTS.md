@@ -79,7 +79,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 | Workflow | File | Purpose |
 |---|---|---|
-| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate on PRs (Gaze's `reusable_gaze_gate.yml` against base coverage made in parallel; `make crap-gate`: no function added or made worse over CRAP/GazeCRAP 15 per `.gaze.yaml`, contract coverage 55, no AI), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading; whole-repo CRAPload 30, GazeCRAPload 12) |
+| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate on PRs (Gaze's `reusable_gaze_gate.yml` against base coverage made in parallel; `make crap-gate`: no function added or made worse over CRAP/GazeCRAP 15 per `.gaze.yaml`, contract coverage 55, no AI), plugin suite on both OpenCode majors (`plugin-tests` v1 leg; `plugin-tests-v2` installs the pinned `@opencode/cli` into an isolated prefix with dedicated XDG dirs and adds a no-model plugin load check that names unported plugins; both legs are in `CI OK`'s `needs:`), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading; whole-repo CRAPload 30, GazeCRAPload 12) |
 | CI Checks | `ci_checks.yml` | MegaLinter + commitlint |
 | Security | `ci_security.yml` | OSV-Scanner, Trivy, Scorecards |
 | Dependencies | `ci_dependencies.yml` | Dependency review (org-infra), every PR |
