@@ -55,7 +55,7 @@ func Template() string {
 # sandbox:
 #   runtime: auto                # auto | podman | docker
 #   backend: auto                # auto | podman
-#   image: quay.io/unbound-force/opencode-dev:latest
+#   image: quay.io/unbound-force/opencode-dev:v1   # unset by default: auto-selected from your opencode major (:v1/:v2)
 #   ide: none                    # none | vscode | openvscode | fleet | jupyternotebook | cursor
 #   resources:
 #     memory: 8g

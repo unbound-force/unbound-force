@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/unbound-force/unbound-force/internal/runtimeversion"
+	"github.com/unbound-force/unbound-force/internal/sandbox"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
@@ -1393,6 +1394,7 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 		ExecCmd: stubExecCmd(
 			map[string]string{
 				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
 				"replicator doctor":                      replicatorOut,
 				"podman --version":                       "podman version 5.3.1",
 				"podman info":                            "host info",
@@ -1943,6 +1945,7 @@ func TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail(t *testing.T) {
 		ExecCmd: stubExecCmd(
 			map[string]string{
 				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
 				"replicator doctor":                      replicatorOut,
 				"podman --version":                       "podman version 5.3.1",
 				"podman info":                            "host info",
@@ -2297,10 +2300,11 @@ func TestDoctorRun(t *testing.T) {
 		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
-	// Verify 9 groups in correct order.
+	// Verify 10 groups in correct order.
 	expectedGroups := []string{
 		"Detected Environment",
 		"Core Tools",
+		"Sandbox",
 		"Replicator",
 		"Dewey Knowledge Layer",
 		"Configuration",
@@ -2379,6 +2383,7 @@ func allPassDoctorOpts(t *testing.T) Options {
 		ExecCmd: stubExecCmd(
 			map[string]string{
 				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
 				"replicator doctor":                      replicatorOut,
 				"podman --version":                       "podman version 5.3.1",
 				"podman info":                            "host info",
@@ -2537,8 +2542,8 @@ func TestDoctorRun_NonGitDir(t *testing.T) {
 	}
 
 	// All checks should still execute.
-	if len(report.Groups) != 9 {
-		t.Errorf("expected 9 groups, got %d", len(report.Groups))
+	if len(report.Groups) != 10 {
+		t.Errorf("expected 10 groups, got %d", len(report.Groups))
 	}
 }
 
@@ -7126,6 +7131,544 @@ func TestCheckPodmanRuntimeDarwin(t *testing.T) {
 			got := checkPodmanRuntimeDarwin(opts)
 			if got != tt.want {
 				t.Errorf("result = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSandboxVersion_MappingAndSeverity(t *testing.T) {
+	// SBX-FR-050: the check reports the mapping `uf sandbox`
+	// resolves at start time (v1 → :v1, v2 → :v2) through the
+	// sandbox package's own helpers, and Warns — never Fails — on
+	// every degraded path, so a Warn cannot change doctor's exit
+	// code by itself. The Run-level exit-code and --format json
+	// serialization matrix lives below in
+	// TestDoctorRun_SandboxVersion_SeverityAndExitCode and
+	// TestDoctorRun_SandboxVersion_JSONSerialization; this pins the
+	// check's own contract through its injected seams.
+	const version = "opencode --version"
+	tests := []struct {
+		name string
+		opts *Options
+		want CheckResult
+	}{
+		{
+			name: "v1 host maps to :v1",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 1.8.3\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v1 → sandbox image :v1 (%s)", sandbox.DefaultImageV1),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "v2 host maps to :v2",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 2.0.1\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "missing opencode warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{}),
+				ExecCmd:  stubExecCmd(nil, nil),
+			},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+		},
+		{
+			name: "version command failure warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(nil, map[string]error{version: errors.New("exit status 1")}),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version could not be verified",
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "unparseable output warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode x.y.z\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+				Detail:   `invalid opencode version output: "opencode x.y.z"`,
+			},
+		},
+		{
+			name: "unmapped major warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 3.0.0\n"}, nil),
+			},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+				InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := checkSandboxVersion(tt.opts)
+			if got != tt.want {
+				t.Errorf("result = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// sandboxVersionRunRig builds the TestDoctorRun_AllPass scaffold with the
+// opencode seams parameterized, so each SBX-FR-050 scenario varies only the
+// host-opencode signals the sandbox-version check consumes: opencodeFound
+// toggles the LookPath entry, versionOutput stubs `opencode --version`
+// (empty leaves the command unstubbed — nothing calls it when the binary
+// is absent), and toolSeverities threads the config doctor.tools override
+// into Options (nil keeps opencode required in Core Tools, matching the
+// default configuration). Everything else mirrors AllPass, so the Sandbox
+// group's result is the run's only moving part.
+func sandboxVersionRunRig(t *testing.T, opencodeFound bool, versionOutput string, toolSeverities map[string]string) Options {
+	t.Helper()
+	dir := t.TempDir()
+
+	createFile(t, dir, ".opencode/agents/test.md", "---\ndescription: test\n---\n# Agent")
+	createFile(t, dir, ".opencode/commands/test.md", "# Command")
+	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+	createFile(t, dir, ".specify/config.yaml", "# config")
+	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
+	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
+	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
+		t.Fatalf("mkdir .uf/replicator: %v", err)
+	}
+
+	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", keeping the advisory a Pass so the Sandbox
+	// group's result stays the run's only variable (the AllPass note).
+	visibilityProbeErr := genuineExitOneError(t)
+
+	lookPath := map[string]string{
+		"go":         "/usr/local/go/bin/go",
+		"gaze":       "/usr/local/bin/gaze",
+		"replicator": "/usr/local/bin/replicator",
+		"podman":     "/usr/local/bin/podman",
+	}
+	if opencodeFound {
+		lookPath["opencode"] = "/usr/local/bin/opencode"
+	}
+
+	outputs := map[string]string{
+		"go version":                             "go version go1.24.3 darwin/arm64",
+		"replicator doctor":                      replicatorOut,
+		"podman --version":                       "podman version 5.3.1",
+		"podman info":                            "host info",
+		"podman machine list --format {{.Name}}": "podman-machine-default",
+	}
+	if versionOutput != "" {
+		outputs["opencode --version"] = versionOutput
+	}
+
+	var buf bytes.Buffer
+	return Options{
+		TargetDir: dir,
+		Format:    "text",
+		Stdout:    &buf,
+		LookPath:  stubLookPath(lookPath),
+		ExecCmd: stubExecCmd(
+			outputs,
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
+		),
+		ExecCmdTimeout: stubExecCmdTimeout(
+			map[string]string{
+				"replicator doctor": replicatorOut,
+			},
+			nil,
+		),
+		EvalSymlinks:   stubEvalSymlinks(nil),
+		Getenv:         stubGetenv(map[string]string{}),
+		ReadFile:       os.ReadFile,
+		ToolSeverities: toolSeverities,
+	}
+}
+
+// findSandboxVersionResult returns the single `sandbox version`
+// CheckResult from a Run report. Failing the test when the Sandbox group
+// or its result is missing or duplicated keeps the exit-code assertions
+// from passing vacuously on an absent check.
+func findSandboxVersionResult(t *testing.T, report *Report) CheckResult {
+	t.Helper()
+	var found []CheckResult
+	for _, g := range report.Groups {
+		if g.Name != sandboxGroupName {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name == sandboxVersionName {
+				found = append(found, r)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("report carries %d %q results in the %q group, want exactly 1",
+			len(found), sandboxVersionName, sandboxGroupName)
+	}
+	return found[0]
+}
+
+// TestDoctorRun_SandboxVersion_SeverityAndExitCode pins SBX-FR-050's
+// Run-level matrix: the check the Sandbox group wires into Run reports
+// the host major and its mapped image tag (v1 → :v1, v2 → :v2) as Pass,
+// and Warn — never Fail — when opencode is absent, when the version
+// output is unparseable, or when the major has no mapped tag. A Warn
+// never changes doctor's exit code: Run returns an error only when a
+// check reports Fail, so every Warn row must leave the run error-free
+// with zero failures. The missing-opencode rows isolate that contract
+// both ways: doctor.tools downgrades the Core Tools opencode check to
+// optional so the sandbox-version Warn is the run's only degraded
+// result (the scenario's "for this check alone"), and under default
+// severities the non-zero exit a missing binary produces must belong
+// to the Core Tools opencode check alone — never to `sandbox version`.
+func TestDoctorRun_SandboxVersion_SeverityAndExitCode(t *testing.T) {
+	tests := []struct {
+		name            string
+		opencodeFound   bool
+		versionOutput   string
+		toolSeverities  map[string]string
+		want            CheckResult
+		wantRunErr      bool
+		wantFailedNames []string
+	}{
+		{
+			name:          "v1 host reports v1 mapping",
+			opencodeFound: true,
+			versionOutput: "opencode 1.8.3\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v1 → sandbox image :v1 (%s)", sandbox.DefaultImageV1),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name:          "v2 host reports v2 mapping",
+			opencodeFound: true,
+			versionOutput: "opencode 2.0.1\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name:           "missing opencode warns without failing doctor",
+			opencodeFound:  false,
+			toolSeverities: map[string]string{"opencode": "optional"},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+		},
+		{
+			name:          "unparseable version output warns",
+			opencodeFound: true,
+			versionOutput: "opencode x.y.z\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+				Detail:   `invalid opencode version output: "opencode x.y.z"`,
+			},
+		},
+		{
+			name:          "unmapped major warns",
+			opencodeFound: true,
+			versionOutput: "opencode 3.0.0\n",
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+				InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+			},
+		},
+		{
+			name:          "missing opencode under default severities attributes the exit to core tools",
+			opencodeFound: false,
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+			wantRunErr:      true,
+			wantFailedNames: []string{"opencode"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := sandboxVersionRunRig(t, tt.opencodeFound, tt.versionOutput, tt.toolSeverities)
+
+			report, err := Run(opts)
+			if report == nil {
+				t.Fatal("Run returned nil report")
+			}
+			if (err != nil) != tt.wantRunErr {
+				t.Errorf("Run error = %v, want error presence = %v", err, tt.wantRunErr)
+			}
+
+			got := findSandboxVersionResult(t, report)
+			if got != tt.want {
+				t.Errorf("sandbox-version result = %+v, want %+v", got, tt.want)
+			}
+
+			if tt.wantRunErr {
+				// The exit code is non-zero, but only the Core Tools
+				// opencode check may own a Fail — the sandbox-version
+				// Warn must not add one of its own.
+				var failed []CheckResult
+				for _, g := range report.Groups {
+					for _, r := range g.Results {
+						if r.Severity == Fail {
+							failed = append(failed, r)
+						}
+					}
+				}
+				matches := len(failed) == len(tt.wantFailedNames)
+				if matches {
+					for _, wantName := range tt.wantFailedNames {
+						present := false
+						for _, r := range failed {
+							if r.Name == wantName {
+								present = true
+								break
+							}
+						}
+						if !present {
+							matches = false
+							break
+						}
+					}
+				}
+				if !matches {
+					names := make([]string, 0, len(failed))
+					for _, r := range failed {
+						names = append(names, r.Name)
+					}
+					t.Errorf("failed checks = %v, want exactly %v", names, tt.wantFailedNames)
+				}
+				return
+			}
+
+			// A Warn (or Pass) from the sandbox-version check must not
+			// change the exit code: no check may report Fail.
+			if report.Summary.Failed != 0 {
+				t.Errorf("expected 0 failures so the Warn leaves the exit code 0, got %d", report.Summary.Failed)
+			}
+		})
+	}
+}
+
+// TestDoctorRun_SandboxVersion_JSONSerialization pins SBX-FR-050's
+// `uf doctor --format json` machine contract: the check serializes as a
+// result object carrying `name` ("sandbox version"), lowercase
+// `severity` ("pass" or "warn"), and `message`, with `detail`,
+// `install_hint`, and `install_url` omitted when empty — and the run
+// still exits 0. Each row pins one outcome's exact key set, so an
+// optional field that regresses to always-present (or a required field
+// that goes missing) fails the test.
+func TestDoctorRun_SandboxVersion_JSONSerialization(t *testing.T) {
+	tests := []struct {
+		name            string
+		opencodeFound   bool
+		versionOutput   string
+		toolSeverities  map[string]string
+		wantSeverity    string
+		wantMessage     string
+		wantDetail      string
+		wantInstallHint string
+		wantInstallURL  string
+	}{
+		{
+			name:          "v2 host serializes pass with detail and no hints",
+			opencodeFound: true,
+			versionOutput: "opencode 2.0.1\n",
+			wantSeverity:  "pass",
+			wantMessage:   fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+			wantDetail:    "/usr/local/bin/opencode",
+		},
+		{
+			name:          "unparseable output serializes warn with detail",
+			opencodeFound: true,
+			versionOutput: "opencode x.y.z\n",
+			wantSeverity:  "warn",
+			wantMessage:   "opencode version output could not be parsed — cannot map to a sandbox image tag",
+			wantDetail:    `invalid opencode version output: "opencode x.y.z"`,
+		},
+		{
+			name:            "unmapped major serializes warn with install hint only",
+			opencodeFound:   true,
+			versionOutput:   "opencode 3.0.0\n",
+			wantSeverity:    "warn",
+			wantMessage:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+			wantInstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+		},
+		{
+			name:            "missing opencode serializes warn with hint and url",
+			opencodeFound:   false,
+			toolSeverities:  map[string]string{"opencode": "optional"},
+			wantSeverity:    "warn",
+			wantMessage:     "opencode not found — cannot detect the host opencode major",
+			wantInstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+			wantInstallURL:  "https://opencode.ai/docs",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := sandboxVersionRunRig(t, tt.opencodeFound, tt.versionOutput, tt.toolSeverities)
+			opts.Format = "json"
+
+			report, err := Run(opts)
+			if report == nil {
+				t.Fatal("Run returned nil report")
+			}
+			// The JSON scenario requires exit 0 alongside the payload.
+			if err != nil {
+				t.Fatalf("Run returned error: %v", err)
+			}
+			if report.Summary.Failed != 0 {
+				t.Fatalf("expected 0 failures so doctor exits 0, got %d", report.Summary.Failed)
+			}
+
+			var buf bytes.Buffer
+			if err := FormatJSON(report, &buf); err != nil {
+				t.Fatalf("FormatJSON: %v", err)
+			}
+
+			var rendered struct {
+				Groups []struct {
+					Name    string            `json:"name"`
+					Results []json.RawMessage `json:"results"`
+				} `json:"groups"`
+			}
+			if err := json.Unmarshal(buf.Bytes(), &rendered); err != nil {
+				t.Fatalf("rendered report is not valid JSON: %v", err)
+			}
+
+			var resultRaw json.RawMessage
+			found := false
+			for _, g := range rendered.Groups {
+				if g.Name != sandboxGroupName {
+					continue
+				}
+				if len(g.Results) != 1 {
+					t.Fatalf("%q group carries %d results, want exactly 1", sandboxGroupName, len(g.Results))
+				}
+				resultRaw = g.Results[0]
+				found = true
+			}
+			if !found {
+				t.Fatalf("rendered report lacks the %q group", sandboxGroupName)
+			}
+
+			// Exact key set: the three required fields plus each
+			// optional field only when the row expects a value.
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(resultRaw, &fields); err != nil {
+				t.Fatalf("rendered result is not a JSON object: %v", err)
+			}
+			wantKeys := map[string]bool{
+				"name":     true,
+				"severity": true,
+				"message":  true,
+			}
+			if tt.wantDetail != "" {
+				wantKeys["detail"] = true
+			}
+			if tt.wantInstallHint != "" {
+				wantKeys["install_hint"] = true
+			}
+			if tt.wantInstallURL != "" {
+				wantKeys["install_url"] = true
+			}
+			keysMatch := len(fields) == len(wantKeys)
+			if keysMatch {
+				for key := range wantKeys {
+					if _, ok := fields[key]; !ok {
+						keysMatch = false
+						break
+					}
+				}
+			}
+			if !keysMatch {
+				got := make([]string, 0, len(fields))
+				for key := range fields {
+					got = append(got, key)
+				}
+				t.Errorf("serialized result keys = %v, want exactly %v (empty optional fields must be omitted)", got, wantKeys)
+			}
+
+			var serialized struct {
+				Name        string `json:"name"`
+				Severity    string `json:"severity"`
+				Message     string `json:"message"`
+				Detail      string `json:"detail"`
+				InstallHint string `json:"install_hint"`
+				InstallURL  string `json:"install_url"`
+			}
+			if err := json.Unmarshal(resultRaw, &serialized); err != nil {
+				t.Fatalf("rendered result does not unmarshal: %v", err)
+			}
+			if serialized.Name != sandboxVersionName {
+				t.Errorf("serialized name = %q, want %q", serialized.Name, sandboxVersionName)
+			}
+			if serialized.Severity != tt.wantSeverity {
+				t.Errorf("serialized severity = %q, want %q", serialized.Severity, tt.wantSeverity)
+			}
+			if serialized.Message != tt.wantMessage {
+				t.Errorf("serialized message = %q, want %q", serialized.Message, tt.wantMessage)
+			}
+			if serialized.Detail != tt.wantDetail {
+				t.Errorf("serialized detail = %q, want %q", serialized.Detail, tt.wantDetail)
+			}
+			if serialized.InstallHint != tt.wantInstallHint {
+				t.Errorf("serialized install_hint = %q, want %q", serialized.InstallHint, tt.wantInstallHint)
+			}
+			if serialized.InstallURL != tt.wantInstallURL {
+				t.Errorf("serialized install_url = %q, want %q", serialized.InstallURL, tt.wantInstallURL)
 			}
 		})
 	}

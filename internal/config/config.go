@@ -351,8 +351,16 @@ func Defaults() Config {
 		Sandbox: SandboxConfig{
 			Runtime: "auto",
 			Backend: "auto",
-			Image:   "quay.io/unbound-force/opencode-dev:latest",
-			IDE:     "none",
+			// Image must stay empty by default (SBX-FR-045): the
+			// cmd layer copies a non-empty cfg.Sandbox.Image into
+			// sandbox Options before DefaultConfig runs, so a
+			// compiled-in value here would masquerade as explicit
+			// user config on every run and bypass host-major
+			// auto-selection. The graceful-degrade :latest fallback
+			// (when opencode is missing) lives in
+			// sandbox.DefaultConfig, not in the config layer.
+			Image: "",
+			IDE:   "none",
 			Resources: ResourcesConfig{
 				Memory: "8g",
 				CPUs:   "4",

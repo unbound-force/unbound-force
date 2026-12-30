@@ -3540,6 +3540,15 @@ func extractGitHubOrg(opts *Options) string {
 // devcontainer.json template. Used by uf sandbox init to write
 // the template to .devcontainer/devcontainer.json. The template
 // is embedded but NOT deployed by uf init (per design D7).
+//
+// The template's postStartCommand runs
+// `nohup opencode serve --port 4096 ...`, which is
+// major-agnostic (SBX-FR-048, verified against v1.19.0 and
+// npm-installed @opencode/cli@2.7.0): `--port` exists in both
+// CLI majors, and v2 dropped only `--pure` and `--mdns`/
+// `--mdns-domain` — flags the template never passed. No serve
+// flag changes are needed for v2; the hard-coded 4096 matches
+// the sandbox DefaultServerPort.
 func DevcontainerContent() ([]byte, error) {
 	return assets.ReadFile("assets/devcontainer/devcontainer.json")
 }
