@@ -232,6 +232,7 @@ func TestStealthInit_RevertsDeweyGitignoreEdit(t *testing.T) {
 				ReadFile:     os.ReadFile,
 				WriteFile:    os.WriteFile,
 				LookPath:     d.lookPath,
+				RuntimeProbe: stubRuntimeProbeV1,
 			}
 			if _, err := Run(opts); err != nil {
 				t.Fatalf("Run() error: %v\n%s", err, buf.String())
