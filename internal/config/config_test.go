@@ -33,8 +33,13 @@ func TestDefaults_ReturnsPopulatedConfig(t *testing.T) {
 	if cfg.Embedding.Host != "http://localhost:11434" {
 		t.Errorf("Embedding.Host = %q, want %q", cfg.Embedding.Host, "http://localhost:11434")
 	}
-	if cfg.Sandbox.Image != "quay.io/unbound-force/opencode-dev:latest" {
-		t.Errorf("Sandbox.Image = %q, want %q", cfg.Sandbox.Image, "quay.io/unbound-force/opencode-dev:latest")
+	// SBX-FR-045: the config default for sandbox.image MUST be
+	// empty. The cmd layer copies a non-empty value into sandbox
+	// Options before DefaultConfig runs, so a compiled-in default
+	// would masquerade as explicit user config and bypass
+	// host-major auto-selection.
+	if cfg.Sandbox.Image != "" {
+		t.Errorf("Sandbox.Image = %q, want empty (auto-selected from the host opencode major per SBX-FR-045)", cfg.Sandbox.Image)
 	}
 	if cfg.Sandbox.Resources.Memory != "8g" {
 		t.Errorf("Sandbox.Resources.Memory = %q, want %q", cfg.Sandbox.Resources.Memory, "8g")

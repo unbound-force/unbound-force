@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -338,9 +340,11 @@ func TestRunSandboxStop_CoverageSmoke(t *testing.T) {
 }
 
 // attachFakes returns attach hooks that never run a real process:
-// opencode is "installed", no persistent workspace exists, and the
-// uf-sandbox container reports running as given. The returned slice
-// records each interactive command.
+// opencode is "installed", no persistent workspace exists, the
+// uf-sandbox container reports running as given, and host and
+// container report matching opencode v2 majors so the pre-attach
+// version guard (SBX-FR-047) passes. The returned slice records
+// each interactive command.
 func attachFakes(running bool) (sandboxAttachParams, *[]string) {
 	var interactive []string
 	return sandboxAttachParams{
@@ -351,10 +355,27 @@ func attachFakes(running bool) (sandboxAttachParams, *[]string) {
 			return "", fmt.Errorf("%s not found", name)
 		},
 		execCmd: func(name string, args ...string) ([]byte, error) {
+			// Host major for the mismatch guard.
+			if name == "opencode" && len(args) > 0 && args[0] == "--version" {
+				return []byte("opencode 2.0.1\n"), nil
+			}
 			if name == "podman" && len(args) > 0 && args[0] == "inspect" && running {
 				return []byte("true\n"), nil
 			}
+			if name == "podman" && len(args) > 0 && args[0] == "port" && running {
+				// SBX-FR-049: Attach discovers the published port.
+				return []byte("0.0.0.0:4096\n"), nil
+			}
 			return nil, fmt.Errorf("%s %s: not found", name, strings.Join(args, " "))
+		},
+		httpDo: func(*http.Request) (*http.Response, error) {
+			// Container major for the mismatch guard (the ephemeral
+			// attach path has no resolved image, so the health
+			// endpoint is the source).
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"version":"2.0.1"}`)),
+			}, nil
 		},
 		execInteractive: func(name string, args ...string) error {
 			interactive = append(interactive, name+" "+strings.Join(args, " "))
@@ -377,13 +398,18 @@ func TestRunSandboxAttach_NoSandboxRunning(t *testing.T) {
 }
 
 func TestRunSandboxAttach_RunningSandbox(t *testing.T) {
+	// attachFakes reports a v2 host and a v2 container (the health
+	// endpoint is the server-major source), so the attach runs the
+	// v2 client form — the global `--server <url>` flag — because
+	// v2 removed the `attach` subcommand (SBX-FR-048, task 6.6
+	// case front-loaded by task 3.5).
 	p, interactive := attachFakes(true)
 	p.projectDir = t.TempDir()
 	p.stdout = &bytes.Buffer{}
 	if err := runSandboxAttach(p); err != nil {
 		t.Fatalf("runSandboxAttach: %v", err)
 	}
-	want := fmt.Sprintf("opencode attach http://localhost:%d", sandbox.DefaultServerPort)
+	want := fmt.Sprintf("opencode --server http://localhost:%d", sandbox.DefaultServerPort)
 	if len(*interactive) != 1 || (*interactive)[0] != want {
 		t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
 	}
@@ -421,6 +447,63 @@ func TestNewSandboxInitCmd_ExecuteCoversRunE(t *testing.T) {
 	}
 	if err != nil {
 		t.Logf("expected sandbox init error: %v", err)
+	}
+}
+
+func TestRunSandboxInit_ServeFlagsCompatibleWithV2(t *testing.T) {
+	// SBX-FR-048 (task 6.6 serve case, front-loaded by task 3.5):
+	// the devcontainer template's postStartCommand runs
+	// `opencode serve --port 4096`, which is major-agnostic — v2
+	// dropped `--pure` and `--mdns`/`--mdns-domain` from
+	// `opencode serve` (verified against v1.19.0 and
+	// @opencode/cli@2.7.0), flags this template never passed.
+	// This goes through the real production wiring
+	// (runSandboxInit → the embedded scaffold asset), pinning the
+	// shipped bytes so a future template edit cannot reintroduce
+	// a v2-removed flag. The sandbox package's InitDevcontainer
+	// tests use a local template copy, so the real asset is
+	// pinned only here. SBX-FR-051: the execCmd seam answers the
+	// template image's tag selection and digest read (no network,
+	// no host binary); the written image must be digest-pinned.
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := runSandboxInit(sandboxInitParams{
+		projectDir: dir,
+		stdout:     &stdout,
+		stderr:     &stderr,
+		execCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "opencode" {
+				return []byte("opencode 2.0.1\n"), nil
+			}
+			if name == "podman" && len(args) == 5 &&
+				args[0] == "image" && args[1] == "inspect" &&
+				args[2] == "--format" && args[3] == "{{.Digest}}" {
+				// Same fake digest the sandbox package's
+				// digestExec reports; the constant is local
+				// to that package, so it is restated here.
+				return []byte("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"), nil
+			}
+			return []byte(""), nil
+		},
+	}); err != nil {
+		t.Fatalf("runSandboxInit: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, ".devcontainer", "devcontainer.json"))
+	if err != nil {
+		t.Fatalf("read devcontainer.json: %v", err)
+	}
+	if !strings.Contains(string(content), "opencode serve --port 4096") {
+		t.Errorf("devcontainer.json missing 'opencode serve --port 4096' in postStartCommand: %s", string(content))
+	}
+	// SBX-FR-051: the auto-selected :v2 tag is written by digest.
+	wantImage := "quay.io/unbound-force/opencode-dev@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if !strings.Contains(string(content), `"image": "`+wantImage+`"`) {
+		t.Errorf("devcontainer.json image not digest-pinned to %s: %s", wantImage, string(content))
+	}
+	for _, removed := range []string{"--pure", "--mdns", "--mdns-domain"} {
+		if strings.Contains(string(content), removed) {
+			t.Errorf("devcontainer.json uses v2-removed flag %s", removed)
+		}
 	}
 }
 

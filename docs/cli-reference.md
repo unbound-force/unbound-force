@@ -218,6 +218,14 @@ versions, outdated shipped files and broken rules as separate results. Drift war
 elsewhere, or that lacks one after a refresh, fails. For example,
 `speckit.implement.md` fails if it says never to modify source code.
 
+The `Sandbox` group reports the host's opencode major and the
+sandbox image tag it maps to (`:v1` for major 1, `:v2` for major
+2), e.g. `host opencode v2 → sandbox image :v2
+(quay.io/unbound-force/opencode-dev:v2)`. It warns — never fails
+— when opencode is missing, its version output cannot be parsed,
+or the major has no mapped tag, so a degraded host never changes
+the exit code by itself.
+
 Exit code 0 when all checks pass or only warnings exist.
 Exit code 1 when any check fails.
 
@@ -395,7 +403,7 @@ uf sandbox init [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--image` | string | `""` | Container image (default `"quay.io/unbound-force/opencode-dev:latest"`) |
+| `--image` | string | `""` | Container image (default: auto-selected from the host's opencode major, `:v1` or `:v2`; `:latest` when opencode is missing) |
 | `--demo-ports` | int slice | `nil` | Additional ports to forward (comma-separated, e.g., `3000,8080`) |
 | `--force` | bool | `false` | Overwrite existing `.devcontainer/devcontainer.json` |
 
@@ -425,7 +433,7 @@ uf sandbox create [flags]
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
 | `--backend` | string | `"auto"` | Backend: `auto`, `podman`, or `devpod` |
-| `--image` | string | `""` | Container image (Podman only; default from `UF_SANDBOX_IMAGE` or `quay.io/unbound-force/opencode-dev:latest`) |
+| `--image` | string | `""` | Container image (Podman only; default from `UF_SANDBOX_IMAGE` env, `sandbox.image` config, or auto-selected from the host's opencode major, `:v1`/`:v2`) |
 | `--memory` | string | `""` | Memory limit (default `"8g"`) |
 | `--cpus` | string | `""` | CPU limit (default `"4"`) |
 | `--name` | string | `""` | Workspace name override (default `"uf-sandbox-<project-name>"`) |
@@ -493,7 +501,7 @@ uf sandbox start [flags]
 |------|------|---------|-------------|
 | `--mode` | string | `"isolated"` | Mount mode: `isolated` (read-only) or `direct` (read-write) |
 | `--detach` | bool | `false` | Start container without attaching TUI |
-| `--image` | string | `""` | Container image (default from `UF_SANDBOX_IMAGE` or `quay.io/unbound-force/opencode-dev:latest`) |
+| `--image` | string | `""` | Container image (default from `UF_SANDBOX_IMAGE` env, `sandbox.image` config, or auto-selected from the host's opencode major, `:v1`/`:v2`) |
 | `--memory` | string | `""` | Container memory limit (default `"8g"`) |
 | `--cpus` | string | `""` | Container CPU limit (default `"4"`) |
 | `--backend` | string | `"auto"` | Backend: `auto`, `podman`, or `devpod` |
@@ -505,6 +513,24 @@ uf sandbox start [flags]
 > `.devcontainer/devcontainer.json` are also published
 > automatically. See [Automatic port forwarding](#uf-sandbox-create)
 > above for details.
+
+> **Version matching:** With no explicit image, `uf sandbox`
+> reads the host's `opencode --version`, maps the major to the
+> matching tag (`:v1` for 1, `:v2` for 2), pulls it, and creates
+> the container from the pulled image's digest
+> (`<repository>@sha256:<digest>`) — never from the movable tag —
+> printing the tag and digest to stderr. An explicit `--image`
+> (or `UF_SANDBOX_IMAGE` / `sandbox.image`) value is used exactly
+> as given. Before the TUI attaches, the host and container
+> majors are compared; a mismatch (or a container major that
+> cannot be read) fails with an error naming both versions
+> instead of an opaque attach error.
+
+> **Port selection:** The sandbox server defaults to host port
+> 4096. When that port is busy, the next free port in 4096–4110
+> is chosen and reported on stderr (`Sandbox server port: <n>`);
+> the attach URL and the detached-mode server URL always carry
+> the chosen port.
 
 **Example**
 
@@ -533,9 +559,20 @@ No flags.
 
 #### uf sandbox attach
 
-Attach the terminal to the running sandbox's OpenCode server via
-`opencode attach`. Requires the sandbox to be running and OpenCode
-to be installed.
+Attach the terminal to the running sandbox's OpenCode server.
+Requires the sandbox to be running and OpenCode to be installed.
+Before attaching, the host's opencode major is compared with the
+container's (read from the image label or the server's health
+endpoint): a mismatch fails with an error naming both versions
+and suggesting the matching image tag, and attach is refused when
+the container's major cannot be determined. The client call
+follows the host major — v1 runs `opencode attach <url>`, v2
+runs `opencode --server <url>`.
+
+> **Current limitation:** On a v2 sandbox, the server requires
+> a password. Export `OPENCODE_PASSWORD` before attaching;
+> `uf sandbox` does not yet pass the generated password
+> through (tracked in #1908).
 
 ```
 uf sandbox attach

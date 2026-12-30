@@ -18,6 +18,7 @@ import (
 	"gopkg.in/yaml.v3"
 
 	"github.com/unbound-force/unbound-force/internal/runtimeversion"
+	"github.com/unbound-force/unbound-force/internal/sandbox"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
 	"github.com/unbound-force/unbound-force/internal/schemas"
 )
@@ -1930,6 +1931,112 @@ func checkDevPod(opts *Options) *CheckGroup {
 	}
 
 	return group
+}
+
+// sandboxVersionName is the CheckResult name of the sandbox-version
+// check, shared with the tests that verify it.
+const sandboxVersionName = "sandbox version"
+
+// checkSandboxVersion reports the host opencode major version and
+// the sandbox image tag it maps to (SBX-FR-050, design.md D6).
+//
+// It delegates the parse and the major-to-tag mapping to the
+// sandbox package's exported helpers (ParseOpencodeMajor,
+// ImageForHostMajor) so the reported mapping is exactly the one
+// `uf sandbox` resolves at start time — a local copy could drift
+// apart and doctor would misreport the image the sandbox selects.
+//
+// The check reports Pass when the host major is read and maps to
+// a tag, and Warn — never Fail — when opencode is absent, when
+// the version output is unparseable, or when the reported major
+// has no mapped tag: a sandbox that cannot report its image
+// mapping is degraded, not broken, and Run returns an error
+// (exit code 1) only when a check reports Fail, so a Warn here
+// never changes the exit code by itself. Presence is resolved
+// first through the LookPath seam (mirroring checkOneTool) so
+// the absent case reports "not found" rather than inferring
+// absence from an exec error; the version read then runs through
+// the ExecCmd seam like every other doctor version command.
+//
+// Provenance: openspec/changes/sandbox-opencode-major-matching/
+// (design D6, SBX-FR-050).
+func checkSandboxVersion(opts *Options) CheckResult {
+	path, err := opts.LookPath("opencode")
+	if err != nil {
+		return CheckResult{
+			Name:        sandboxVersionName,
+			Severity:    Warn,
+			Message:     "opencode not found — cannot detect the host opencode major",
+			InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+			InstallURL:  installURL("opencode"),
+		}
+	}
+
+	out, err := opts.ExecCmd("opencode", "--version")
+	if err != nil {
+		return CheckResult{
+			Name:     sandboxVersionName,
+			Severity: Warn,
+			Message:  "opencode version could not be verified",
+			Detail:   path,
+		}
+	}
+
+	major, parseErr := sandbox.ParseOpencodeMajor(string(out))
+	if parseErr != nil {
+		return CheckResult{
+			Name:     sandboxVersionName,
+			Severity: Warn,
+			Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+			Detail:   parseErr.Error(),
+		}
+	}
+
+	image, mapped := sandbox.ImageForHostMajor(major)
+	if !mapped {
+		return CheckResult{
+			Name:        sandboxVersionName,
+			Severity:    Warn,
+			Message:     fmt.Sprintf("host opencode v%d has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)", major),
+			InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+		}
+	}
+
+	// The mapped constants always carry a tag; the fallback keeps
+	// the message honest if that ever changes.
+	tag := image
+	if idx := strings.LastIndexByte(image, ':'); idx >= 0 {
+		tag = image[idx:]
+	}
+	return CheckResult{
+		Name:     sandboxVersionName,
+		Severity: Pass,
+		Message:  fmt.Sprintf("host opencode v%d → sandbox image %s (%s)", major, tag, image),
+		Detail:   path,
+	}
+}
+
+// sandboxGroupName is the CheckGroup name that carries the
+// sandbox-version result in doctor output. It doubles as the
+// config `doctor.skip` key for skipping the whole group
+// (filterSkippedChecks matches it case-insensitively), alongside
+// the result-level `sandbox version` name.
+const sandboxGroupName = "Sandbox"
+
+// checkSandboxGroup wraps checkSandboxVersion in the "Sandbox"
+// group so Run includes it unconditionally (SBX-FR-050, design.md
+// D6). The group is unconditional rather than an
+// appendConditionalGroups entry because the check reports exactly
+// when it is most informative: with opencode absent the check
+// still runs and tells the user why `uf sandbox` cannot
+// auto-select an image (spec scenario "Doctor handles missing
+// opencode"). Since the check never reports Fail, a degraded host
+// adds a Warn without failing doctor's exit code by itself.
+func checkSandboxGroup(opts *Options) CheckGroup {
+	return CheckGroup{
+		Name:    sandboxGroupName,
+		Results: []CheckResult{checkSandboxVersion(opts)},
+	}
 }
 
 // parseFrontmatter extracts YAML frontmatter from a Markdown file.

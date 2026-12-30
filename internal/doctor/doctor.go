@@ -186,6 +186,7 @@ func Run(opts Options) (*Report, error) {
 	allGroups := []CheckGroup{
 		checkDetectedEnvironment(env),
 		checkCoreTools(&opts, env),
+		checkSandboxGroup(&opts),
 		checkReplicator(&opts),
 		checkDewey(&opts),
 		checkConfiguration(&opts),

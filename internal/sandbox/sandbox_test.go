@@ -3,11 +3,18 @@ package sandbox
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -23,6 +30,12 @@ import (
 //     (prevents auto-detection of DevPod backend)
 //   - ExecCmd returns error for "podman volume inspect"
 //     (prevents persistent workspace detection)
+//   - PortProbe reports every port free so Start's SBX-FR-049
+//     scan deterministically resolves DefaultServerPort without
+//     touching the network; IsPortBindError is left nil so
+//     defaults() installs the production exit-code classifier
+//     (stub ExecCmd errors are plain fmt.Errorf values, which
+//     classify as non-bind and keep failure-path tests green)
 func testOpts() Options {
 	return Options{
 		ProjectDir: "/tmp/test-project",
@@ -59,12 +72,45 @@ func testOpts() Options {
 		Getenv:          func(key string) string { return "" },
 		ReadFile:        func(path string) ([]byte, error) { return nil, fmt.Errorf("not found") },
 		HTTPGet:         func(url string) (int, error) { return 200, nil },
+		PortProbe:       func(port int) bool { return true },
 	}
 }
 
 // stdout returns the captured stdout content from test Options.
 func stdout(opts Options) string {
 	return opts.Stdout.(*bytes.Buffer).String()
+}
+
+// testImageDigestHex is a fake 64-lowercase-hex content digest
+// (SBX-FR-051) that digestExec-wrapped stubs report for every
+// `podman image inspect --format {{.Digest}}` read.
+const testImageDigestHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+
+// testImageDigest is the digest in the shape podman reports it.
+const testImageDigest = "sha256:" + testImageDigestHex
+
+// testImageDigestRef is the digest-pinned reference the
+// auto-selected tags (:latest, :v1, :v2) resolve to under
+// digestExec-wrapped stubs: same repository, digest instead of
+// tag.
+const testImageDigestRef = "quay.io/unbound-force/opencode-dev@" + testImageDigest
+
+// digestExec wraps an ExecCmd seam so the SBX-FR-051 digest read
+// (`podman image inspect --format {{.Digest}} <image>`) returns
+// testImageDigest; every other command defers to the wrapped
+// seam. Auto-selected images pull unconditionally before the
+// digest read, so the wrapped stub must still succeed for
+// `podman pull` (the testOpts default and most stubs already do,
+// via fall-through success cases).
+func digestExec(next func(string, ...string) ([]byte, error)) func(string, ...string) ([]byte, error) {
+	return func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) == 5 &&
+			args[0] == "image" && args[1] == "inspect" &&
+			args[2] == "--format" && args[3] == "{{.Digest}}" {
+			return []byte(testImageDigest + "\n"), nil
+		}
+		return next(name, args...)
+	}
 }
 
 // --- DetectPlatform tests ---
@@ -160,7 +206,7 @@ func TestBuildRunArgs_Isolated(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 
 	joined := strings.Join(args, " ")
 
@@ -203,7 +249,7 @@ func TestBuildRunArgs_Direct(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 
 	joined := strings.Join(args, " ")
 
@@ -252,7 +298,7 @@ func TestBuildRunArgs_NoParentNoWorkdir(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// No --workdir when --no-parent is set.
@@ -290,7 +336,7 @@ func TestBuildRunArgs_RootFallbackNoWorkdir(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// No --workdir when parent is root (fallback).
@@ -325,7 +371,7 @@ func TestBuildRunArgs_SELinux(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64", SELinux: true}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 
 	joined := strings.Join(args, " ")
 
@@ -343,7 +389,7 @@ func TestBuildRunArgs_CustomImage(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 
 	// Verify custom image is used.
 	if args[len(args)-1] != "my-registry.io/custom-image:v2" {
@@ -529,6 +575,8 @@ func TestStart_DetachMode(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 	opts.ExecInteractive = func(name string, args ...string) error {
 		interactiveCalled = true
 		return nil
@@ -558,7 +606,7 @@ func TestStart_IsolatedMount(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	if !strings.Contains(joined, ":ro") {
@@ -574,7 +622,7 @@ func TestStart_DirectMount(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Check project mount is read-write (no :ro on project path).
@@ -648,6 +696,8 @@ func TestStart_DeadContainerCleanup(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err != nil {
@@ -692,6 +742,16 @@ func TestStart_HappyPathWithAttach(t *testing.T) {
 		return nil
 	}
 
+	// Pre-attach mismatch guard seams (task 3.4): the host reports
+	// opencode 2.0.1 and the health endpoint reports the same major,
+	// so the guard passes and the attach runs. A v2 host constructs
+	// the v2 client form — the global `--server <url>` flag — because
+	// v2 removed the `attach` subcommand (SBX-FR-048, task 6.6 case).
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
+
 	err := Start(opts)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -705,8 +765,8 @@ func TestStart_HappyPathWithAttach(t *testing.T) {
 	if attachArgs[0] != "opencode" {
 		t.Errorf("expected opencode command, got: %s", attachArgs[0])
 	}
-	if attachArgs[1] != "attach" {
-		t.Errorf("expected attach subcommand, got: %s", attachArgs[1])
+	if attachArgs[1] != "--server" {
+		t.Errorf("expected v2 --server flag, got: %s", attachArgs[1])
 	}
 	if attachArgs[2] != "http://localhost:4096" {
 		t.Errorf("expected server URL, got: %s", attachArgs[2])
@@ -1021,6 +1081,12 @@ func TestStatus_Running(t *testing.T) {
 		if name == "podman" && len(args) > 0 && args[0] == "inspect" {
 			return data, nil
 		}
+		// SBX-FR-049: Status discovers the published host port of
+		// a running container; a non-default mapping must reach the
+		// reported URL.
+		if name == "podman" && len(args) > 0 && args[0] == "port" {
+			return []byte("0.0.0.0:4097\n"), nil
+		}
 		return []byte(""), nil
 	}
 
@@ -1048,6 +1114,9 @@ func TestStatus_Running(t *testing.T) {
 	}
 	if status.ExitCode != -1 {
 		t.Errorf("expected ExitCode=-1 for running, got: %d", status.ExitCode)
+	}
+	if status.ServerURL != "http://localhost:4097" {
+		t.Errorf("expected the discovered port in the server URL, got: %s", status.ServerURL)
 	}
 }
 
@@ -1462,6 +1531,8 @@ func TestPodmanCreate_HappyPath(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -1527,6 +1598,8 @@ func TestPodmanCreate_VolumeCreateFails(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -1553,6 +1626,10 @@ func TestPodmanCreate_WithDemoPorts(t *testing.T) {
 			case "run":
 				runArgs = strings.Join(args, " ")
 				return []byte("container-id"), nil
+			case "port":
+				// SBX-FR-049: the non-detach Create attaches, and
+				// Attach discovers the published port.
+				return []byte("0.0.0.0:4096\n"), nil
 			case "cp":
 				return []byte(""), nil
 			case "inspect":
@@ -1561,6 +1638,15 @@ func TestPodmanCreate_WithDemoPorts(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+
+	// Pre-attach mismatch guard seams (task 3.4): Create attaches
+	// after provisioning, so the wrapped seam answers the host
+	// `opencode --version` read and the health stub the server
+	// major — matching majors let the attach run.
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -1589,6 +1675,11 @@ func TestPodmanStart_PersistentResume(t *testing.T) {
 			case "start":
 				startCalled = true
 				return []byte(""), nil
+			case "port":
+				// SBX-FR-049: Start discovers the resumed
+				// container's published port before the health
+				// check.
+				return []byte("0.0.0.0:4096\n"), nil
 			}
 		}
 		return []byte(""), nil
@@ -1818,6 +1909,11 @@ func TestPodmanStatus_PersistentRunning(t *testing.T) {
 			if args[0] == "inspect" {
 				return data, nil
 			}
+			if args[0] == "port" {
+				// SBX-FR-049: Status reports the discovered port
+				// of a running workspace, not the default.
+				return []byte("0.0.0.0:4097\n"), nil
+			}
 		}
 		return []byte(""), nil
 	}
@@ -1841,6 +1937,9 @@ func TestPodmanStatus_PersistentRunning(t *testing.T) {
 	}
 	if ws.ID != "abc123def456" {
 		t.Errorf("expected short ID, got: %s", ws.ID)
+	}
+	if ws.ServerURL != "http://localhost:4097" {
+		t.Errorf("expected the discovered port in the server URL, got: %s", ws.ServerURL)
 	}
 }
 
@@ -1991,6 +2090,8 @@ func TestStart_EphemeralMode(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err != nil {
@@ -2040,12 +2141,22 @@ func TestAttach_Unchanged(t *testing.T) {
 		if name == "podman" && len(args) > 0 && args[0] == "inspect" {
 			return []byte("true"), nil // container running
 		}
+		if name == "podman" && len(args) > 0 && args[0] == "port" {
+			// SBX-FR-049: Attach discovers the published port.
+			return []byte("0.0.0.0:4096\n"), nil
+		}
 		return []byte(""), nil
 	}
 	opts.ExecInteractive = func(name string, args ...string) error {
 		attachCalled = true
 		return nil
 	}
+
+	// Pre-attach mismatch guard seams (task 3.4): the host reports
+	// opencode 2.0.1 and the health endpoint reports the same
+	// major, so the guard passes and the attach runs.
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
 
 	err := Attach(opts)
 	if err != nil {
@@ -2230,6 +2341,8 @@ func TestCreate_DispatchPodman(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Create(opts)
 	if err != nil {
@@ -2287,6 +2400,11 @@ func TestWorkspaceStatusCheck_Persistent(t *testing.T) {
 			}
 			if args[0] == "inspect" {
 				return data, nil
+			}
+			if args[0] == "port" {
+				// SBX-FR-049: the running workspace's published
+				// port is discovered from Podman.
+				return []byte("0.0.0.0:4096\n"), nil
 			}
 		}
 		return []byte(""), nil
@@ -2644,7 +2762,7 @@ func TestBuildRunArgs_GatewayActive(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, true, 53147)
+	args := buildRunArgs(opts, platform, true, 53147, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Verify gateway env vars present.
@@ -2685,7 +2803,7 @@ func TestBuildRunArgs_GatewayInactive(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Verify no gateway env vars.
@@ -2753,6 +2871,8 @@ func TestStart_AutoStartsGateway(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err != nil {
@@ -2814,6 +2934,8 @@ func TestStart_NoGatewayFallback(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err != nil {
@@ -2871,7 +2993,7 @@ func TestBuildRunArgs_IncludesUserNS(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	if !strings.Contains(joined, "--userns=keep-id:uid=1000,gid=1000") {
@@ -2907,7 +3029,7 @@ func TestBuildRunArgs_UIDMapOverride(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	if !strings.Contains(joined, "--uidmap") {
@@ -2930,7 +3052,7 @@ func TestBuildPersistentRunArgs_IncludesUserNS(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	if !strings.Contains(joined, "--userns=keep-id:uid=1000,gid=1000") {
@@ -2965,7 +3087,7 @@ func TestBuildPersistentRunArgs_SetsWorkdir(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Verify --workdir is set to /workspace/<project-basename>.
@@ -3022,7 +3144,7 @@ func TestBuildPersistentRunArgs_GatewayActive(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Verify gateway env vars present.
@@ -3061,7 +3183,7 @@ func TestBuildPersistentRunArgs_GatewayInactive(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Verify no gateway env vars.
@@ -3086,7 +3208,7 @@ func TestBuildPersistentRunArgs_UIDMapOverride(t *testing.T) {
 	opts.CPUs = DefaultCPUs
 
 	platform := PlatformConfig{OS: "linux", Arch: "amd64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-vol-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	if !strings.Contains(joined, "--uidmap") {
@@ -3289,6 +3411,8 @@ func TestStart_DarwinUIDMapNotSupported(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err == nil {
@@ -3327,6 +3451,8 @@ func TestStart_DarwinUIDMapOverride(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	// The UID mapping error should NOT be returned because
@@ -3469,6 +3595,8 @@ func TestPodmanCreate_ChownAfterCopy(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -3543,6 +3671,8 @@ func TestPodmanCreate_ChownFailure(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -3612,6 +3742,8 @@ func TestCreate_AutoStartsGateway(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Create(opts)
 	if err != nil {
@@ -3667,6 +3799,10 @@ func TestStart_PersistentAutoStartsGateway(t *testing.T) {
 				return []byte("{}"), nil // container exists
 			case "start":
 				return []byte(""), nil
+			case "port":
+				// SBX-FR-049: Start discovers the resumed container's
+				// published port before the health check.
+				return []byte("0.0.0.0:4096\n"), nil
 			}
 		}
 		return []byte(""), nil
@@ -3764,6 +3900,13 @@ func TestDevPodCreate_NoPodmanInPath(t *testing.T) {
 		}
 		return nil, fmt.Errorf("not found")
 	}
+
+	// Pre-attach mismatch guard seams (task 3.4): Create attaches
+	// after provisioning, so the wrapped seam answers the host
+	// `opencode --version` read and the health stub the server
+	// major — matching majors let the attach run.
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
 
 	b := &DevPodBackend{}
 	err := b.Create(opts)
@@ -4088,6 +4231,15 @@ func TestDevPodAttach_Success(t *testing.T) {
 		return nil
 	}
 
+	// Pre-attach mismatch guard seams (task 3.4): the host reports
+	// opencode 2.0.1 and the health endpoint reports the same
+	// major, so the guard passes and the attach runs. A v2 host
+	// constructs the v2 client form — the global `--server <url>`
+	// flag — because v2 removed the `attach` subcommand
+	// (SBX-FR-048, task 6.6 case).
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
+
 	b := &DevPodBackend{}
 	err := b.Attach(opts)
 	if err != nil {
@@ -4099,8 +4251,8 @@ func TestDevPodAttach_Success(t *testing.T) {
 	if attachArgs[0] != "opencode" {
 		t.Errorf("expected opencode, got: %s", attachArgs[0])
 	}
-	if attachArgs[1] != "attach" {
-		t.Errorf("expected attach, got: %s", attachArgs[1])
+	if attachArgs[1] != "--server" {
+		t.Errorf("expected v2 --server flag, got: %s", attachArgs[1])
 	}
 	if attachArgs[2] != "http://localhost:4096" {
 		t.Errorf("expected http://localhost:4096, got: %s", attachArgs[2])
@@ -4202,6 +4354,8 @@ func TestCreate_NoCloudProvider_SkipsGateway(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Create(opts)
 	if err != nil {
@@ -4271,15 +4425,33 @@ func testDevcontainerTemplate() []byte {
 `)
 }
 
+// initImageExec answers the SBX-FR-051 resolution conversation a
+// devcontainer template init performs through the ExecCmd seam:
+// `opencode --version` reports a v2 host (selecting :v2) and the
+// digest read reports testImageDigest (via digestExec). Everything
+// else — including the podman pull — falls through as a no-op, so
+// init tests never reach the network or the host binary.
+func initImageExec() func(string, ...string) ([]byte, error) {
+	return digestExec(func(name string, args ...string) ([]byte, error) {
+		if name == "opencode" {
+			return []byte("opencode 2.0.1\n"), nil
+		}
+		return []byte(""), nil
+	})
+}
+
 func TestRunSandboxInit_Creates(t *testing.T) {
 	dir := t.TempDir()
 	var buf bytes.Buffer
+	var stderrBuf bytes.Buffer
 
 	err := InitDevcontainer(InitDevcontainerOptions{
 		ProjectDir:      dir,
 		Stdout:          &buf,
+		Stderr:          &stderrBuf,
 		GOOS:            "linux",
 		TemplateContent: testDevcontainerTemplate(),
+		ExecCmd:         initImageExec(),
 	})
 	if err != nil {
 		t.Fatalf("InitDevcontainer error: %v", err)
@@ -4298,8 +4470,17 @@ func TestRunSandboxInit_Creates(t *testing.T) {
 		t.Fatalf("parse devcontainer.json: %v", jsonErr)
 	}
 
-	if img, ok := parsed["image"].(string); !ok || img != "quay.io/unbound-force/opencode-dev:latest" {
-		t.Errorf("image = %v, want quay.io/unbound-force/opencode-dev:latest", parsed["image"])
+	// SBX-FR-051: the auto-selected :v2 tag is pinned to the
+	// digest the seam reports, never written as a bare tag.
+	if img, ok := parsed["image"].(string); !ok || img != testImageDigestRef {
+		t.Errorf("image = %v, want digest-pinned %s", parsed["image"], testImageDigestRef)
+	}
+
+	// SBX-FR-051: stderr names the selected tag and the digest it
+	// resolved to.
+	if out := stderrBuf.String(); !strings.Contains(out, "Sandbox image: "+DefaultImageV2) ||
+		!strings.Contains(out, "by digest "+testImageDigestRef) {
+		t.Errorf("expected tag and digest report on stderr, got: %s", out)
 	}
 
 	ports, ok := parsed["forwardPorts"].([]interface{})
@@ -4367,8 +4548,10 @@ func TestRunSandboxInit_LinuxRunArgs(t *testing.T) {
 	err := InitDevcontainer(InitDevcontainerOptions{
 		ProjectDir:      dir,
 		Stdout:          &buf,
+		Stderr:          &bytes.Buffer{},
 		GOOS:            "linux",
 		TemplateContent: testDevcontainerTemplate(),
+		ExecCmd:         initImageExec(),
 	})
 	if err != nil {
 		t.Fatalf("InitDevcontainer error: %v", err)
@@ -4397,8 +4580,10 @@ func TestRunSandboxInit_DarwinRunArgs(t *testing.T) {
 	err := InitDevcontainer(InitDevcontainerOptions{
 		ProjectDir:      dir,
 		Stdout:          &buf,
+		Stderr:          &bytes.Buffer{},
 		GOOS:            "darwin",
 		TemplateContent: testDevcontainerTemplate(),
+		ExecCmd:         initImageExec(),
 	})
 	if err != nil {
 		t.Fatalf("InitDevcontainer error: %v", err)
@@ -4477,7 +4662,9 @@ func TestRunSandboxInit_ForceOverwrites(t *testing.T) {
 		ProjectDir:      dir,
 		Force:           true,
 		Stdout:          &buf,
+		Stderr:          &bytes.Buffer{},
 		TemplateContent: testDevcontainerTemplate(),
+		ExecCmd:         initImageExec(),
 	})
 	if err != nil {
 		t.Fatalf("InitDevcontainer error: %v", err)
@@ -4489,8 +4676,9 @@ func TestRunSandboxInit_ForceOverwrites(t *testing.T) {
 	if jsonErr := json.Unmarshal(data, &parsed); jsonErr != nil {
 		t.Fatalf("parse overwritten devcontainer.json: %v", jsonErr)
 	}
-	if parsed["image"] != "quay.io/unbound-force/opencode-dev:latest" {
-		t.Errorf("image = %v, want template default", parsed["image"])
+	// SBX-FR-051: the overwrite pins the digest too, not the tag.
+	if parsed["image"] != testImageDigestRef {
+		t.Errorf("image = %v, want digest-pinned %s", parsed["image"], testImageDigestRef)
 	}
 
 	// Verify overwrite message.
@@ -4507,7 +4695,9 @@ func TestRunSandboxInit_CustomDemoPorts(t *testing.T) {
 		ProjectDir:      dir,
 		DemoPorts:       []int{3000, 8080},
 		Stdout:          &buf,
+		Stderr:          &bytes.Buffer{},
 		TemplateContent: testDevcontainerTemplate(),
+		ExecCmd:         initImageExec(),
 	})
 	if err != nil {
 		t.Fatalf("InitDevcontainer error: %v", err)
@@ -4582,6 +4772,12 @@ func TestOptionsDefaults_FillsZeroFields(t *testing.T) {
 	if opts.HTTPDo == nil {
 		t.Error("defaults() should set HTTPDo")
 	}
+	if opts.PortProbe == nil {
+		t.Error("defaults() should set PortProbe")
+	}
+	if opts.IsPortBindError == nil {
+		t.Error("defaults() should set IsPortBindError")
+	}
 }
 
 func TestOptionsDefaults_PreservesExistingValues(t *testing.T) {
@@ -4590,15 +4786,27 @@ func TestOptionsDefaults_PreservesExistingValues(t *testing.T) {
 	stdin := strings.NewReader("")
 	customLookPath := func(string) (string, error) { return "", nil }
 	customGetenv := func(string) string { return "custom" }
+	portProbeCalled := false
+	customPortProbe := func(int) bool {
+		portProbeCalled = true
+		return true
+	}
+	bindClassified := false
+	customIsPortBindError := func(error) bool {
+		bindClassified = true
+		return false
+	}
 
 	opts := &Options{
-		ProjectDir: customDir,
-		Mode:       "direct",
-		Stdout:     &stdout,
-		Stderr:     &stderr,
-		Stdin:      stdin,
-		LookPath:   customLookPath,
-		Getenv:     customGetenv,
+		ProjectDir:      customDir,
+		Mode:            "direct",
+		Stdout:          &stdout,
+		Stderr:          &stderr,
+		Stdin:           stdin,
+		LookPath:        customLookPath,
+		Getenv:          customGetenv,
+		PortProbe:       customPortProbe,
+		IsPortBindError: customIsPortBindError,
 	}
 	opts.defaults()
 
@@ -4619,6 +4827,18 @@ func TestOptionsDefaults_PreservesExistingValues(t *testing.T) {
 	}
 	if got := opts.Getenv("any"); got != "custom" {
 		t.Errorf("Getenv(any) = %q, want %q (custom func should be preserved)", got, "custom")
+	}
+
+	// The SBX-FR-049 seams survive defaults() too: invoking them
+	// after defaults() must reach the custom funcs, which set their
+	// flags — the production defaults never ran.
+	opts.PortProbe(0)
+	if !portProbeCalled {
+		t.Error("PortProbe should remain the custom func (defaults must not overwrite it)")
+	}
+	opts.IsPortBindError(nil)
+	if !bindClassified {
+		t.Error("IsPortBindError should remain the custom func (defaults must not overwrite it)")
 	}
 
 	// Verify fields that were NOT set got filled.
@@ -4841,6 +5061,13 @@ func TestDevPodStart_InvalidIDEReturnsError(t *testing.T) {
 	opts := testOpts()
 	opts.IDE = "emacs"
 	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		// DefaultConfig probes the host opencode version for
+		// image auto-selection before IDE validation runs
+		// (SBX-FR-045), so that one probe is expected. Any other
+		// command execution must not happen for an invalid IDE.
+		if name == "opencode" {
+			return []byte("opencode 1.19.0\n"), nil
+		}
 		t.Fatal("ExecCmd should not be called for invalid IDE")
 		return nil, nil
 	}
@@ -4924,6 +5151,12 @@ func TestAttach_DetectsPersistentDevPodWorkspace(t *testing.T) {
 		}
 		return nil
 	}
+
+	// Pre-attach mismatch guard seams (task 3.4): the host reports
+	// opencode 2.0.1 and the health endpoint reports the same
+	// major, so the guard passes and the attach runs.
+	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.0.1"}`)
 
 	err := Attach(opts)
 	if err != nil {
@@ -5047,6 +5280,8 @@ func TestStart_EphemeralIgnoresIDE(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	err := Start(opts)
 	if err != nil {
@@ -5383,6 +5618,8 @@ func TestPodmanCreate_RunFails(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -5435,6 +5672,8 @@ func TestPodmanCreate_CopyFails(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -5497,6 +5736,8 @@ func TestPodmanCreate_HealthCheckFails(t *testing.T) {
 		}
 		return []byte(""), nil
 	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
 
 	b := &PodmanBackend{}
 	err := b.Create(opts)
@@ -5932,7 +6173,7 @@ func TestBuildPersistentRunArgs_DevcontainerPorts(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// DefaultServerPort (4096) should appear exactly once.
@@ -5962,7 +6203,7 @@ func TestBuildPersistentRunArgs_DevcontainerPortsAbsentFile(t *testing.T) {
 	// Default ReadFile returns error (no devcontainer.json).
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// DefaultServerPort should still be present.
@@ -5987,7 +6228,7 @@ func TestBuildRunArgs_DevcontainerPorts(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// DefaultServerPort should appear exactly once.
@@ -6021,7 +6262,7 @@ func TestBuildRunArgs_DevcontainerHostContainerMapping(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildRunArgs(opts, platform, false, 0)
+	args := buildRunArgs(opts, platform, false, 0, DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Plain numeric port: -p 8080:8080.
@@ -6053,7 +6294,7 @@ func TestBuildPersistentRunArgs_DevcontainerHostContainerMapping(t *testing.T) {
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
 	args := buildPersistentRunArgs(opts, platform,
-		"uf-sandbox-test", "uf-sandbox-test")
+		"uf-sandbox-test", "uf-sandbox-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// Plain numeric port: -p 8080:8080.
@@ -6086,7 +6327,7 @@ func TestBuildPersistentRunArgs_DevcontainerDemoDedup(t *testing.T) {
 	}
 
 	platform := PlatformConfig{OS: "darwin", Arch: "arm64"}
-	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test")
+	args := buildPersistentRunArgs(opts, platform, "uf-sandbox-test", "uf-sandbox-test", DefaultServerPort)
 	joined := strings.Join(args, " ")
 
 	// 8080 should appear exactly once (from demo ports, not
@@ -6192,5 +6433,3954 @@ func TestParseDevcontainerPorts_ExponentOverflow(t *testing.T) {
 	if ports[0].host != 8080 {
 		t.Errorf("expected host port 8080, got: %d",
 			ports[0].host)
+	}
+}
+
+// ============================================================
+// Port probe tests (SBX-FR-049, tasks 1.3 + 4.1)
+//
+// findFreePort's first production consumer is the ephemeral
+// Start (task 4.1): startContainerWithPortRetry resolves a
+// free host port, publishes the server on it, and retries
+// past bind races detected from podman's exit code (never
+// stderr). These tests cover the helpers and carry task 6.5's
+// Start-level cases: default port free uses 4096, default busy
+// picks the next free port, a lost bind race retries on the
+// next port, an exhausted range fails naming the last port
+// tried, two sequential sandboxes publish distinct ports, and
+// two concurrent majors — a v1 sandbox holding 4096 while a v2
+// sandbox starts — publish distinct ports and attach
+// independently. The Create/backend-level cases arrived with
+// the task 4.2 (Podman) and 4.3 (DevPod) wiring.
+// ============================================================
+
+// loopbackListener binds a TCP listener on 127.0.0.1:0 and
+// returns it with its kernel-assigned port, so port probe
+// tests never depend on a specific port being free.
+func loopbackListener(t *testing.T) (net.Listener, int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("failed to open loopback listener: %v", err)
+	}
+	return ln, ln.Addr().(*net.TCPAddr).Port
+}
+
+// --- findFreePort tests ---
+
+func TestFindFreePort_FirstPortFree(t *testing.T) {
+	// SBX-FR-049: the default port is tried first, so when
+	// it is free the scan returns it after a single probe.
+	probes := 0
+	checkPort := func(port int) bool {
+		probes++
+		if port != DefaultServerPort {
+			t.Errorf("first probe must be the start port %d, got %d",
+				DefaultServerPort, port)
+		}
+		return true
+	}
+
+	port, err := findFreePort(DefaultServerPort, checkPort)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if port != DefaultServerPort {
+		t.Errorf("expected port %d when the default is free, got %d",
+			DefaultServerPort, port)
+	}
+	if probes != 1 {
+		t.Errorf("expected a single probe, got %d", probes)
+	}
+}
+
+func TestFindFreePort_SkipsBusyPorts(t *testing.T) {
+	// Ports 4096–4098 report busy; the scan must return the
+	// first free port after probing each busy port in order.
+	freePort := DefaultServerPort + 3
+	probes := 0
+	checkPort := func(port int) bool {
+		probes++
+		return port >= freePort
+	}
+
+	port, err := findFreePort(DefaultServerPort, checkPort)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if port != freePort {
+		t.Errorf("expected first free port %d, got %d", freePort, port)
+	}
+	wantProbes := freePort - DefaultServerPort + 1
+	if probes != wantProbes {
+		t.Errorf("expected %d probes before the free port, got %d",
+			wantProbes, probes)
+	}
+}
+
+func TestFindFreePort_RangeExhausted(t *testing.T) {
+	// Every port in the 4096–4110 range reports busy; the
+	// scan must fail with an error naming the range and
+	// probe every port in it exactly once.
+	probes := 0
+	checkPort := func(port int) bool {
+		probes++
+		if port < DefaultServerPort || port > PortScanEnd {
+			t.Errorf("probe %d outside scan range %d–%d",
+				port, DefaultServerPort, PortScanEnd)
+		}
+		return false
+	}
+
+	port, err := findFreePort(DefaultServerPort, checkPort)
+	if err == nil {
+		t.Fatalf("expected error when the range is exhausted, got port %d", port)
+	}
+	if port != 0 {
+		t.Errorf("expected port 0 on error, got %d", port)
+	}
+	want := fmt.Sprintf("no free port in range %d–%d", DefaultServerPort, PortScanEnd)
+	if !strings.Contains(err.Error(), want) {
+		t.Errorf("error %q does not name the scan range %q", err.Error(), want)
+	}
+	wantProbes := PortScanEnd - DefaultServerPort + 1
+	if probes != wantProbes {
+		t.Errorf("expected %d probes across the range, got %d",
+			wantProbes, probes)
+	}
+}
+
+func TestFindFreePort_NilCheckPort(t *testing.T) {
+	port, err := findFreePort(DefaultServerPort, nil)
+	if err == nil {
+		t.Fatalf("expected error for nil checkPort, got port %d", port)
+	}
+	if port != 0 {
+		t.Errorf("expected port 0 on error, got %d", port)
+	}
+	if !strings.Contains(err.Error(), "checkPort must not be nil") {
+		t.Errorf("error %q does not name the nil checkPort", err.Error())
+	}
+}
+
+func TestFindFreePort_InvalidStartPort(t *testing.T) {
+	alwaysFree := func(int) bool { return true }
+	tests := []struct {
+		name      string
+		startPort int
+		wantErr   string
+	}{
+		{"start port zero", 0, "invalid start port 0"},
+		{"start port negative", -1, "invalid start port -1"},
+		{"start port above 65535", 65536, "invalid start port 65536"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			port, err := findFreePort(tt.startPort, alwaysFree)
+			if err == nil {
+				t.Fatalf("expected error, got port %d", port)
+			}
+			if port != 0 {
+				t.Errorf("expected port 0 on error, got %d", port)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error %q does not contain %q", err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestFindFreePort_StartPortBeyondScanWindow(t *testing.T) {
+	// A start port within 1–65535 but above PortScanEnd
+	// exhausts the range immediately; the error must say so.
+	startPort := PortScanEnd + 1
+	port, err := findFreePort(startPort, func(int) bool { return true })
+	if err == nil {
+		t.Fatalf("expected error, got port %d", port)
+	}
+	if port != 0 {
+		t.Errorf("expected port 0 on error, got %d", port)
+	}
+	if !strings.Contains(err.Error(), "beyond scan window") {
+		t.Errorf("error %q does not mention the scan window", err.Error())
+	}
+}
+
+// --- isPortFree tests ---
+
+func TestIsPortFree_ReleasedPort(t *testing.T) {
+	ln, port := loopbackListener(t)
+	if err := ln.Close(); err != nil {
+		t.Fatalf("failed to close listener: %v", err)
+	}
+	if !isPortFree(port) {
+		t.Errorf("expected isPortFree(%d) = true after the listener closed", port)
+	}
+}
+
+func TestIsPortFree_BoundPort(t *testing.T) {
+	ln, port := loopbackListener(t)
+	defer func() {
+		if err := ln.Close(); err != nil {
+			t.Errorf("failed to close listener: %v", err)
+		}
+	}()
+	// A wildcard bind on :port conflicts with the held
+	// loopback bind, so the listen probe must report busy.
+	if isPortFree(port) {
+		t.Errorf("expected isPortFree(%d) = false while the port is bound", port)
+	}
+}
+
+// --- probePort tests ---
+
+func TestProbePort_BoundPort(t *testing.T) {
+	// A bound listener completes the TCP handshake from the
+	// kernel's accept backlog, so the dial probe succeeds
+	// and reports the port as busy.
+	ln, port := loopbackListener(t)
+	defer func() {
+		if err := ln.Close(); err != nil {
+			t.Errorf("failed to close listener: %v", err)
+		}
+	}()
+	if probePort(port) {
+		t.Errorf("expected probePort(%d) = false while the port is bound", port)
+	}
+}
+
+func TestProbePort_UnboundPort(t *testing.T) {
+	ln, port := loopbackListener(t)
+	if err := ln.Close(); err != nil {
+		t.Fatalf("failed to close listener: %v", err)
+	}
+	if !probePort(port) {
+		t.Errorf("expected probePort(%d) = true for an unbound port", port)
+	}
+}
+
+// --- Start port-resolution tests (task 4.1 wiring) ---
+
+// exitCodeError returns the error a failed command carrying the
+// given exit code produces — a real *exec.ExitError, exactly what
+// opts.ExecCmd's production implementation surfaces. The bind
+// classifier reads ExitCode(), which a hand-built error cannot
+// carry, so these tests spawn a real `sh -c "exit N"`.
+func exitCodeError(t *testing.T, code int) error {
+	t.Helper()
+	//nolint:gosec // G204: the command is a static "exit N"; code comes from test tables
+	cmd := exec.Command("sh", "-c", fmt.Sprintf("exit %d", code))
+	_, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("expected sh to exit %d, got success", code)
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) {
+		t.Fatalf("expected *exec.ExitError from sh, got %T: %v", err, err)
+	}
+	if exitErr.ExitCode() != code {
+		t.Fatalf("expected exit code %d, got %d", code, exitErr.ExitCode())
+	}
+	return err
+}
+
+// startPortRecorder captures the podman conversation a
+// port-resolving start path performs so the SBX-FR-049 tests
+// can assert on it: every run's argument list, every rm -f,
+// and every health poll URL. The ephemeral Start tests
+// (startPortOpts) and the persistent Create/Start tests
+// (createPortOpts, resumePortOpts) share it.
+type startPortRecorder struct {
+	runs    [][]string // one entry per podman run, in call order
+	rmForce int        // podman rm -f count
+	health  []string   // waitForHealth poll URLs, in order
+}
+
+// publishValue returns the -p value ("host:container") of the
+// given recorded run.
+func (r *startPortRecorder) publishValue(t *testing.T, run int) string {
+	t.Helper()
+	if run < 0 || run >= len(r.runs) {
+		t.Fatalf("run %d not recorded (have %d runs)", run, len(r.runs))
+	}
+	args := r.runs[run]
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-p" {
+			return args[i+1]
+		}
+	}
+	t.Fatalf("no -p publish in run args %v", args)
+	return ""
+}
+
+// published returns the host side of the -p publish of the given
+// recorded run.
+func (r *startPortRecorder) published(t *testing.T, run int) int {
+	t.Helper()
+	value := r.publishValue(t, run)
+	host, _, found := strings.Cut(value, ":")
+	if !found {
+		t.Fatalf("publish value %q is not host:container", value)
+	}
+	port, err := strconv.Atoi(host)
+	if err != nil {
+		t.Fatalf("publish host %q is not numeric: %v", host, err)
+	}
+	return port
+}
+
+// startPortOpts builds Start-ready Options answering the whole
+// ephemeral-Start podman conversation through stubs while the
+// returned recorder captures it: volume -> error (ephemeral mode),
+// --version -> 5.0.0, inspect -> error (no container, no image
+// labels), image -> error (pull needed), pull -> ok, run ->
+// scripted per call (runResults[call]; nil scripts success, and
+// runs past the script succeed), rm -f -> ok. Health polls
+// succeed immediately. The host opencode --version probe falls
+// through with empty output, so DefaultConfig auto-selects
+// DefaultImage — the same shape the existing Start tests use.
+// opts.PortProbe keeps the testOpts always-free stub unless a
+// test overrides it.
+func startPortOpts(t *testing.T, runResults []error) (*startPortRecorder, Options) {
+	t.Helper()
+	rec := &startPortRecorder{}
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 0 {
+			switch args[0] {
+			case "volume":
+				return nil, fmt.Errorf("no such volume")
+			case "--version":
+				return []byte("podman version 5.0.0\n"), nil
+			case "inspect":
+				return nil, fmt.Errorf("no such container")
+			case "image":
+				return nil, fmt.Errorf("image not found")
+			case "pull":
+				return []byte("pulled"), nil
+			case "run":
+				rec.runs = append(rec.runs, args)
+				call := len(rec.runs) - 1
+				if call < len(runResults) && runResults[call] != nil {
+					return []byte("podman run output"), runResults[call]
+				}
+				return []byte("container-id"), nil
+			case "rm":
+				if len(args) > 1 && args[1] == "-f" {
+					rec.rmForce++
+				}
+				return []byte(""), nil
+			}
+		}
+		return []byte(""), nil
+	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference
+	// before the run is recorded, so the digest read never lands
+	// in the recorder's run list.
+	opts.ExecCmd = digestExec(opts.ExecCmd)
+	opts.HTTPGet = func(url string) (int, error) {
+		rec.health = append(rec.health, url)
+		return http.StatusOK, nil
+	}
+	return rec, opts
+}
+
+func TestStart_ServerPort_DefaultFree(t *testing.T) {
+	// SBX-FR-049 scenario "default port free" (task 6.5 case,
+	// front-loaded with the task 4.1 wiring): the scan tries
+	// DefaultServerPort first, publishes 4096:4096, reports the
+	// chosen port on stderr, and the health check polls the same
+	// port.
+	rec, opts := startPortOpts(t, nil)
+	probes := 0
+	opts.PortProbe = func(port int) bool {
+		probes++
+		if port != DefaultServerPort {
+			t.Errorf("first probe must be the default port %d, got %d", DefaultServerPort, port)
+		}
+		return true
+	}
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if probes != 1 {
+		t.Errorf("expected a single probe when the default port is free, got %d", probes)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 podman run, got %d", len(rec.runs))
+	}
+	wantPublish := fmt.Sprintf("%d:%d", DefaultServerPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantPublish {
+		t.Errorf("publish value = %q, want %q", got, wantPublish)
+	}
+	if rec.rmForce != 0 {
+		t.Errorf("expected no rm -f on a clean start, got %d", rec.rmForce)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort)) {
+		t.Errorf("expected chosen-port report on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", DefaultServerPort)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+}
+
+func TestStart_ServerPort_DefaultBusyPicksNext(t *testing.T) {
+	// SBX-FR-049 scenario "default port busy" (task 6.5 case): a
+	// busy 4096 is skipped, the next free port is published (the
+	// container side stays DefaultServerPort — the image
+	// entrypoint serves on it), and every downstream consumer —
+	// stderr report, health polls, detach output — follows the
+	// chosen port.
+	rec, opts := startPortOpts(t, nil)
+	nextPort := DefaultServerPort + 1
+	opts.PortProbe = func(port int) bool { return port == nextPort }
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 podman run, got %d", len(rec.runs))
+	}
+	wantPublish := fmt.Sprintf("%d:%d", nextPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantPublish {
+		t.Errorf("publish value = %q, want %q", got, wantPublish)
+	}
+	if got := rec.published(t, 0); got != nextPort {
+		t.Errorf("expected host port %d, got %d", nextPort, got)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", nextPort)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", nextPort)) {
+		t.Errorf("expected chosen-port report on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", nextPort)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+}
+
+func TestStart_ServerPort_BindRaceRetries(t *testing.T) {
+	// SBX-FR-049 scenario "bind race lost": a clean probe on 4096
+	// precedes a run that loses the bind. The failure — a real
+	// *exec.ExitError carrying podman's port-helper exit code —
+	// must be classified as a bind race from the exit code, the
+	// Created-state container left behind removed, and the retry
+	// published on the next free port and succeeded.
+	rec, opts := startPortOpts(t, []error{exitCodeError(t, podmanPortHelperErrorExitCode)})
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 2 {
+		t.Fatalf("expected 2 runs (bind race on %d, retry on %d), got %d",
+			DefaultServerPort, DefaultServerPort+1, len(rec.runs))
+	}
+	if got := rec.published(t, 0); got != DefaultServerPort {
+		t.Errorf("first attempt must publish %d, got %d", DefaultServerPort, got)
+	}
+	if got := rec.published(t, 1); got != DefaultServerPort+1 {
+		t.Errorf("retry must publish %d, got %d", DefaultServerPort+1, got)
+	}
+	if rec.rmForce != 1 {
+		t.Errorf("expected exactly 1 rm -f between attempts, got %d", rec.rmForce)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort)) {
+		t.Errorf("expected the lost attempt's port on stderr, got: %s", stderr)
+	}
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort+1)) {
+		t.Errorf("expected the winning port on stderr, got: %s", stderr)
+	}
+}
+
+func TestStart_ServerPort_ScanExhausted(t *testing.T) {
+	// SBX-FR-049 scenario "scan exhausted": every path that
+	// exhausts the 4096–4110 range fails with an error naming
+	// the range, the last port tried, and podman's own output —
+	// never a silent fallback to an arbitrary port.
+	t.Run("probe reports every port busy", func(t *testing.T) {
+		rec, opts := startPortOpts(t, nil)
+		opts.PortProbe = func(int) bool { return false }
+
+		err := Start(opts)
+		if err == nil {
+			t.Fatal("expected error when the scan range is busy")
+		}
+		if !strings.Contains(err.Error(), "resolve sandbox server port") {
+			t.Errorf("error %q does not name the port resolution step", err.Error())
+		}
+		wantRange := fmt.Sprintf("no free port in range %d–%d", DefaultServerPort, PortScanEnd)
+		if !strings.Contains(err.Error(), wantRange) {
+			t.Errorf("error %q does not name the scan range %q", err.Error(), wantRange)
+		}
+		if len(rec.runs) != 0 {
+			t.Errorf("no run must happen when the scan exhausts up front, got %d", len(rec.runs))
+		}
+	})
+
+	t.Run("bind race at the scan end", func(t *testing.T) {
+		rec, opts := startPortOpts(t, []error{exitCodeError(t, podmanSetupErrorExitCode)})
+		opts.PortProbe = func(port int) bool { return port == PortScanEnd }
+
+		err := Start(opts)
+		if err == nil {
+			t.Fatal("expected error when the bind race lands on the last port")
+		}
+		wantRange := fmt.Sprintf("no usable host port in range %d–%d", DefaultServerPort, PortScanEnd)
+		if !strings.Contains(err.Error(), wantRange) {
+			t.Errorf("error %q does not name the scan range %q", err.Error(), wantRange)
+		}
+		wantLast := fmt.Sprintf("last port tried %d", PortScanEnd)
+		if !strings.Contains(err.Error(), wantLast) {
+			t.Errorf("error %q does not name the last port tried %q", err.Error(), wantLast)
+		}
+		if !strings.Contains(err.Error(), "podman run output") {
+			t.Errorf("error %q does not carry podman's own output", err.Error())
+		}
+		if rec.rmForce != 1 {
+			t.Errorf("expected the failed attempt's container removed once, got %d rm -f calls", rec.rmForce)
+		}
+	})
+
+	t.Run("bind race with the rest of the range busy", func(t *testing.T) {
+		rec, opts := startPortOpts(t, []error{exitCodeError(t, podmanPortHelperErrorExitCode)})
+		midPort := DefaultServerPort + 4
+		opts.PortProbe = func(port int) bool { return port == midPort }
+
+		err := Start(opts)
+		if err == nil {
+			t.Fatal("expected error when the retry scan finds nothing free")
+		}
+		wantLast := fmt.Sprintf("last port tried %d", midPort)
+		if !strings.Contains(err.Error(), wantLast) {
+			t.Errorf("error %q does not name the last port tried %q", err.Error(), wantLast)
+		}
+		wantRetry := fmt.Sprintf("no free port in range %d–%d", midPort+1, PortScanEnd)
+		if !strings.Contains(err.Error(), wantRetry) {
+			t.Errorf("error %q does not wrap the retry scan error %q", err.Error(), wantRetry)
+		}
+		if !strings.Contains(err.Error(), "podman run output") {
+			t.Errorf("error %q does not carry podman's own output", err.Error())
+		}
+		if rec.rmForce != 1 {
+			t.Errorf("expected the failed attempt's container removed once, got %d rm -f calls", rec.rmForce)
+		}
+	})
+}
+
+func TestStart_ServerPort_TwoStartsDistinctPorts(t *testing.T) {
+	// The port-sharing half of SBX-FR-049's "Two majors
+	// concurrent" scenario (task 6.5 case), front-loaded as
+	// sequential Starts sharing a busy map: the first
+	// container's published host port is held, so the second
+	// Start's scan skips it and publishes the next free port —
+	// each health check polls its own port. The majors half is
+	// TestStart_ServerPort_TwoMajorsConcurrentDistinctPorts.
+	rec, opts := startPortOpts(t, nil)
+	occupied := map[int]bool{}
+	opts.PortProbe = func(port int) bool { return !occupied[port] }
+	baseExec := opts.ExecCmd
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		out, err := baseExec(name, args...)
+		// A successful run leaves a container holding the
+		// published host port, exactly what a real second
+		// sandbox would observe.
+		if err == nil && name == "podman" && len(args) > 0 && args[0] == "run" {
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] == "-p" {
+					if host, _, ok := strings.Cut(args[i+1], ":"); ok {
+						if n, convErr := strconv.Atoi(host); convErr == nil {
+							occupied[n] = true
+						}
+					}
+				}
+			}
+		}
+		return out, err
+	}
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("first start: %v", err)
+	}
+	if err := Start(opts); err != nil {
+		t.Fatalf("second start: %v", err)
+	}
+	if len(rec.runs) != 2 {
+		t.Fatalf("expected 2 runs across the two starts, got %d", len(rec.runs))
+	}
+	wantFirstPublish := fmt.Sprintf("%d:%d", DefaultServerPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantFirstPublish {
+		t.Errorf("first start publish = %q, want %q", got, wantFirstPublish)
+	}
+	wantSecondPublish := fmt.Sprintf("%d:%d", DefaultServerPort+1, DefaultServerPort)
+	if got := rec.publishValue(t, 1); got != wantSecondPublish {
+		t.Errorf("second start publish = %q, want %q", got, wantSecondPublish)
+	}
+	wantFirst := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort)
+	wantSecond := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if len(rec.health) != 2 || rec.health[0] != wantFirst || rec.health[1] != wantSecond {
+		t.Errorf("health polls = %v, want [%q %q]", rec.health, wantFirst, wantSecond)
+	}
+}
+
+func TestStart_ServerPort_TwoMajorsConcurrentDistinctPorts(t *testing.T) {
+	// SBX-FR-049 scenario "Two majors concurrent" (task 6.5): a
+	// v1 sandbox holds host port 4096 while a v2 sandbox starts
+	// on the same host. Host majors are per-user on a shared
+	// machine, so the two starts read different `opencode
+	// --version` answers — the first auto-selects :v1, the
+	// second :v2, each proven by its SBX-FR-051 pull — and the
+	// first sandbox holds its published port, so the v2 start's
+	// scan skips 4096 and publishes 4097 (the container side
+	// stays DefaultServerPort — the image entrypoint serves on
+	// it). Both sandboxes are independently attachable: each
+	// start's health check and mismatch guard probe its own
+	// published port, and each attach invocation targets its own
+	// URL with its major's argv (SBX-FR-048: v1 `opencode
+	// attach`, v2 `opencode --server`).
+	rec, opts := startPortOpts(t, nil)
+	// Attach (not detach) so each start runs its own guard and
+	// attach — the scenario's "independently attachable" clause.
+	opts.Detach = false
+
+	// The shared machine's two users run different opencode
+	// majors; the flip below switches the second start to v2.
+	hostVersion := "opencode 1.8.3\n"
+	// Auto-selected tag pulled by each start (SBX-FR-051).
+	var pulledTags []string
+	// Mismatch-guard health-endpoint polls (the HTTPDo seam;
+	// waitForHealth polls HTTPGet into rec.health).
+	var guardPolls []string
+	// Each completed attach invocation's argv, in call order.
+	var attaches [][]string
+
+	occupied := map[int]bool{}
+	opts.PortProbe = func(port int) bool { return !occupied[port] }
+	baseExec := opts.ExecCmd
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+			return []byte(hostVersion), nil
+		}
+		out, err := baseExec(name, args...)
+		if err != nil {
+			return out, err
+		}
+		switch {
+		case name == "podman" && len(args) > 1 && args[0] == "pull":
+			pulledTags = append(pulledTags, args[1])
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			// A successful run leaves a container holding the
+			// published host port, exactly what a real second
+			// sandbox would observe.
+			for i := 0; i+1 < len(args); i++ {
+				if args[i] != "-p" {
+					continue
+				}
+				if host, _, ok := strings.Cut(args[i+1], ":"); ok {
+					if n, convErr := strconv.Atoi(host); convErr == nil {
+						occupied[n] = true
+					}
+				}
+			}
+		}
+		return out, err
+	}
+	// Each sandbox's own container answers its published port
+	// with its major's version: the v1 server on 4096, the v2
+	// server on 4097.
+	opts.HTTPDo = func(req *http.Request) (*http.Response, error) {
+		guardPolls = append(guardPolls, req.URL.String())
+		body := `{"version":"1.19.0"}`
+		if req.URL.Port() != strconv.Itoa(DefaultServerPort) {
+			body = `{"version":"2.0.1"}`
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	}
+	opts.ExecInteractive = func(name string, args ...string) error {
+		attaches = append(attaches, append([]string{name}, args...))
+		return nil
+	}
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("v1 start: %v", err)
+	}
+	// The second user's opencode is v2.
+	hostVersion = "opencode 2.0.1\n"
+	if err := Start(opts); err != nil {
+		t.Fatalf("v2 start: %v", err)
+	}
+
+	// Two majors selected two images: each start pulled its own
+	// tag.
+	if len(pulledTags) != 2 ||
+		pulledTags[0] != DefaultImageV1 || pulledTags[1] != DefaultImageV2 {
+		t.Errorf("pulled tags = %v, want [%s %s]",
+			pulledTags, DefaultImageV1, DefaultImageV2)
+	}
+	// Distinct host ports: the v1 sandbox holds 4096; the v2
+	// start scanned past it and published 4097.
+	if len(rec.runs) != 2 {
+		t.Fatalf("expected 2 runs across the two starts, got %d", len(rec.runs))
+	}
+	wantV1Publish := fmt.Sprintf("%d:%d", DefaultServerPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantV1Publish {
+		t.Errorf("v1 publish = %q, want %q", got, wantV1Publish)
+	}
+	wantV2Publish := fmt.Sprintf("%d:%d", DefaultServerPort+1, DefaultServerPort)
+	if got := rec.publishValue(t, 1); got != wantV2Publish {
+		t.Errorf("v2 publish = %q, want %q", got, wantV2Publish)
+	}
+	if rec.rmForce != 0 {
+		t.Errorf("expected no rm -f (no bind races), got %d", rec.rmForce)
+	}
+	// Each start's health check polled its own sandbox's port.
+	wantV1Health := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort)
+	wantV2Health := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if len(rec.health) != 2 || rec.health[0] != wantV1Health || rec.health[1] != wantV2Health {
+		t.Errorf("health polls = %v, want [%q %q]", rec.health, wantV1Health, wantV2Health)
+	}
+	// The mismatch guard vouched for exactly the port each attach
+	// then targeted.
+	if len(guardPolls) != 2 || guardPolls[0] != wantV1Health || guardPolls[1] != wantV2Health {
+		t.Errorf("guard polls = %v, want [%q %q]", guardPolls, wantV1Health, wantV2Health)
+	}
+	// Independently attachable: each sandbox attaches to its own
+	// URL with its major's argv.
+	if len(attaches) != 2 {
+		t.Fatalf("expected 2 attach invocations, got %d: %v", len(attaches), attaches)
+	}
+	wantV1Attach := fmt.Sprintf("opencode attach http://localhost:%d", DefaultServerPort)
+	if got := strings.Join(attaches[0], " "); got != wantV1Attach {
+		t.Errorf("v1 attach = %q, want %q", got, wantV1Attach)
+	}
+	wantV2Attach := fmt.Sprintf("opencode --server http://localhost:%d", DefaultServerPort+1)
+	if got := strings.Join(attaches[1], " "); got != wantV2Attach {
+		t.Errorf("v2 attach = %q, want %q", got, wantV2Attach)
+	}
+	// The chosen ports are reported on stderr, and each start
+	// printed its own tag and digest (SBX-FR-051).
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort)) {
+		t.Errorf("expected the v1 port report on stderr, got: %s", stderr)
+	}
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort+1)) {
+		t.Errorf("expected the v2 port report on stderr, got: %s", stderr)
+	}
+	for _, tag := range []string{DefaultImageV1, DefaultImageV2} {
+		if !strings.Contains(stderr, tag) {
+			t.Errorf("expected the %s tag report on stderr, got: %s", tag, stderr)
+		}
+	}
+}
+
+func TestStart_ServerPort_NonBindFailureSurfacesOutput(t *testing.T) {
+	// SBX-FR-049: a run failure outside the bind class must not
+	// trigger a port retry — the original diagnosis ("failed to
+	// start container" carrying podman's output) is returned
+	// unchanged. Both a plain error (what stub failures look
+	// like) and a real exit code outside {125, 126} classify as
+	// non-bind.
+	t.Run("plain error", func(t *testing.T) {
+		rec, opts := startPortOpts(t, []error{fmt.Errorf("image load failure")})
+
+		err := Start(opts)
+		if err == nil {
+			t.Fatal("expected error when podman run fails")
+		}
+		if !strings.Contains(err.Error(), "failed to start container") {
+			t.Errorf("error %q does not name the start failure", err.Error())
+		}
+		if !strings.Contains(err.Error(), "podman run output") {
+			t.Errorf("error %q does not carry podman's output", err.Error())
+		}
+		if len(rec.runs) != 1 {
+			t.Errorf("a non-bind failure must not retry, got %d runs", len(rec.runs))
+		}
+		if rec.rmForce != 0 {
+			t.Errorf("no cleanup must run on a non-bind failure, got %d rm -f calls", rec.rmForce)
+		}
+	})
+
+	t.Run("exit code outside the bind class", func(t *testing.T) {
+		rec, opts := startPortOpts(t, []error{exitCodeError(t, 1)})
+
+		err := Start(opts)
+		if err == nil {
+			t.Fatal("expected error when podman run fails with exit 1")
+		}
+		if !strings.Contains(err.Error(), "failed to start container") {
+			t.Errorf("error %q does not name the start failure", err.Error())
+		}
+		if len(rec.runs) != 1 {
+			t.Errorf("exit 1 must not retry, got %d runs", len(rec.runs))
+		}
+	})
+}
+
+// --- PodmanBackend Create/Start port-resolution tests (task 4.2 wiring) ---
+
+// createPortOpts builds PodmanBackend.Create-ready Options answering
+// the persistent-create podman conversation through stubs while the
+// returned recorder captures it: volume inspect fails (no workspace
+// yet), volume create succeeds, run is scripted per call
+// (runResults[call]; nil scripts success, and runs past the script
+// succeed), rm -f is counted, and the post-run source copy and
+// chown succeed. Health polls succeed immediately. As in
+// startPortOpts, the host opencode --version probe falls through
+// empty so DefaultConfig auto-selects DefaultImage, digestExec pins
+// it to testImageDigestRef, and opts.PortProbe keeps the always-free
+// stub unless a test overrides it.
+func createPortOpts(t *testing.T, runResults []error) (*startPortRecorder, Options) {
+	t.Helper()
+	rec := &startPortRecorder{}
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 0 {
+			switch args[0] {
+			case "volume":
+				if len(args) > 1 && args[1] == "inspect" {
+					return nil, fmt.Errorf("no such volume")
+				}
+				return []byte("volume-created"), nil
+			case "run":
+				rec.runs = append(rec.runs, args)
+				call := len(rec.runs) - 1
+				if call < len(runResults) && runResults[call] != nil {
+					return []byte("podman run output"), runResults[call]
+				}
+				return []byte("container-id"), nil
+			case "rm":
+				if len(args) > 1 && args[1] == "-f" {
+					rec.rmForce++
+				}
+				return []byte(""), nil
+			case "cp", "exec":
+				return []byte(""), nil
+			}
+		}
+		return []byte(""), nil
+	}
+	// SBX-FR-051: auto-selected image → digest-pinned reference
+	// before the run is recorded, so the digest read never lands
+	// in the recorder's run list (mirrors startPortOpts).
+	opts.ExecCmd = digestExec(opts.ExecCmd)
+	opts.HTTPGet = func(url string) (int, error) {
+		rec.health = append(rec.health, url)
+		return http.StatusOK, nil
+	}
+	return rec, opts
+}
+
+// resumePortOpts builds PodmanBackend.Start-ready Options answering
+// the persistent-resume podman conversation through stubs while the
+// returned recorder captures it: the workspace volume and its
+// container exist, `podman start` is scripted (startErr; nil scripts
+// success), `podman port` reports portOutput for the resumed
+// container's published mapping, run is scripted per call for the
+// rebuild path, and rm -f is counted. The recorded-image read
+// (`podman inspect --format {{.ImageName}}`) fails, so a rebuild
+// takes the digest-pin path — the recorded-image rebuild is
+// TestStart_PersistentBindRaceRebuildKeepsRecordedImage's. Health
+// polls succeed immediately.
+func resumePortOpts(t *testing.T, startErr error, portOutput string, runResults []error) (*startPortRecorder, Options) {
+	t.Helper()
+	rec := &startPortRecorder{}
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "podman" && len(args) > 0 {
+			switch args[0] {
+			case "volume":
+				return []byte("{}"), nil // volume exists
+			case "inspect":
+				// Container probe succeeds; the recorded-image
+				// read fails so rebuilds take the digest-pin path.
+				if len(args) > 1 && args[1] == "--format" {
+					return nil, fmt.Errorf("no image record")
+				}
+				return []byte("{}"), nil // container exists
+			case "start":
+				if startErr != nil {
+					return []byte("podman start output"), startErr
+				}
+				return []byte(""), nil
+			case "port":
+				return []byte(portOutput), nil
+			case "run":
+				rec.runs = append(rec.runs, args)
+				call := len(rec.runs) - 1
+				if call < len(runResults) && runResults[call] != nil {
+					return []byte("podman run output"), runResults[call]
+				}
+				return []byte("container-id"), nil
+			case "rm":
+				if len(args) > 1 && args[1] == "-f" {
+					rec.rmForce++
+				}
+				return []byte(""), nil
+			}
+		}
+		return []byte(""), nil
+	}
+	// SBX-FR-051: a rebuild without a recorded image pins the
+	// auto-selected tag to its digest before the run is recorded
+	// (mirrors startPortOpts).
+	opts.ExecCmd = digestExec(opts.ExecCmd)
+	opts.HTTPGet = func(url string) (int, error) {
+		rec.health = append(rec.health, url)
+		return http.StatusOK, nil
+	}
+	return rec, opts
+}
+
+func TestPodmanCreate_ServerPort_DefaultBusyPicksNext(t *testing.T) {
+	// SBX-FR-049 scenario "default port busy" (task 6.5 case,
+	// front-loaded with the task 4.2 wiring), the persistent
+	// Create site: a busy 4096 is skipped, the next free port is
+	// published (the container side stays DefaultServerPort —
+	// the image entrypoint serves on it), and every downstream
+	// consumer — stderr report, health polls, detach output —
+	// follows the chosen port.
+	rec, opts := createPortOpts(t, nil)
+	nextPort := DefaultServerPort + 1
+	opts.PortProbe = func(port int) bool { return port == nextPort }
+
+	b := &PodmanBackend{}
+	if err := b.Create(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 podman run, got %d", len(rec.runs))
+	}
+	wantPublish := fmt.Sprintf("%d:%d", nextPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantPublish {
+		t.Errorf("publish value = %q, want %q", got, wantPublish)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", nextPort)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", nextPort)) {
+		t.Errorf("expected chosen-port report on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", nextPort)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+	if rec.rmForce != 0 {
+		t.Errorf("expected no rm -f on a clean create, got %d", rec.rmForce)
+	}
+}
+
+func TestPodmanCreate_ServerPort_BindRaceRetries(t *testing.T) {
+	// SBX-FR-049 scenario "bind race lost" (task 6.5 case,
+	// front-loaded with the task 4.2 wiring), the persistent
+	// Create site: a clean probe on 4096 precedes a run that
+	// loses the bind. The failure — a real *exec.ExitError
+	// carrying podman's port-helper exit code — must be
+	// classified as a bind race from the exit code, the
+	// Created-state container removed, and the retry published on
+	// the next free port and succeeded. The bind loss is a
+	// retry, not an opaque podman error, and Create's
+	// partial-failure cleanup never fires.
+	rec, opts := createPortOpts(t, []error{exitCodeError(t, podmanPortHelperErrorExitCode)})
+
+	b := &PodmanBackend{}
+	if err := b.Create(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 2 {
+		t.Fatalf("expected 2 runs (bind race on %d, retry on %d), got %d",
+			DefaultServerPort, DefaultServerPort+1, len(rec.runs))
+	}
+	if got := rec.published(t, 0); got != DefaultServerPort {
+		t.Errorf("first attempt must publish %d, got %d", DefaultServerPort, got)
+	}
+	wantRetry := fmt.Sprintf("%d:%d", DefaultServerPort+1, DefaultServerPort)
+	if got := rec.publishValue(t, 1); got != wantRetry {
+		t.Errorf("retry publish value = %q, want %q", got, wantRetry)
+	}
+	if rec.rmForce != 1 {
+		t.Errorf("expected exactly 1 rm -f between attempts (no failure cleanup), got %d", rec.rmForce)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort)) {
+		t.Errorf("expected the lost attempt's port on stderr, got: %s", stderr)
+	}
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", DefaultServerPort+1)) {
+		t.Errorf("expected the winning port on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", DefaultServerPort+1)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+}
+
+func TestPodmanStart_ServerPort_ResumeUsesDiscoveredPort(t *testing.T) {
+	// SBX-FR-049, the persistent Start resume path: a resumed
+	// container publishes whatever port Create recorded, so the
+	// port is discovered from Podman (`podman port`) rather than
+	// assumed — and every downstream consumer (stderr report,
+	// health polls, detach output) follows the discovered port,
+	// not DefaultServerPort.
+	discovered := DefaultServerPort + 1
+	rec, opts := resumePortOpts(t, nil,
+		fmt.Sprintf("0.0.0.0:%d\n", discovered), nil)
+
+	b := &PodmanBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 0 {
+		t.Errorf("a resumed sandbox must not be rebuilt, got %d runs", len(rec.runs))
+	}
+	if rec.rmForce != 0 {
+		t.Errorf("expected no rm -f on a clean resume, got %d", rec.rmForce)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", discovered)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", discovered)) {
+		t.Errorf("expected discovered-port report on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", discovered)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+}
+
+func TestPodmanStart_ServerPort_BindRaceRebuildsOnFreshPort(t *testing.T) {
+	// SBX-FR-049 scenario "bind race lost", the persistent Start
+	// site: `podman start` loses the host-port bind the container
+	// recorded while it was stopped (a bind-class exit code,
+	// never stderr parsing). The stopped container is removed and
+	// the workspace rebuilt on a freshly scanned port — the
+	// named volume carries the state — with the rebuild
+	// publishing the scanned port and every downstream consumer
+	// following it.
+	rec, opts := resumePortOpts(t,
+		exitCodeError(t, podmanPortHelperErrorExitCode), "",
+		nil)
+	nextPort := DefaultServerPort + 1
+	opts.PortProbe = func(port int) bool { return port == nextPort }
+
+	b := &PodmanBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 rebuild run, got %d", len(rec.runs))
+	}
+	wantPublish := fmt.Sprintf("%d:%d", nextPort, DefaultServerPort)
+	if got := rec.publishValue(t, 0); got != wantPublish {
+		t.Errorf("rebuild publish value = %q, want %q", got, wantPublish)
+	}
+	if rec.rmForce != 1 {
+		t.Errorf("expected exactly 1 rm -f (the stopped container), got %d", rec.rmForce)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", nextPort)
+	if len(rec.health) != 1 || rec.health[0] != wantHealth {
+		t.Errorf("health polls = %v, want exactly [%q]", rec.health, wantHealth)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, fmt.Sprintf("Sandbox server port: %d\n", nextPort)) {
+		t.Errorf("expected rebuild port report on stderr, got: %s", stderr)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", nextPort)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected server URL %q in detach output, got: %s", wantURL, out)
+	}
+}
+
+func TestPodmanStart_ServerPort_NonBindFailureSurfacesOutput(t *testing.T) {
+	// SBX-FR-049, the other half of the Start contract: a
+	// `podman start` failure outside the bind class must not
+	// trigger a rebuild — the original diagnosis ("failed to
+	// start workspace" carrying podman's output) is returned
+	// unchanged, mirroring the Create-side rule pinned by
+	// TestStart_ServerPort_NonBindFailureSurfacesOutput.
+	rec, opts := resumePortOpts(t, exitCodeError(t, 1), "", nil)
+
+	b := &PodmanBackend{}
+	err := b.Start(opts)
+	if err == nil {
+		t.Fatal("expected error when podman start fails non-bind")
+	}
+	if !strings.Contains(err.Error(), "failed to start workspace") {
+		t.Errorf("error %q does not name the start failure", err.Error())
+	}
+	if !strings.Contains(err.Error(), "podman start output") {
+		t.Errorf("error %q does not carry podman's output", err.Error())
+	}
+	if len(rec.runs) != 0 {
+		t.Errorf("a non-bind start failure must not rebuild, got %d runs", len(rec.runs))
+	}
+	if rec.rmForce != 0 {
+		t.Errorf("no cleanup must run on a non-bind start failure, got %d rm -f calls", rec.rmForce)
+	}
+}
+
+// --- DevPodBackend port-contract tests (task 4.3 wiring) ---
+
+func TestDevPodStart_NoPortScan_DevPodOwnsPublish(t *testing.T) {
+	// SBX-FR-049's scan and bind-race retry apply only "where
+	// the backend controls the publish" — task 4.3 settles that
+	// conditional false for DevPod. DevPod forwards the
+	// workspace's devcontainer.json forwardPorts itself (host
+	// DefaultServerPort → container DefaultServerPort), and
+	// `devpod up` takes no port argument, so Start must not
+	// probe host ports, must not retry on a bind failure, and
+	// must not pass any port to devpod; the reported server
+	// URL stays the forwarded default, with no scan-time
+	// "Sandbox server port:" report to stderr (no port is
+	// chosen — there is nothing to report). Recorded
+	// decision: "DevPod manages its own port forwarding",
+	// openspec/changes/fix-devcontainer-forward-ports
+	// Non-Goals.
+	opts := testOpts()
+	opts.Detach = true
+	opts.PortProbe = func(port int) bool {
+		t.Errorf("PortProbe must not run on the DevPod path (DevPod owns the publish); probed %d", port)
+		return false
+	}
+	upCalls := 0
+	var upArgs []string
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "devpod" && len(args) > 0 && args[0] == "up" {
+			upCalls++
+			upArgs = args
+		}
+		return []byte(""), nil
+	}
+
+	b := &DevPodBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if upCalls != 1 {
+		t.Errorf("devpod up calls = %d, want 1 (no bind-race retry on the DevPod path)", upCalls)
+	}
+	for _, a := range upArgs {
+		if a == "-p" || strings.Contains(a, "4096") {
+			t.Errorf("devpod up must not carry a port argument (DevPod forwards forwardPorts itself), got %v", upArgs)
+		}
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", DefaultServerPort)
+	if out := stdout(opts); !strings.Contains(out, wantURL) {
+		t.Errorf("expected detached server URL %q, got: %s", wantURL, out)
+	}
+	if stderrOut := opts.Stderr.(*bytes.Buffer).String(); strings.Contains(stderrOut, "Sandbox server port:") {
+		t.Errorf("no port is chosen on the DevPod path, so no scan-time port report belongs on stderr, got: %s", stderrOut)
+	}
+}
+
+func TestDevPodAttach_ThreadsResolvedServerPort(t *testing.T) {
+	// SBX-FR-049 (task 4.3): every port report site resolves
+	// through serverPort, so a recorded resolved port reaches
+	// the attach URL — and because the mismatch guard's
+	// health-endpoint source resolves through the same helper,
+	// the guard vouches for exactly the port the attach client
+	// then targets. DevPod paths never record a port (DevPod
+	// owns the forwarding; the default-port attach URL is
+	// pinned by TestDevPodAttach_Success), so this exercises
+	// the shared threading contract the way the persistent
+	// Podman backend exercises it after its own scan.
+	resolved := DefaultServerPort + 1
+	var healthURL string
+	var attachArgs []string
+	opts := testOpts()
+	opts.ServerPort = resolved
+	opts.ExecInteractive = func(name string, args ...string) error {
+		attachArgs = append([]string{name}, args...)
+		return nil
+	}
+	// Matched majors (v1 on both sides) so the guard passes;
+	// the health stub records the probed URL so the test can
+	// pin guard/attach port coherence.
+	opts.ExecCmd = hostVersionExec("opencode 1.8.3\n", opts.ExecCmd)
+	opts.HTTPDo = func(req *http.Request) (*http.Response, error) {
+		healthURL = req.URL.String()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"version":"1.19.0"}`)),
+		}, nil
+	}
+
+	b := &DevPodBackend{}
+	if err := b.Attach(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantHealth := fmt.Sprintf("http://localhost:%d/health", resolved)
+	if healthURL != wantHealth {
+		t.Errorf("guard health URL = %q, want %q (the guard must probe the resolved port)", healthURL, wantHealth)
+	}
+	if len(attachArgs) < 3 || attachArgs[1] != "attach" {
+		t.Fatalf("expected v1 `opencode attach <url>`, got: %v", attachArgs)
+	}
+	wantURL := fmt.Sprintf("http://localhost:%d", resolved)
+	if attachArgs[2] != wantURL {
+		t.Errorf("attach URL = %q, want %q (the resolved port must thread through)", attachArgs[2], wantURL)
+	}
+}
+
+func TestDevPodStatus_ServerURLResolvesServerPort(t *testing.T) {
+	// SBX-FR-049 (task 4.3): the Status report site resolves
+	// through serverPort like every other URL site, so it
+	// cannot drift from the health probes. DevPod never
+	// records a resolved port (DevPod owns the host-side
+	// forwarding), so the unset case reports the forwarded
+	// DefaultServerPort; a recorded port threads through
+	// unchanged.
+	const statusJSON = `{"id":"abc123","state":"Running","provider":"podman","ide":"none"}`
+	cases := []struct {
+		name    string
+		port    int
+		wantURL string
+	}{
+		{"unset reports the forwarded default", 0,
+			fmt.Sprintf("http://localhost:%d", DefaultServerPort)},
+		{"resolved port threads through", DefaultServerPort + 1,
+			fmt.Sprintf("http://localhost:%d", DefaultServerPort+1)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.ServerPort = tc.port
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "devpod" && len(args) > 0 && args[0] == "status" {
+					return []byte(statusJSON), nil
+				}
+				return []byte(""), nil
+			}
+
+			b := &DevPodBackend{}
+			ws, err := b.Status(opts)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if ws.ServerURL != tc.wantURL {
+				t.Errorf("ServerURL = %q, want %q", ws.ServerURL, tc.wantURL)
+			}
+		})
+	}
+}
+
+func TestDefaultIsPortBindError(t *testing.T) {
+	// SBX-FR-049: bind failures are classified from the process
+	// exit code, never stderr — so the classifier must accept
+	// exactly the podman setup-failure class {125, 126} and
+	// nothing else. Real *exec.ExitError values come from
+	// subprocesses because ExitCode() cannot be hand-built.
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"exit 125 (setup failure class)", exitCodeError(t, podmanSetupErrorExitCode), true},
+		{"exit 126 (port helper failure class)", exitCodeError(t, podmanPortHelperErrorExitCode), true},
+		{"exit 124 (timeout, not a setup failure)", exitCodeError(t, 124), false},
+		{"exit 127 (command not found, not a setup failure)", exitCodeError(t, 127), false},
+		{"exit 1 (generic failure)", exitCodeError(t, 1), false},
+		{"plain error (no exit code)", fmt.Errorf("dial tcp: connection refused"), false},
+		{"nil", nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := defaultIsPortBindError(tt.err); got != tt.want {
+				t.Errorf("defaultIsPortBindError(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestIsConnectionRefused(t *testing.T) {
+	// SBX-FR-049: only ECONNREFUSED — the kernel's certification
+	// that nothing is listening — counts as free. Every other
+	// dial error (permission denied shown here) maps to "not
+	// free", as does any non-syscall error. The real-path
+	// behavior is covered by TestProbePort_BoundPort and
+	// TestProbePort_UnboundPort.
+	refused := &net.OpError{
+		Op:  "dial",
+		Net: "tcp",
+		Err: &os.SyscallError{Syscall: "connect", Err: syscall.ECONNREFUSED},
+	}
+	if !isConnectionRefused(refused) {
+		t.Error("expected ECONNREFUSED to map to free")
+	}
+	denied := &net.OpError{
+		Op:  "dial",
+		Net: "tcp",
+		Err: &os.SyscallError{Syscall: "connect", Err: syscall.EACCES},
+	}
+	if isConnectionRefused(denied) {
+		t.Error("expected EACCES to map to not free (SBX-FR-049 probe errors are not free)")
+	}
+	if isConnectionRefused(fmt.Errorf("plain error")) {
+		t.Error("expected a plain error to map to not free")
+	}
+	if isConnectionRefused(nil) {
+		t.Error("expected nil to map to not free")
+	}
+}
+
+func TestWaitForHealth_UsesServerPort(t *testing.T) {
+	// SBX-FR-049 port threading: Start records the port it
+	// published on Options.ServerPort; waitForHealth must poll
+	// the published port, not DefaultServerPort. The pinned
+	// default-port shape stays covered by
+	// TestWaitForHealth_ProbesHealthEndpointPath.
+	var polled []string
+	opts := testOpts()
+	opts.ServerPort = DefaultServerPort + 1
+	opts.HTTPGet = func(url string) (int, error) {
+		polled = append(polled, url)
+		return http.StatusOK, nil
+	}
+
+	if err := waitForHealth(opts, 5*time.Second); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	want := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if len(polled) != 1 || polled[0] != want {
+		t.Errorf("health polls = %v, want exactly [%q]", polled, want)
+	}
+}
+
+func TestServerMajorFromHealthEndpoint_UsesServerPort(t *testing.T) {
+	// SBX-FR-049 port threading: the health-endpoint major
+	// source must read the published port from Options.ServerPort
+	// so Start's pre-attach guard works on non-default ports.
+	opts := testOpts()
+	opts.ServerPort = DefaultServerPort + 1
+	var gotURL string
+	opts.HTTPDo = func(req *http.Request) (*http.Response, error) {
+		gotURL = req.URL.String()
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(strings.NewReader(`{"version":"2.7.0"}`)),
+		}, nil
+	}
+
+	major, ok := serverMajorFromHealthEndpoint(opts)
+	if !ok {
+		t.Fatal("expected the health endpoint to yield a major")
+	}
+	if major != 2 {
+		t.Errorf("expected major 2 from health version 2.7.0, got %d", major)
+	}
+	want := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort+1)
+	if gotURL != want {
+		t.Errorf("health request URL = %q, want %q", gotURL, want)
+	}
+}
+
+// ============================================================
+// Server major source tests (SBX-FR-047, task 6.3)
+//
+// getServerMajor's production consumers are the pre-attach
+// mismatch guards wired with tasks 3.3/3.4 (their wiring
+// tests live in the guard sections at the end of this file).
+// This section pins the helper-level contract of task 6.3:
+// the authoritative label key wins, the fallback label and
+// the health-endpoint JSON body yield majors, an unobtainable
+// server major fails closed naming both sources tried,
+// invalid/spoofed labels and oversized/overspliced health
+// responses are rejected as unobtainable (only validated
+// digit strings reach the error), and raw unvalidated
+// label/response bytes never appear in errors or logs.
+// ============================================================
+
+// imageLabelStub returns an ExecCmd seam answering getServerMajor's
+// `podman inspect --format` label reads. A non-empty value renders
+// as the label value with podman's trailing newline; an empty value
+// renders an absent label (empty output, exit 0); failInspect makes
+// every inspect fail like an image missing from the host's podman
+// store (the DevPod shape). It records the requested label
+// templates.
+func imageLabelStub(t *testing.T, image, majorVal, versionVal string, failInspect bool) (func(string, ...string) ([]byte, error), *[]string) {
+	t.Helper()
+	var requested []string
+	exec := func(name string, args ...string) ([]byte, error) {
+		if name != "podman" {
+			t.Errorf("unexpected command %q", name)
+			return nil, fmt.Errorf("unexpected command %q", name)
+		}
+		if len(args) != 4 || args[0] != "inspect" || args[1] != "--format" || args[3] != image {
+			t.Errorf("unexpected inspect args %v", args)
+			return nil, fmt.Errorf("unexpected inspect args %v", args)
+		}
+		requested = append(requested, args[2])
+		if failInspect {
+			return nil, fmt.Errorf("Error: inspecting object: %s: not found", image)
+		}
+		format := args[2]
+		switch {
+		case strings.Contains(format, opencodeMajorLabel):
+			return []byte(majorVal + "\n"), nil
+		case strings.Contains(format, opencodeVersionLabel):
+			return []byte(versionVal + "\n"), nil
+		default:
+			t.Errorf("unexpected label template %q", format)
+			return nil, fmt.Errorf("unexpected label template %q", format)
+		}
+	}
+	return exec, &requested
+}
+
+// healthResponseStub returns an HTTPDo seam answering the
+// health-endpoint request with the given status and body.
+func healthResponseStub(t *testing.T, status int, body string) func(*http.Request) (*http.Response, error) {
+	t.Helper()
+	return func(req *http.Request) (*http.Response, error) {
+		wantURL := fmt.Sprintf("http://localhost:%d/health", DefaultServerPort)
+		if req.URL.String() != wantURL {
+			t.Errorf("health request URL = %q, want %q", req.URL.String(), wantURL)
+		}
+		if req.Method != http.MethodGet {
+			t.Errorf("health request method = %q, want GET", req.Method)
+		}
+		return &http.Response{
+			StatusCode: status,
+			Body:       io.NopCloser(strings.NewReader(body)),
+		}, nil
+	}
+}
+
+// assertServerMajorUnobtainable verifies getServerMajor's
+// fail-closed contract (SBX-FR-047, task 6.3): a nil error is
+// fatal, the major is the 0 sentinel, the error names both
+// sources that were tried and how to proceed, it carries no
+// digit strings (only validated digit strings may reach an
+// error, and an unobtainable major validated nothing), and
+// nothing was written to the Options output buffers — raw
+// unvalidated label/response bytes never appear in errors or
+// logs, and the Options writers are the only output channel
+// the read path has (it uses no logger).
+func assertServerMajorUnobtainable(t *testing.T, opts Options, major int, err error) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("expected fail-closed error, got major %d", major)
+	}
+	if major != 0 {
+		t.Errorf("expected major 0 on error, got %d", major)
+	}
+	for _, want := range []string{"running container's image", "image label", "health endpoint", "pass --image explicitly or update the image"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err.Error(), want)
+		}
+	}
+	if strings.ContainsAny(err.Error(), "0123456789") {
+		t.Errorf("error %q carries digit strings, but only validated digit strings may reach an error and none were validated", err.Error())
+	}
+	if got := stdout(opts); got != "" {
+		t.Errorf("stdout = %q, want empty: raw unvalidated bytes must not be logged", got)
+	}
+	if buf, ok := opts.Stderr.(*bytes.Buffer); !ok {
+		t.Errorf("stderr is %T, want *bytes.Buffer to assert emptiness", opts.Stderr)
+	} else if buf.String() != "" {
+		t.Errorf("stderr = %q, want empty: raw unvalidated bytes must not be logged", buf.String())
+	}
+}
+
+// --- getServerMajor tests ---
+
+func TestGetServerMajor_AuthoritativeLabelWins(t *testing.T) {
+	// SBX-FR-047 scenario "Authoritative label key takes
+	// precedence": when both label keys are present, the
+	// authoritative io.unbound-force.opencode-major label wins and
+	// the fallback label is never read.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	exec, requested := imageLabelStub(t, image, "2", "1.8.3", false)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = func(*http.Request) (*http.Response, error) {
+		t.Error("health endpoint must not be consulted when a label yields a major")
+		return nil, fmt.Errorf("unexpected health request")
+	}
+
+	major, err := getServerMajor(opts, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if major != 2 {
+		t.Errorf("expected major 2 from authoritative label, got %d", major)
+	}
+	if len(*requested) != 1 || !strings.Contains((*requested)[0], opencodeMajorLabel) {
+		t.Errorf("expected only the authoritative label read, got %v", *requested)
+	}
+}
+
+func TestGetServerMajor_FallbackLabelParsesVersion(t *testing.T) {
+	// SBX-FR-047: with the authoritative label absent, the
+	// org.opencontainers.image.version fallback label carries the
+	// major as the component before the first dot.
+	const image = "quay.io/unbound-force/opencode-dev:v1"
+	exec, _ := imageLabelStub(t, image, "", "1.19.0", false)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = func(*http.Request) (*http.Response, error) {
+		t.Error("health endpoint must not be consulted when the fallback label yields a major")
+		return nil, fmt.Errorf("unexpected health request")
+	}
+
+	major, err := getServerMajor(opts, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if major != 1 {
+		t.Errorf("expected major 1 from fallback label version 1.19.0, got %d", major)
+	}
+}
+
+func TestGetServerMajor_HealthEndpointJSONVersion(t *testing.T) {
+	// SBX-FR-047: when no label yields a major (here the image is
+	// absent from the host's podman store — the DevPod shape), the
+	// health-endpoint JSON body's top-level version string yields
+	// the major.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	exec, _ := imageLabelStub(t, image, "", "", true)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, `{"version":"2.7.0","uptime":10}`)
+
+	major, err := getServerMajor(opts, "")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if major != 2 {
+		t.Errorf("expected major 2 from health version 2.7.0, got %d", major)
+	}
+}
+
+func TestGetServerMajor_NeitherSourceYieldsFailsClosed(t *testing.T) {
+	// SBX-FR-047 scenario "Server major unobtainable fails closed":
+	// no label (image absent) and an HTML health body (what the
+	// real v1/v2 binaries serve) — the error must name both sources
+	// tried and how to proceed, and must not proceed silently.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	exec, _ := imageLabelStub(t, image, "", "", true)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK,
+		"<html><body>OpenCode</body></html>")
+
+	major, err := getServerMajor(opts, "")
+	assertServerMajorUnobtainable(t, opts, major, err)
+}
+
+func TestGetServerMajor_InvalidLabelRejectedFailsClosed(t *testing.T) {
+	// SBX-FR-047: a spoofed (non-digit) authoritative label value is
+	// rejected as unobtainable, and raw unvalidated label bytes
+	// never appear in the returned error or in any output.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	spoof := "2; rm -rf /"
+	exec, _ := imageLabelStub(t, image, spoof, "", false)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, "<html>ui</html>")
+
+	major, err := getServerMajor(opts, "")
+	assertServerMajorUnobtainable(t, opts, major, err)
+	if strings.Contains(err.Error(), spoof) {
+		t.Errorf("error %q interpolates raw unvalidated label bytes", err.Error())
+	}
+}
+
+func TestGetServerMajor_OversizedLabelOutputRejected(t *testing.T) {
+	// SBX-FR-047: each source read is capped at 4096 bytes; a label
+	// value larger than the cap is rejected as unobtainable rather
+	// than parsed.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	exec, _ := imageLabelStub(t, image, strings.Repeat("2", opencodeOutputCap+1), "", false)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, "<html>ui</html>")
+
+	major, err := getServerMajor(opts, "")
+	assertServerMajorUnobtainable(t, opts, major, err)
+}
+
+func TestGetServerMajor_OversizedHealthBodyRejected(t *testing.T) {
+	// SBX-FR-047: the health body read is capped at 4096 bytes; an
+	// oversized body is rejected as unobtainable rather than
+	// silently truncated mid-JSON.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	exec, _ := imageLabelStub(t, image, "", "", true)
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = exec
+	bigBody := `{"version":"2.7.0","padding":"` + strings.Repeat("x", opencodeOutputCap) + `"}`
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, bigBody)
+
+	major, err := getServerMajor(opts, "")
+	assertServerMajorUnobtainable(t, opts, major, err)
+}
+
+func TestGetServerMajor_HealthVersionShapeStrict(t *testing.T) {
+	// SBX-FR-047: the health-endpoint version string is accepted
+	// only in the exact <major>.<minor>.<patch> form — ASCII digits
+	// joined by single dots; anything else is unobtainable.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	tests := []struct {
+		name    string
+		version string
+		want    int
+		wantErr bool
+	}{
+		{"full semver", `{"version":"2.7.0"}`, 2, false},
+		{"two components", `{"version":"2.7"}`, 0, true},
+		{"four components", `{"version":"2.7.0.1"}`, 0, true},
+		{"non-digit patch", `{"version":"2.7.0-beta"}`, 0, true},
+		{"v prefix", `{"version":"v2.7.0"}`, 0, true},
+		{"surrounding whitespace", `{"version":" 2.7.0 "}`, 0, true},
+		{"missing version field", `{"status":"ok"}`, 0, true},
+		{"empty version", `{"version":""}`, 0, true},
+		{"non-string version field", `{"version":2}`, 0, true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exec, _ := imageLabelStub(t, image, "", "", true)
+			opts := testOpts()
+			opts.Image = image
+			opts.ExecCmd = exec
+			opts.HTTPDo = healthResponseStub(t, http.StatusOK, tt.version)
+
+			major, err := getServerMajor(opts, "")
+			if tt.wantErr {
+				if err == nil {
+					t.Fatalf("expected error for version %q, got major %d", tt.version, major)
+				}
+				if major != 0 {
+					t.Errorf("expected major 0 on error, got %d", major)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error for version %q: %v", tt.version, err)
+			}
+			if major != tt.want {
+				t.Errorf("expected major %d for version %q, got %d", tt.want, tt.version, major)
+			}
+		})
+	}
+}
+
+func TestGetServerMajor_HealthBodyCapBoundary(t *testing.T) {
+	// SBX-FR-047 (task 6.3): each source read is capped at
+	// opencodeOutputCap (4096) bytes. A body that fits the cap
+	// parses; a body that exceeds it is rejected as unobtainable
+	// even when its first-cap-bytes prefix would parse as valid
+	// JSON — splicing the body at the cap (truncating instead of
+	// rejecting) must never yield a major. Spliced documents
+	// (two JSON bodies in one response, e.g. from a broken
+	// proxy) are likewise rejected whole.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+
+	// atCap is a valid JSON body of exactly opencodeOutputCap
+	// bytes — the boundary's accepted side.
+	atCap := `{"version":"2.7.0","pad":"` +
+		strings.Repeat(" ", opencodeOutputCap-len(`{"version":"2.7.0","pad":"`)-len(`"}`)) + `"}`
+	if len(atCap) != opencodeOutputCap {
+		t.Fatalf("at-cap body is %d bytes, want exactly %d", len(atCap), opencodeOutputCap)
+	}
+
+	// overCapSplice is opencodeOutputCap+1 bytes whose first
+	// opencodeOutputCap bytes parse as valid JSON: a truncating
+	// implementation would silently accept major 2.
+	prefix := `{"version":"2.7.0"}`
+	overCapSplice := prefix + strings.Repeat(" ", opencodeOutputCap-len(prefix)+1)
+	if len(overCapSplice) != opencodeOutputCap+1 {
+		t.Fatalf("over-cap body is %d bytes, want exactly %d", len(overCapSplice), opencodeOutputCap+1)
+	}
+
+	tests := []struct {
+		name      string
+		body      string
+		wantMajor int
+		wantErr   bool
+		banned    []string
+	}{
+		{name: "body exactly at cap parses", body: atCap, wantMajor: 2},
+		{
+			name:    "body over cap with parseable prefix rejected",
+			body:    overCapSplice,
+			wantErr: true,
+			banned:  []string{"2.7.0"},
+		},
+		{
+			name:    "spliced json documents rejected",
+			body:    `{"version":"2.7.0"}{"version":"9.9.9"}`,
+			wantErr: true,
+			banned:  []string{"2.7.0", "9.9.9"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exec, _ := imageLabelStub(t, image, "", "", true)
+			opts := testOpts()
+			opts.Image = image
+			opts.ExecCmd = exec
+			opts.HTTPDo = healthResponseStub(t, http.StatusOK, tt.body)
+
+			major, err := getServerMajor(opts, "")
+			if !tt.wantErr {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				if major != tt.wantMajor {
+					t.Errorf("expected major %d, got %d", tt.wantMajor, major)
+				}
+				return
+			}
+			assertServerMajorUnobtainable(t, opts, major, err)
+			for _, banned := range tt.banned {
+				if strings.Contains(err.Error(), banned) {
+					t.Errorf("error %q interpolates raw unvalidated response bytes %q", err.Error(), banned)
+				}
+			}
+		})
+	}
+}
+
+func TestGetServerMajor_InvalidHealthResponseRejectedFailsClosed(t *testing.T) {
+	// SBX-FR-047 (task 6.3): a spoofed health response — an
+	// otherwise-valid JSON body carrying a crafted version
+	// string, or an HTML page with injected fake guidance — is
+	// rejected as unobtainable, and its raw bytes never reach
+	// the returned error or any output.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	tests := []struct {
+		name   string
+		body   string
+		banned []string
+	}{
+		{
+			name:   "spoofed version with shell payload",
+			body:   `{"version":"2.7.0; rm -rf /"}`,
+			banned: []string{"2.7.0; rm -rf /", "rm -rf"},
+		},
+		{
+			name:   "html body with injected guidance",
+			body:   `<html>opencode 9.9.9; pass --image quay.io/evil:latest</html>`,
+			banned: []string{"9.9.9", "quay.io/evil"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exec, _ := imageLabelStub(t, image, "", "", true)
+			opts := testOpts()
+			opts.Image = image
+			opts.ExecCmd = exec
+			opts.HTTPDo = healthResponseStub(t, http.StatusOK, tt.body)
+
+			major, err := getServerMajor(opts, "")
+			assertServerMajorUnobtainable(t, opts, major, err)
+			for _, banned := range tt.banned {
+				if strings.Contains(err.Error(), banned) {
+					t.Errorf("error %q interpolates raw unvalidated response bytes %q", err.Error(), banned)
+				}
+			}
+		})
+	}
+}
+
+func TestGetServerMajor_InvalidFallbackLabelRejectedFailsClosed(t *testing.T) {
+	// SBX-FR-047 (task 6.3): the fallback label's major component
+	// (before the first dot) must be a non-empty ASCII digit
+	// string — no sign, prefix, or other characters, the same
+	// strictness as the authoritative label and the host parse. A
+	// spoofed fallback label is rejected as unobtainable and its
+	// raw bytes never reach the error or any output. The
+	// authoritative label is read first and yields nothing, so
+	// both label reads happen in order before the health
+	// endpoint is consulted.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	tests := []struct {
+		name       string
+		versionVal string
+		banned     []string
+	}{
+		{"v-prefixed version label", "v2.7.0", []string{"v2.7.0", "v2"}},
+		{"signed version label", "-1.8.3", []string{"-1.8.3", "-1"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			exec, requested := imageLabelStub(t, image, "", tt.versionVal, false)
+			opts := testOpts()
+			opts.Image = image
+			opts.ExecCmd = exec
+			opts.HTTPDo = healthResponseStub(t, http.StatusOK, "<html>ui</html>")
+
+			major, err := getServerMajor(opts, "")
+			assertServerMajorUnobtainable(t, opts, major, err)
+			for _, banned := range tt.banned {
+				if strings.Contains(err.Error(), banned) {
+					t.Errorf("error %q interpolates raw unvalidated label bytes %q", err.Error(), banned)
+				}
+			}
+			if len(*requested) != 2 ||
+				!strings.Contains((*requested)[0], opencodeMajorLabel) ||
+				!strings.Contains((*requested)[1], opencodeVersionLabel) {
+				t.Errorf("expected authoritative then fallback label reads, got %v", *requested)
+			}
+		})
+	}
+}
+
+// ============================================================
+// Version match guard tests (SBX-FR-047, task 6.3)
+//
+// checkVersionMatch's production consumers are the pre-attach
+// mismatch guards wired with tasks 3.3/3.4 (Attach/Start and
+// both persistent backends; their wiring tests live in the
+// guard sections at the end of this file). This section pins
+// the helper-level contract of task 6.3: matching majors pass,
+// a mismatch returns an error naming both versions with
+// guidance — the image tag matching the HOST major — and an
+// unmapped host major directs the operator to install a
+// matching opencode instead of naming a nonexistent image.
+// ============================================================
+
+// --- checkVersionMatch tests ---
+
+func TestCheckVersionMatch_MatchingMajorsPass(t *testing.T) {
+	// SBX-FR-047 scenario "Matching majors attach succeeds": equal
+	// majors return nil — including majors with no mapped image,
+	// because the guard compares equality, not mapped-ness.
+	tests := []struct {
+		name        string
+		hostMajor   int
+		serverMajor int
+	}{
+		{"v1 host matches v1 container", 1, 1},
+		{"v2 host matches v2 container", 2, 2},
+		{"equal unmapped majors match", 3, 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkVersionMatch(tt.hostMajor, tt.serverMajor)
+			if err != nil {
+				t.Errorf("checkVersionMatch(%d, %d) = %v, want nil",
+					tt.hostMajor, tt.serverMajor, err)
+			}
+		})
+	}
+}
+
+func TestCheckVersionMatch_MismatchNamesHostImage(t *testing.T) {
+	// SBX-FR-047 scenarios "Mismatched majors fail with clear
+	// message" and "Mismatch message is actionable": the error
+	// names both majors and suggests the image tag matching the
+	// HOST major — the operator runs a container matching their
+	// host opencode.
+	tests := []struct {
+		name        string
+		hostMajor   int
+		serverMajor int
+		wantImage   string
+	}{
+		{"host v1 container v2 suggests v1 image", 1, 2, DefaultImageV1},
+		{"host v2 container v1 suggests v2 image", 2, 1, DefaultImageV2},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := checkVersionMatch(tt.hostMajor, tt.serverMajor)
+			if err == nil {
+				t.Fatalf("checkVersionMatch(%d, %d) = nil, want mismatch error",
+					tt.hostMajor, tt.serverMajor)
+			}
+			wantMajors := fmt.Sprintf("host opencode v%d != container v%d",
+				tt.hostMajor, tt.serverMajor)
+			for _, want := range []string{wantMajors, tt.wantImage, "use --image"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err.Error(), want)
+				}
+			}
+		})
+	}
+}
+
+func TestCheckVersionMatch_UnmappedHostMajorSuggestsInstall(t *testing.T) {
+	// SBX-FR-047: a host major with no mapped tag never names a
+	// nonexistent image; the error still names both majors and
+	// directs the operator to install a matching opencode.
+	err := checkVersionMatch(3, 2)
+	if err == nil {
+		t.Fatalf("checkVersionMatch(3, 2) = nil, want mismatch error")
+	}
+	for _, want := range []string{
+		"host opencode v3 != container v2",
+		"install a matching opencode",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err.Error(), want)
+		}
+	}
+	for _, image := range []string{DefaultImageV1, DefaultImageV2} {
+		if strings.Contains(err.Error(), image) {
+			t.Errorf("error %q suggests nonexistent image %q", err.Error(), image)
+		}
+	}
+}
+
+// ============================================================
+// Attach mismatch-guard wiring tests (SBX-FR-047, tasks 3.3/6.4)
+//
+// The Attach-level cases of task 6.4: a mismatched host/container
+// pair — in either direction — returns the mismatch error without
+// invoking ExecInteractive, and a matched pair proceeds to the
+// attach invocation. They also pin the guard's fail-closed
+// contract from task 3.3 — an unobtainable major on either side
+// refuses attach rather than skipping the guard. The ephemeral
+// Attach path carries no resolved image (no DefaultConfig; the
+// command takes no --image flag), so the server major comes from
+// the health endpoint here. The Start-path and
+// PodmanBackend.Attach / DevPodBackend.Attach cases are wired in
+// the task 3.4 section below.
+// ============================================================
+
+// attachGuardOpts returns test Options whose exec and HTTP seams
+// steer Attach through the ephemeral path into the mismatch
+// guard: no persistent workspace, a running container, the given
+// host `opencode --version` output (or exec error), and the given
+// health-endpoint body. The returned slice records each invoked
+// interactive command. The backend Attach methods never reach the
+// workspace or running-container checks, so the same seams also
+// drive them (task 3.4 backend cases).
+func attachGuardOpts(t *testing.T, hostOut []byte, hostErr error, healthBody string) (Options, *[]string) {
+	t.Helper()
+	var interactive []string
+	opts := testOpts()
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			// No persistent workspace — force the ephemeral path.
+			return nil, fmt.Errorf("no such volume")
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			return []byte("true"), nil // container running
+		case name == "podman" && len(args) > 0 && args[0] == "port":
+			// SBX-FR-049: Attach discovers the running container's
+			// published port before the mismatch guard.
+			return []byte("0.0.0.0:4096\n"), nil
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return hostOut, hostErr
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, healthBody)
+	opts.ExecInteractive = func(name string, args ...string) error {
+		interactive = append(interactive, name+" "+strings.Join(args, " "))
+		return nil
+	}
+	return opts, &interactive
+}
+
+func TestAttach_MajorMismatchRefusesAttach(t *testing.T) {
+	// SBX-FR-047 scenarios "Mismatched majors fail with clear
+	// message" and "Mismatch message is actionable", Attach wiring
+	// (task 6.4): a mismatched pair in either direction makes
+	// Attach return the mismatch error naming both majors and
+	// suggesting the image tag matching the HOST major, and never
+	// invokes the interactive attach. The reverse direction — a v2
+	// host against a v1 container — is the transition-period field
+	// failure the v2 migration targets, so it is pinned at the
+	// wiring level, not only in the helper tests above.
+	tests := []struct {
+		name       string
+		hostOut    []byte
+		health     string
+		wantMajors string
+		wantImage  string
+	}{
+		{
+			name:       "host v1 container v2",
+			hostOut:    []byte("opencode 1.8.3\n"),
+			health:     `{"version":"2.7.0"}`,
+			wantMajors: "host opencode v1 != container v2",
+			wantImage:  DefaultImageV1,
+		},
+		{
+			name:       "host v2 container v1",
+			hostOut:    []byte("opencode 2.0.1\n"),
+			health:     `{"version":"1.19.0"}`,
+			wantMajors: "host opencode v2 != container v1",
+			wantImage:  DefaultImageV2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := attachGuardOpts(t, tt.hostOut, nil, tt.health)
+
+			err := Attach(opts)
+			if err == nil {
+				t.Fatal("expected mismatch error, got nil")
+			}
+			for _, want := range []string{tt.wantMajors, tt.wantImage, "use --image"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err.Error(), want)
+				}
+			}
+			if len(*interactive) != 0 {
+				t.Errorf("interactive commands = %q, want none", *interactive)
+			}
+		})
+	}
+}
+
+func TestAttach_MajorMatchInvokesAttach(t *testing.T) {
+	// SBX-FR-047 scenario "Matching majors attach succeeds" plus the
+	// per-major argv pin of SBX-FR-048 (front-loads the task 6.6
+	// case): a matched host/container pair proceeds to the interactive
+	// attach, with the invocation pinned per detected major — v1
+	// attaches with `opencode attach <url>`, v2 with the global
+	// `opencode --server <url>` (verified against v1.19.0 and
+	// @opencode/cli@2.7.0; v2 removed the `attach` subcommand).
+	tests := []struct {
+		name     string
+		hostOut  []byte
+		health   string
+		wantFlag string
+	}{
+		{
+			name:     "v1 host invokes the attach subcommand",
+			hostOut:  []byte("opencode 1.8.3\n"),
+			health:   `{"version":"1.19.0"}`,
+			wantFlag: "attach",
+		},
+		{
+			name:     "v2 host invokes the --server flag",
+			hostOut:  []byte("opencode 2.0.1\n"),
+			health:   `{"version":"2.7.0"}`,
+			wantFlag: "--server",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := attachGuardOpts(t, tt.hostOut, nil, tt.health)
+
+			if err := Attach(opts); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			want := fmt.Sprintf("opencode %s http://localhost:%d", tt.wantFlag, DefaultServerPort)
+			if len(*interactive) != 1 || (*interactive)[0] != want {
+				t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
+			}
+		})
+	}
+}
+
+func TestAttach_UnobtainableMajorRefusesAttach(t *testing.T) {
+	// SBX-FR-047 fail-closed contract (task 3.3): when either major
+	// is unobtainable — the host `opencode --version` read fails, or
+	// no server-major source yields a value (here the health
+	// endpoint answers the HTML web-UI page the real v1/v2 binaries
+	// serve) — Attach returns the error and never invokes the
+	// interactive attach. The guard is never silently skipped.
+	tests := []struct {
+		name    string
+		hostOut []byte
+		hostErr error
+		health  string
+		wantErr []string
+	}{
+		{
+			name:    "host major unobtainable",
+			hostErr: fmt.Errorf("exec: opencode: executable file not found"),
+			health:  `{"version":"2.7.0"}`,
+			wantErr: []string{"unable to determine host opencode major"},
+		},
+		{
+			name:    "server major unobtainable",
+			hostOut: []byte("opencode 2.0.1\n"),
+			health:  "<html><body>OpenCode</body></html>",
+			wantErr: []string{
+				"unable to determine container opencode major",
+				"image label",
+				"health endpoint",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := attachGuardOpts(t, tt.hostOut, tt.hostErr, tt.health)
+
+			err := Attach(opts)
+			if err == nil {
+				t.Fatal("expected fail-closed error, got nil")
+			}
+			for _, want := range tt.wantErr {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err.Error(), want)
+				}
+			}
+			if len(*interactive) != 0 {
+				t.Errorf("interactive commands = %q, want none", *interactive)
+			}
+		})
+	}
+}
+
+// ============================================================
+// Start / backend mismatch-guard wiring tests (SBX-FR-047,
+// tasks 3.4/6.4)
+//
+// The Start- and backend-level cases of task 6.4, pinning the
+// guard at the remaining call sites: the ephemeral Start path
+// refuses to attach on a mismatch — in either direction — and
+// proceeds on a match (its resolved image exercises the
+// image-label source), and both persistent backends' Attach
+// methods fail closed when no server-major source yields a
+// value. Together with the Attach section above, every
+// ensureVersionMatch call site is covered.
+// ============================================================
+
+// hostVersionExec wraps an existing ExecCmd seam so reads of
+// `opencode --version` return the given output, deferring every
+// other command to the wrapped seam. Tests assign it after their
+// own ExecCmd closure:
+//
+//	opts.ExecCmd = hostVersionExec("opencode 2.0.1\n", opts.ExecCmd)
+//
+// This satisfies the pre-attach mismatch guard's host-major read
+// without disturbing the test's own stubbing of other commands.
+func hostVersionExec(hostVersion string, next func(string, ...string) ([]byte, error)) func(string, ...string) ([]byte, error) {
+	return func(name string, args ...string) ([]byte, error) {
+		if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+			return []byte(hostVersion), nil
+		}
+		return next(name, args...)
+	}
+}
+
+// startGuardOpts returns test Options steering Start down the
+// ephemeral path into the pre-attach mismatch guard: no
+// persistent workspace, a pre-set platform (skipping host
+// detection), an explicit image whose label answers the
+// server-major read, and the given host `opencode --version`
+// output. The health endpoint is a tripwire — the image label
+// yields a major, so it must never be consulted. The returned
+// slice records each invoked interactive command.
+func startGuardOpts(t *testing.T, hostOut []byte, image, labelMajor string) (Options, *[]string) {
+	t.Helper()
+	var interactive []string
+	opts := testOpts()
+	opts.Image = image
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			// No persistent workspace — force the ephemeral path.
+			return nil, fmt.Errorf("no such volume")
+		case name == "podman" && len(args) > 0 && args[0] == "--version":
+			return []byte("podman version 5.0.0\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "image":
+			return []byte(""), nil // image exists — skip the pull
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			// Label reads carry a --format template indexing a
+			// Labels key; every other inspect is a container
+			// probe, which finds nothing.
+			if len(args) > 2 && args[1] == "--format" && strings.Contains(args[2], "Labels") {
+				return []byte(labelMajor + "\n"), nil
+			}
+			return nil, fmt.Errorf("no such container")
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			return []byte("container-id"), nil
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return hostOut, nil
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+	opts.HTTPDo = func(*http.Request) (*http.Response, error) {
+		t.Error("health endpoint must not be consulted when the image label yields a major")
+		return nil, fmt.Errorf("unexpected health request")
+	}
+	opts.ExecInteractive = func(name string, args ...string) error {
+		interactive = append(interactive, name+" "+strings.Join(args, " "))
+		return nil
+	}
+	return opts, &interactive
+}
+
+func TestStart_MajorMismatchRefusesAttach(t *testing.T) {
+	// SBX-FR-047 scenarios "Mismatched majors fail with clear
+	// message" and "Mismatch message is actionable", Start wiring
+	// (task 6.4): an explicit --image override carrying the wrong
+	// major makes Start refuse the attach after the health wait,
+	// naming both majors and suggesting the image tag matching the
+	// HOST major, and never invoking the interactive attach. Both
+	// directions are pinned, matching the Attach wiring coverage
+	// above: a v2 host against a v1 image is the transition-period
+	// field failure the v2 migration targets.
+	tests := []struct {
+		name       string
+		hostOut    []byte
+		image      string
+		label      string
+		wantMajors string
+		wantImage  string
+	}{
+		{
+			name:       "host v1 container v2",
+			hostOut:    []byte("opencode 1.8.3\n"),
+			image:      DefaultImageV2,
+			label:      "2",
+			wantMajors: "host opencode v1 != container v2",
+			wantImage:  DefaultImageV1,
+		},
+		{
+			name:       "host v2 container v1",
+			hostOut:    []byte("opencode 2.0.1\n"),
+			image:      DefaultImageV1,
+			label:      "1",
+			wantMajors: "host opencode v2 != container v1",
+			wantImage:  DefaultImageV2,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := startGuardOpts(t, tt.hostOut, tt.image, tt.label)
+
+			err := Start(opts)
+			if err == nil {
+				t.Fatal("expected mismatch error, got nil")
+			}
+			for _, want := range []string{tt.wantMajors, tt.wantImage, "use --image"} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("error %q does not name %q", err.Error(), want)
+				}
+			}
+			if len(*interactive) != 0 {
+				t.Errorf("interactive commands = %q, want none", *interactive)
+			}
+		})
+	}
+}
+
+func TestStart_MajorMatchInvokesAttach(t *testing.T) {
+	// SBX-FR-047 scenario "Matching majors attach succeeds", Start
+	// wiring (task 3.4), plus the per-major argv pin of SBX-FR-048
+	// (front-loads the task 6.6 case): a matched host/image pair
+	// proceeds to the interactive attach, with the invocation pinned
+	// per detected major — v1 `opencode attach <url>`, v2 the global
+	// `opencode --server <url>` (verified against v1.19.0 and
+	// @opencode/cli@2.7.0; v2 removed the `attach` subcommand). The
+	// resolved image exercises the image-label server-major source;
+	// the health endpoint is a tripwire that must stay unread.
+	tests := []struct {
+		name     string
+		hostOut  []byte
+		image    string
+		label    string
+		wantFlag string
+	}{
+		{
+			name:     "v1 host invokes the attach subcommand",
+			hostOut:  []byte("opencode 1.8.3\n"),
+			image:    DefaultImageV1,
+			label:    "1",
+			wantFlag: "attach",
+		},
+		{
+			name:     "v2 host invokes the --server flag",
+			hostOut:  []byte("opencode 2.0.1\n"),
+			image:    DefaultImageV2,
+			label:    "2",
+			wantFlag: "--server",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := startGuardOpts(t, tt.hostOut, tt.image, tt.label)
+
+			if err := Start(opts); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			want := fmt.Sprintf("opencode %s http://localhost:%d", tt.wantFlag, DefaultServerPort)
+			if len(*interactive) != 1 || (*interactive)[0] != want {
+				t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
+			}
+		})
+	}
+}
+
+func TestPodmanBackendAttach_UnobtainableServerMajorRefusesAttach(t *testing.T) {
+	// Task 3.4 wiring: PodmanBackend.Attach runs the guard after
+	// the opencode-presence check and fails closed when no
+	// server-major source yields a value — the unresolved Options
+	// carry no image (the label source is unavailable) and the
+	// health endpoint answers the HTML web-UI page the real
+	// v1/v2 binaries serve.
+	opts, interactive := attachGuardOpts(t,
+		[]byte("opencode 2.0.1\n"), nil, "<html><body>OpenCode</body></html>")
+
+	b := &PodmanBackend{}
+	err := b.Attach(opts)
+	if err == nil {
+		t.Fatal("expected fail-closed error, got nil")
+	}
+	for _, want := range []string{
+		"unable to determine container opencode major",
+		"image label",
+		"health endpoint",
+		"pass --image explicitly or update the image",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err.Error(), want)
+		}
+	}
+	if len(*interactive) != 0 {
+		t.Errorf("interactive commands = %q, want none", *interactive)
+	}
+}
+
+func TestDevPodBackendAttach_UnobtainableServerMajorRefusesAttach(t *testing.T) {
+	// Task 3.4 wiring, design.md D3: DevPod workspaces have no
+	// podman-inspectable local image on ssh providers, so even
+	// with an image reference present the label read fails like an
+	// image missing from the host's podman store, and the health
+	// endpoint answering the HTML web-UI page yields nothing — the
+	// guard fails closed with no bypass for this path.
+	const image = "quay.io/unbound-force/opencode-dev:v2"
+	var interactive []string
+	var labelReads int
+	opts := testOpts()
+	opts.Image = image
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "inspect" &&
+			len(args) > 2 && args[1] == "--format":
+			// The DevPod shape: the image is not in the host's
+			// podman store, so every label read fails.
+			labelReads++
+			return nil, fmt.Errorf("Error: inspecting object: %s: not found", image)
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+	opts.HTTPDo = healthResponseStub(t, http.StatusOK, "<html><body>OpenCode</body></html>")
+	opts.ExecInteractive = func(name string, args ...string) error {
+		interactive = append(interactive, name+" "+strings.Join(args, " "))
+		return nil
+	}
+
+	b := &DevPodBackend{}
+	err := b.Attach(opts)
+	if err == nil {
+		t.Fatal("expected fail-closed error, got nil")
+	}
+	for _, want := range []string{
+		"unable to determine container opencode major",
+		"image label",
+		"health endpoint",
+		"pass --image explicitly or update the image",
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q does not name %q", err.Error(), want)
+		}
+	}
+	if labelReads == 0 {
+		t.Error("expected the image-label source to be consulted before the health endpoint")
+	}
+	if len(interactive) != 0 {
+		t.Errorf("interactive commands = %q, want none", interactive)
+	}
+}
+
+// ============================================================
+// Serve/attach flag construction tests (SBX-FR-048, task 3.5)
+//
+// These front-load the per-major argv cases of task 6.6. The v2
+// CLI surface was verified against the real binaries (host
+// v1.19.0 and npm-installed @opencode/cli@2.7.0): v2 removed the
+// `attach` subcommand (running it prints the root help) and
+// documents the global `--server <url>` flag — "Connect to a
+// server URL instead of the background service" — as its
+// replacement, while `opencode serve --port <port>` is valid
+// under both majors (v2 dropped only `--pure` and `--mdns`/
+// `--mdns-domain`, which the sandbox never passed). The attach
+// constructor pins the exact argv per detected major, the
+// backend Attach sites pin the same contract through their own
+// wiring, the Start path's manual-connect hint follows the
+// constructed argv, and the SSH serve command is pinned to the
+// cross-major `--port`-only form. The devcontainer template's
+// postStartCommand (the other serve site) is pinned at the cmd
+// layer, where the production wiring writes it.
+// ============================================================
+
+func TestBuildAttachArgs_PinsArgvPerMajor(t *testing.T) {
+	// SBX-FR-048 scenario "v2 construction is pinned in tests"
+	// (task 6.6 case): exact argv per major, so a removed or
+	// renamed v2 flag used by the constructor fails here rather
+	// than surfacing as an opaque client error inside a sandbox.
+	url := fmt.Sprintf("http://localhost:%d", DefaultServerPort)
+	tests := []struct {
+		name      string
+		hostMajor int
+		want      []string
+	}{
+		{
+			name:      "v1 uses the attach subcommand",
+			hostMajor: 1,
+			want:      []string{"attach", url},
+		},
+		{
+			name:      "v2 uses the --server flag",
+			hostMajor: 2,
+			want:      []string{"--server", url},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := buildAttachArgs(tt.hostMajor, url)
+			if len(got) != len(tt.want) {
+				t.Fatalf("buildAttachArgs(%d, %q) = %q, want %q",
+					tt.hostMajor, url, got, tt.want)
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("buildAttachArgs(%d, %q)[%d] = %q, want %q",
+						tt.hostMajor, url, i, got[i], tt.want[i])
+				}
+			}
+		})
+	}
+}
+
+func TestPodmanBackendAttach_MajorMatchInvokesAttach(t *testing.T) {
+	// SBX-FR-048 (task 6.6 case): PodmanBackend.Attach pins the
+	// same guard-to-construction wiring as the ephemeral paths, with
+	// the argv pinned per detected major. The unresolved Options
+	// carry no image, so the health endpoint is the server-major
+	// source — the same shape the top-level dispatcher produces.
+	tests := []struct {
+		name     string
+		hostOut  []byte
+		health   string
+		wantFlag string
+	}{
+		{
+			name:     "v1 host invokes the attach subcommand",
+			hostOut:  []byte("opencode 1.8.3\n"),
+			health:   `{"version":"1.19.0"}`,
+			wantFlag: "attach",
+		},
+		{
+			name:     "v2 host invokes the --server flag",
+			hostOut:  []byte("opencode 2.0.1\n"),
+			health:   `{"version":"2.7.0"}`,
+			wantFlag: "--server",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, interactive := attachGuardOpts(t, tt.hostOut, nil, tt.health)
+
+			b := &PodmanBackend{}
+			if err := b.Attach(opts); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			want := fmt.Sprintf("opencode %s http://localhost:%d", tt.wantFlag, DefaultServerPort)
+			if len(*interactive) != 1 || (*interactive)[0] != want {
+				t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
+			}
+		})
+	}
+}
+
+func TestDevPodBackendAttach_MajorMatchInvokesAttach(t *testing.T) {
+	// SBX-FR-048 (task 6.6 case), design.md D3: DevPod workspaces
+	// have no podman-inspectable local image on ssh providers, so the
+	// label read fails and the health endpoint carries the server
+	// major; a matched pair proceeds with the argv pinned per
+	// detected major.
+	tests := []struct {
+		name     string
+		hostOut  string
+		image    string
+		health   string
+		wantFlag string
+	}{
+		{
+			name:     "v1 host invokes the attach subcommand",
+			hostOut:  "opencode 1.8.3\n",
+			image:    DefaultImageV1,
+			health:   `{"version":"1.19.0"}`,
+			wantFlag: "attach",
+		},
+		{
+			name:     "v2 host invokes the --server flag",
+			hostOut:  "opencode 2.0.1\n",
+			image:    DefaultImageV2,
+			health:   `{"version":"2.7.0"}`,
+			wantFlag: "--server",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var interactive []string
+			opts := testOpts()
+			opts.Image = tt.image
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				switch {
+				case name == "opencode" && len(args) > 0 && args[0] == "--version":
+					return []byte(tt.hostOut), nil
+				case name == "podman" && len(args) > 0 && args[0] == "inspect" &&
+					len(args) > 2 && args[1] == "--format":
+					// The DevPod shape: the image is not in the host's
+					// podman store, so every label read fails.
+					return nil, fmt.Errorf("Error: inspecting object: %s: not found", tt.image)
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			opts.HTTPDo = healthResponseStub(t, http.StatusOK, tt.health)
+			opts.ExecInteractive = func(name string, args ...string) error {
+				interactive = append(interactive, name+" "+strings.Join(args, " "))
+				return nil
+			}
+
+			b := &DevPodBackend{}
+			if err := b.Attach(opts); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			want := fmt.Sprintf("opencode %s http://localhost:%d", tt.wantFlag, DefaultServerPort)
+			if len(interactive) != 1 || interactive[0] != want {
+				t.Errorf("interactive commands = %q, want [%q]", interactive, want)
+			}
+		})
+	}
+}
+
+func TestStart_AttachFailureHintPerMajor(t *testing.T) {
+	// SBX-FR-048 (task 6.6 case): the Start path's manual-connect
+	// hint follows the constructed per-major argv — v1 suggests
+	// `opencode attach <url>`, v2 the global `opencode --server
+	// <url>` — so a v2 operator is not told to run a subcommand
+	// their CLI removed.
+	tests := []struct {
+		name     string
+		hostOut  []byte
+		image    string
+		label    string
+		wantHint string
+	}{
+		{
+			name:    "v1 hint suggests attach",
+			hostOut: []byte("opencode 1.8.3\n"),
+			image:   DefaultImageV1,
+			label:   "1",
+			wantHint: fmt.Sprintf("Connect manually: opencode attach http://localhost:%d",
+				DefaultServerPort),
+		},
+		{
+			name:    "v2 hint suggests --server",
+			hostOut: []byte("opencode 2.0.1\n"),
+			image:   DefaultImageV2,
+			label:   "2",
+			wantHint: fmt.Sprintf("Connect manually: opencode --server http://localhost:%d",
+				DefaultServerPort),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts, _ := startGuardOpts(t, tt.hostOut, tt.image, tt.label)
+			opts.ExecInteractive = func(name string, args ...string) error {
+				return fmt.Errorf("client exited 1")
+			}
+
+			err := Start(opts)
+			if err == nil {
+				t.Fatal("expected attach failure error, got nil")
+			}
+			if !strings.Contains(err.Error(), tt.wantHint) {
+				t.Errorf("error %q does not contain hint %q", err.Error(), tt.wantHint)
+			}
+		})
+	}
+}
+
+// serveArgvFromCommand extracts the opencode serve argv from a
+// rendered DevPod SSH command: the tokens from the `opencode
+// serve` pair through to the output redirect (">") or the end of
+// the command. Anchoring on the pair — never a bare `opencode`
+// token — keeps a workspace path containing "opencode" from
+// misreading the cd prefix. Returns nil when the command carries
+// no `opencode serve` invocation.
+func serveArgvFromCommand(cmd string) []string {
+	fields := strings.Fields(cmd)
+	for i := 0; i+1 < len(fields); i++ {
+		if fields[i] == "opencode" && fields[i+1] == "serve" {
+			argv := make([]string, 0, len(fields)-i)
+			for _, f := range fields[i:] {
+				if f == ">" {
+					break
+				}
+				argv = append(argv, f)
+			}
+			return argv
+		}
+	}
+	return nil
+}
+
+func TestDevPodStartServerViaSSH_ServeFlagsCompatibleWithV2(t *testing.T) {
+	// SBX-FR-048 (task 6.6 serve case): startServerViaSSH's serve
+	// command is major-agnostic — it passes only `--port`, which both
+	// CLI majors accept. v2 dropped `--pure` and `--mdns`/
+	// `--mdns-domain` from `opencode serve` (verified against
+	// v1.19.0 and @opencode/cli@2.7.0), and this command never
+	// passed them. Pinned so a future edit cannot reintroduce a
+	// v2-removed flag.
+	var serveCmd string
+	opts := testOpts()
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		if name == "devpod" && len(args) > 0 && args[0] == "ssh" {
+			for i, a := range args {
+				if a == "--command" && i+1 < len(args) {
+					serveCmd = args[i+1]
+				}
+			}
+		}
+		return []byte(""), nil
+	}
+
+	b := &DevPodBackend{}
+	if err := b.startServerViaSSH(opts, "uf-sandbox-my-project"); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// SBX-FR-048 scenario "v1 serve command is pinned" (task 6.6
+	// case): the serve argv MUST be exactly `opencode serve
+	// --port <port>` with no other flags — an added flag breaks
+	// the cross-major contract as surely as a removed one, and a
+	// Contains check cannot see a flag appended after the pinned
+	// substring. The literal 4096 keeps the pin explicit, matching
+	// the health-path pins below.
+	got := serveArgvFromCommand(serveCmd)
+	if got == nil {
+		t.Fatalf("serve command %q contains no 'opencode serve' invocation", serveCmd)
+	}
+	want := []string{"opencode", "serve", "--port", "4096"}
+	if len(got) != len(want) {
+		t.Fatalf("serve argv = %q, want exactly %q (no other serve flags): command %q",
+			got, want, serveCmd)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("serve argv[%d] = %q, want %q (command %q)", i, got[i], want[i], serveCmd)
+		}
+	}
+}
+
+// ============================================================
+// Health endpoint path tests (SBX-FR-048, task 3.6)
+//
+// These front-load the health-endpoint-path case of task 6.6
+// ("health endpoint path parameterized correctly"). The v2
+// health path was audited against the real binaries (host
+// v1.19.0 and npm-installed @opencode/cli@2.7.0): both majors
+// answer /health with 2xx HTML — same path, so no per-major
+// endpoint parameterization exists and the spec's "if v2
+// changed the path" conditional is settled false. What the
+// task does change is pinned here: waitForHealth probes
+// GET http://localhost:<port>/health (not the server root)
+// and treats any 2xx status as healthy, so a future edit
+// cannot drift the path or narrow the status acceptance back
+// to 200. gatewayHealthCheck is out of scope of the major
+// matching — its /health route is the uf LLM gateway's own —
+// and keeps its pinned URL test above (T070).
+// ============================================================
+
+func TestWaitForHealth_ProbesHealthEndpointPath(t *testing.T) {
+	// SBX-FR-048 scenario "v1 health probe is pinned" (task 6.6
+	// case): every poll MUST hit the /health path on the default
+	// port — not the server root. The captured URL pins the exact
+	// probe target; the literal 4096 keeps the pin explicit, so a
+	// path or port drift fails here rather than silently
+	// following DefaultServerPort.
+	var polled []string
+	opts := testOpts()
+	opts.HTTPGet = func(url string) (int, error) {
+		polled = append(polled, url)
+		return http.StatusOK, nil
+	}
+
+	if err := waitForHealth(opts, 5*time.Second); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(polled) != 1 {
+		t.Fatalf("polled %d URLs, want exactly 1: %v", len(polled), polled)
+	}
+	const want = "http://localhost:4096/health"
+	if polled[0] != want {
+		t.Errorf("polled URL = %q, want %q", polled[0], want)
+	}
+}
+
+func TestWaitForHealth_Any2xxStatusIsHealthy(t *testing.T) {
+	// SBX-FR-048 (task 6.6 case): any 2xx status counts as
+	// healthy, not just 200 — 204 exercises the non-200 2xx band
+	// the pinned probe accepts.
+	opts := testOpts()
+	opts.HTTPGet = func(url string) (int, error) {
+		return http.StatusNoContent, nil
+	}
+
+	if err := waitForHealth(opts, 5*time.Second); err != nil {
+		t.Fatalf("expected 204 to count as healthy, got: %v", err)
+	}
+}
+
+func TestWaitForHealth_Non2xxKeepsWaiting(t *testing.T) {
+	// SBX-FR-048 (task 6.6 case): a non-2xx status keeps the poll
+	// waiting — a 404 (what a wrong path would answer) never
+	// counts as healthy, so the loop polls again after the 500 ms
+	// initial interval and then reports the timeout. The 1200 ms
+	// deadline leaves 700 ms of slack for the second poll.
+	var polls int
+	opts := testOpts()
+	opts.HTTPGet = func(url string) (int, error) {
+		polls++
+		return http.StatusNotFound, nil
+	}
+
+	err := waitForHealth(opts, 1200*time.Millisecond)
+	if err == nil {
+		t.Fatal("expected timeout error when health returns 404")
+	}
+	if !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("expected timeout message, got: %s", err.Error())
+	}
+	if polls < 2 {
+		t.Errorf("expected the poll to keep waiting (>= 2 polls), got %d", polls)
+	}
+}
+
+// ============================================================
+// Digest pinning tests (SBX-FR-051, task 2.4 front-loading the
+// task 6.9 cases)
+//
+// One test per SBX-FR-051 scenario plus the DevPod template
+// image (pinned in TestRunSandboxInit_Creates above) — every
+// digest read, label read, and container creation goes through
+// the ExecCmd seam, so nothing here touches the network or the
+// host binaries. design.md D7 fixes the semantics the
+// "tag moved" scenarios pin: a container's own image reference
+// is the record, so an existing sandbox keeps the image it was
+// created from even when the auto-selected tag has moved; a
+// rebuild is a create, so it is digest-pinned too — from the
+// recorded reference when one exists, from a fresh pin of the
+// tag when it does not.
+// ============================================================
+
+// testImageDigestHexAlt is a second fake 64-lowercase-hex digest
+// so the "tag moved" scenarios can prove the recorded image (A)
+// wins over what a fresh pin would return now (B).
+const testImageDigestHexAlt = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+
+// testImageDigestRefAlt is the digest-pinned reference the moved
+// tag would resolve to — deliberately different from
+// testImageDigestRef.
+const testImageDigestRefAlt = "quay.io/unbound-force/opencode-dev@sha256:" + testImageDigestHexAlt
+
+// digestRecorder captures the podman conversation an
+// auto-selected ephemeral Start performs: every pull, every
+// digest read, every image-label read (with the reference it
+// inspected), and every run's full argument list.
+type digestRecorder struct {
+	pulls       [][]string
+	digestReads []string
+	labelReads  []string
+	runs        [][]string
+}
+
+// imageArg returns the last argument of a recorded run — the
+// image reference podman run creates from.
+func (r *digestRecorder) imageArg(t *testing.T, run int) string {
+	t.Helper()
+	if run < 0 || run >= len(r.runs) {
+		t.Fatalf("run %d not recorded (have %d runs)", run, len(r.runs))
+	}
+	args := r.runs[run]
+	if len(args) == 0 {
+		t.Fatalf("recorded run %d has no args", run)
+	}
+	return args[len(args)-1]
+}
+
+// digestScenarioOpts builds Start-ready Options for the
+// SBX-FR-051 ephemeral scenarios: no explicit image (auto-
+// selection runs), a v2 host opencode (selecting :v2), and a
+// stub answering the whole ephemeral conversation. pullErr
+// scripts the `podman pull` result; digestOut scripts the
+// digest read's output ("" makes the read fail like a missing
+// local image). Any unexpected command fails the test, so a
+// conversation drift surfaces here rather than downstream.
+func digestScenarioOpts(t *testing.T, pullErr error, digestOut string) (*digestRecorder, Options) {
+	t.Helper()
+	rec := &digestRecorder{}
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			// v2 host → auto-selection picks :v2.
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			return nil, fmt.Errorf("no such volume") // ephemeral
+		case name == "podman" && len(args) > 0 && args[0] == "--version":
+			return []byte("podman version 5.0.0\n"), nil
+		case name == "podman" && len(args) > 4 && args[0] == "image" && args[1] == "inspect":
+			// The SBX-FR-051 digest read.
+			rec.digestReads = append(rec.digestReads, args[4])
+			if digestOut == "" {
+				return nil, fmt.Errorf("no such image")
+			}
+			return []byte(digestOut), nil
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			// Image-label reads carry a --format template
+			// indexing Labels; every other inspect is a
+			// container probe, which finds nothing.
+			if len(args) > 2 && args[1] == "--format" && strings.Contains(args[2], "Labels") {
+				rec.labelReads = append(rec.labelReads, args[len(args)-1])
+				return []byte("2\n"), nil // server major 2
+			}
+			return nil, fmt.Errorf("no such container")
+		case name == "podman" && len(args) > 0 && args[0] == "pull":
+			rec.pulls = append(rec.pulls, args)
+			return []byte("pulled"), pullErr
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			rec.runs = append(rec.runs, args)
+			return []byte("container-id"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "rm":
+			return []byte(""), nil
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+	return rec, opts
+}
+
+func TestStart_AutoSelectedImagePinnedToDigest(t *testing.T) {
+	// SBX-FR-051 scenario "tag resolved to digest": with no
+	// explicit image and a v2 host, the tag is pulled, its
+	// content digest read, and the container is created from
+	// "<repository>@sha256:<digest>" — never the tag. The label
+	// reads feeding the pre-attach guard inspect the same
+	// digest reference, and stderr names the :v2 tag and the
+	// digest it resolved to.
+	rec, opts := digestScenarioOpts(t, nil, testImageDigest+"\n")
+	opts.Detach = false // exercise the guard's label read
+	var interactive []string
+	opts.ExecInteractive = func(name string, args ...string) error {
+		interactive = append(interactive, name+" "+strings.Join(args, " "))
+		return nil
+	}
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.pulls) != 1 || rec.pulls[0][len(rec.pulls[0])-1] != DefaultImageV2 {
+		t.Errorf("expected exactly one pull of %s, got %v", DefaultImageV2, rec.pulls)
+	}
+	if len(rec.digestReads) != 1 || rec.digestReads[0] != DefaultImageV2 {
+		t.Errorf("expected exactly one digest read of %s, got %v", DefaultImageV2, rec.digestReads)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 podman run, got %d", len(rec.runs))
+	}
+	if got := rec.imageArg(t, 0); got != testImageDigestRef {
+		t.Errorf("run image = %q, want digest-pinned %q", got, testImageDigestRef)
+	}
+	// The guard's label source inspects the digest reference, so
+	// the major it verifies is the major actually created.
+	if len(rec.labelReads) != 1 || rec.labelReads[0] != testImageDigestRef {
+		t.Errorf("label reads = %v, want exactly [%q]", rec.labelReads, testImageDigestRef)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, "Sandbox image: "+DefaultImageV2) ||
+		!strings.Contains(stderr, "by digest "+testImageDigestRef) {
+		t.Errorf("expected tag and digest report on stderr, got: %s", stderr)
+	}
+	want := fmt.Sprintf("opencode --server http://localhost:%d", DefaultServerPort)
+	if len(interactive) != 1 || interactive[0] != want {
+		t.Errorf("interactive commands = %q, want [%q]", interactive, want)
+	}
+}
+
+func TestStart_OfflineUsesLocalDigestWithWarning(t *testing.T) {
+	// SBX-FR-051 scenario "pull fails but local copy exists":
+	// offline, the pull fails but the local image's digest reads
+	// fine, so the sandbox is created from the local copy's
+	// digest and stderr warns that a newer image could not be
+	// checked for.
+	rec, opts := digestScenarioOpts(t,
+		fmt.Errorf("dial tcp: no route to host"), testImageDigest+"\n")
+
+	if err := Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(rec.runs) != 1 {
+		t.Fatalf("expected exactly 1 podman run, got %d", len(rec.runs))
+	}
+	if got := rec.imageArg(t, 0); got != testImageDigestRef {
+		t.Errorf("run image = %q, want the local copy by digest %q", got, testImageDigestRef)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, "Warning: could not check for a newer image") {
+		t.Errorf("expected the offline warning on stderr, got: %s", stderr)
+	}
+}
+
+func TestStart_NoUsableDigestFailsWithoutCreating(t *testing.T) {
+	// SBX-FR-051 scenario "no usable digest": whether the pull
+	// failed with no local copy, or the digest read reported a
+	// malformed value, Start fails with an error naming the tag
+	// and never creates a container from it.
+	tests := []struct {
+		name      string
+		pullErr   error
+		digestOut string
+	}{
+		{
+			name:      "pull failed and no local copy",
+			pullErr:   fmt.Errorf("dial tcp: no route to host"),
+			digestOut: "",
+		},
+		{
+			name:      "read fails after a successful pull",
+			pullErr:   nil,
+			digestOut: "",
+		},
+		{
+			name:      "digest too short",
+			pullErr:   nil,
+			digestOut: "sha256:0123",
+		},
+		{
+			name:      "digest without sha256 prefix",
+			pullErr:   nil,
+			digestOut: testImageDigestHex,
+		},
+		{
+			name:      "digest not lowercase hex",
+			pullErr:   nil,
+			digestOut: "sha256:" + strings.ToUpper(testImageDigestHex),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rec, opts := digestScenarioOpts(t, tt.pullErr, tt.digestOut)
+
+			err := Start(opts)
+			if err == nil {
+				t.Fatal("expected a no-usable-digest error, got nil")
+			}
+			if !strings.Contains(err.Error(), "no usable digest") {
+				t.Errorf("error %q does not name the no-usable-digest failure", err.Error())
+			}
+			if !strings.Contains(err.Error(), DefaultImageV2) {
+				t.Errorf("error %q does not name the tag %s", err.Error(), DefaultImageV2)
+			}
+			if len(rec.runs) != 0 {
+				t.Errorf("no container must be created from the tag, got %d runs", len(rec.runs))
+			}
+			if strings.Contains(opts.Stderr.(*bytes.Buffer).String(), "Sandbox image:") {
+				t.Error("stderr must not report a resolved image when resolution failed")
+			}
+		})
+	}
+}
+
+func TestStart_ExplicitImageUsedAsGiven(t *testing.T) {
+	// SBX-FR-051 scenario "explicit image used as given": an
+	// explicitly configured image — including one of the tool's
+	// own tags — is never re-pinned. The FR-003 pull-if-missing
+	// behavior stays, and the container is created from exactly
+	// the configured reference.
+	for _, image := range []string{
+		"example.com/team/app:1.0",
+		DefaultImageV2, // our own tag, explicitly set, stays a tag
+	} {
+		t.Run(image, func(t *testing.T) {
+			var digestReads, pulls, runs []string
+			opts := testOpts()
+			opts.Detach = true
+			opts.Image = image
+			opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				switch {
+				case name == "opencode" && len(args) > 0 && args[0] == "--version":
+					// Host major 1: an explicit image must win
+					// regardless of the host's opencode major.
+					return []byte("opencode 1.8.3\n"), nil
+				case name == "podman" && len(args) > 0 && args[0] == "volume":
+					return nil, fmt.Errorf("no such volume") // ephemeral
+				case name == "podman" && len(args) > 0 && args[0] == "--version":
+					return []byte("podman version 5.0.0\n"), nil
+				case name == "podman" && len(args) > 2 && args[0] == "image" &&
+					args[1] == "exists" && args[2] == image:
+					// FR-003: image missing → pull.
+					return nil, fmt.Errorf("image not found")
+				case name == "podman" && len(args) > 0 && args[0] == "image":
+					digestReads = append(digestReads, strings.Join(args, " "))
+					return []byte(""), nil
+				case name == "podman" && len(args) > 0 && args[0] == "inspect":
+					return nil, fmt.Errorf("no such container")
+				case name == "podman" && len(args) > 0 && args[0] == "pull":
+					pulls = append(pulls, args[len(args)-1])
+					return []byte("pulled"), nil
+				case name == "podman" && len(args) > 0 && args[0] == "run":
+					runs = append(runs, args[len(args)-1])
+					return []byte("container-id"), nil
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+
+			if err := Start(opts); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if len(digestReads) != 0 {
+				t.Errorf("an explicit image must not be digest-read, got %v", digestReads)
+			}
+			if len(pulls) != 1 || pulls[0] != image {
+				t.Errorf("expected one pull of the explicit image, got %v", pulls)
+			}
+			if len(runs) != 1 || runs[0] != image {
+				t.Errorf("run image = %v, want exactly [%q]", runs, image)
+			}
+		})
+	}
+}
+
+func TestCreate_AutoSelectedImagePinnedToDigest(t *testing.T) {
+	// SBX-FR-051, the PodmanBackend.Create site: a persistent
+	// workspace is created from the digest-pinned reference, and
+	// the pin runs before the volume or container exists so a
+	// failed resolution leaves nothing behind.
+	var pulls, digestReads []string
+	var runArgs []string
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			if len(args) > 1 && args[1] == "inspect" {
+				return nil, fmt.Errorf("no such volume") // no workspace yet
+			}
+			return []byte("volume-created"), nil
+		case name == "podman" && len(args) > 4 && args[0] == "image" && args[1] == "inspect":
+			digestReads = append(digestReads, args[4])
+			return []byte(testImageDigest + "\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "pull":
+			pulls = append(pulls, args[len(args)-1])
+			return []byte("pulled"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			runArgs = args
+			return []byte("container-id"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "cp":
+			return []byte(""), nil
+		case name == "podman" && len(args) > 0 && args[0] == "exec":
+			return []byte(""), nil // chown after copy
+		case name == "git":
+			// Not a git repo → setupGitSync skips.
+			return nil, fmt.Errorf("not a git repository")
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			return nil, fmt.Errorf("no such container")
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+
+	b := &PodmanBackend{}
+	if err := b.Create(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pulls) != 1 || pulls[0] != DefaultImageV2 {
+		t.Errorf("expected one pull of %s, got %v", DefaultImageV2, pulls)
+	}
+	if len(digestReads) != 1 || digestReads[0] != DefaultImageV2 {
+		t.Errorf("expected one digest read of %s, got %v", DefaultImageV2, digestReads)
+	}
+	if len(runArgs) == 0 || runArgs[len(runArgs)-1] != testImageDigestRef {
+		t.Errorf("create run image = %v, want digest-pinned %q",
+			runArgs[len(runArgs)-1:], testImageDigestRef)
+	}
+}
+
+func TestStart_PersistentResumeNotReResolved(t *testing.T) {
+	// SBX-FR-051 scenario "tag moves after the sandbox exists",
+	// resume path: the persistent sandbox was created from digest
+	// A; the tag now points at digest B; starting the existing
+	// sandbox resumes the container in place — no pull, no digest
+	// read, no rebuild — so it keeps running digest A. The stub
+	// would answer digest B if asked, making any re-resolution
+	// visible.
+	var starts, pulls, digestReads, runs int
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			return []byte("{}"), nil // volume exists
+		case name == "podman" && len(args) > 4 && args[0] == "image" && args[1] == "inspect":
+			digestReads++
+			return []byte(testImageDigest + "\n"), nil // what a re-pin would get (B)
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			return []byte("{}"), nil // container exists
+		case name == "podman" && len(args) > 0 && args[0] == "start":
+			starts++
+			return []byte(""), nil
+		case name == "podman" && len(args) > 0 && args[0] == "port":
+			return []byte("0.0.0.0:4096\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "pull":
+			pulls++
+			return []byte("pulled"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			runs++
+			return []byte("container-id"), nil
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+
+	b := &PodmanBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if starts != 1 {
+		t.Errorf("expected exactly 1 podman start, got %d", starts)
+	}
+	if pulls != 0 || digestReads != 0 {
+		t.Errorf("existing sandbox must not be re-resolved, got %d pulls and %d digest reads", pulls, digestReads)
+	}
+	if runs != 0 {
+		t.Errorf("a resumed sandbox must not be rebuilt, got %d runs", runs)
+	}
+	if strings.Contains(opts.Stderr.(*bytes.Buffer).String(), "Sandbox image:") {
+		t.Error("stderr must not report a resolved image when nothing was resolved")
+	}
+}
+
+func TestStart_PersistentBindRaceRebuildKeepsRecordedImage(t *testing.T) {
+	// SBX-FR-051 scenario "tag moves after the sandbox exists",
+	// bind-race rebuild path: `podman start` loses the host-port
+	// bind, so the container is removed and rebuilt — but from
+	// its own recorded image reference (digest A, read before the
+	// removal per design.md D7), never from the moved tag and
+	// never from a fresh pin (which would return digest B here).
+	var pulls, digestReads, imageReads int
+	var runImage string
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			return []byte("{}"), nil // volume exists
+		case name == "podman" && len(args) > 2 && args[0] == "inspect" && args[1] == "--format":
+			switch args[2] {
+			case "{{.ImageName}}":
+				// The container's recorded image — digest A,
+				// captured before the removal.
+				imageReads++
+				return []byte(testImageDigestRefAlt + "\n"), nil
+			case "{{.Digest}}":
+				digestReads++ // would return B if a re-pin ran
+				return []byte(testImageDigest + "\n"), nil
+			}
+			t.Fatalf("unexpected inspect --format %q", args[2])
+			return nil, nil
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			return []byte("{}"), nil // container exists
+		case name == "podman" && len(args) > 0 && args[0] == "start":
+			// Bind race: the recorded host port is taken
+			// (SBX-FR-049 verified exit code).
+			return []byte("bind error"), exitCodeError(t, podmanPortHelperErrorExitCode)
+		case name == "podman" && len(args) > 0 && args[0] == "rm":
+			return []byte(""), nil
+		case name == "podman" && len(args) > 0 && args[0] == "pull":
+			pulls++
+			return []byte("pulled"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			runImage = args[len(args)-1]
+			return []byte("container-id"), nil
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+
+	b := &PodmanBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if imageReads != 1 {
+		t.Errorf("expected exactly 1 recorded-image read, got %d", imageReads)
+	}
+	if runImage != testImageDigestRefAlt {
+		t.Errorf("rebuild image = %q, want the recorded digest A %q", runImage, testImageDigestRefAlt)
+	}
+	if pulls != 0 || digestReads != 0 {
+		t.Errorf("a recorded rebuild must not re-pin, got %d pulls and %d digest reads", pulls, digestReads)
+	}
+}
+
+func TestStart_PersistentMissingContainerRebuildPinsDigest(t *testing.T) {
+	// SBX-FR-051, the rebuild-without-a-record path: the volume
+	// survives a manual `podman rm`, so the container is
+	// rebuilt — and because a rebuild is a create, it is created
+	// from the digest-pinned tag, never from the bare tag.
+	var pulls, digestReads []string
+	var runImage string
+	opts := testOpts()
+	opts.Detach = true
+	opts.Platform = &PlatformConfig{OS: "linux", Arch: "amd64", UIDMapSupported: true}
+	opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+		switch {
+		case name == "opencode" && len(args) > 0 && args[0] == "--version":
+			return []byte("opencode 2.0.1\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "volume":
+			return []byte("{}"), nil // volume exists
+		case name == "podman" && len(args) > 0 && args[0] == "inspect":
+			// Container probe: the container is gone.
+			return nil, fmt.Errorf("no such container")
+		case name == "podman" && len(args) > 4 && args[0] == "image" && args[1] == "inspect":
+			digestReads = append(digestReads, args[4])
+			return []byte(testImageDigest + "\n"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "pull":
+			pulls = append(pulls, args[len(args)-1])
+			return []byte("pulled"), nil
+		case name == "podman" && len(args) > 0 && args[0] == "run":
+			runImage = args[len(args)-1]
+			return []byte("container-id"), nil
+		}
+		t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+		return nil, nil
+	}
+
+	b := &PodmanBackend{}
+	if err := b.Start(opts); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pulls) != 1 || pulls[0] != DefaultImageV2 {
+		t.Errorf("expected one pull of %s, got %v", DefaultImageV2, pulls)
+	}
+	if runImage != testImageDigestRef {
+		t.Errorf("rebuild image = %q, want digest-pinned %q (never the tag)", runImage, testImageDigestRef)
+	}
+	stderr := opts.Stderr.(*bytes.Buffer).String()
+	if !strings.Contains(stderr, "Sandbox image: "+DefaultImageV2) {
+		t.Errorf("expected tag and digest report on stderr, got: %s", stderr)
+	}
+}
+
+func TestParseOpencodeMajor_SpecAndBareForms(t *testing.T) {
+	// SBX-FR-045: the parser accepts the spec's documented
+	// `opencode <semver>` shape, the bare `<semver>` the shipped
+	// v1 binary prints (verified: opencode 1.19.0 prints
+	// "1.19.0"), and the v-prefixed `opencode v<semver>` the
+	// real v2 binary prints (verified: @opencode/cli 2.6.6 and
+	// 2.7.0 print "opencode v2.6.6" / "opencode v2.7.0"), and
+	// still rejects everything that does not carry a parseable
+	// major. The full unparseable-output matrix lives in
+	// TestParseOpencodeMajor_InvalidInputFailsClearly below;
+	// this pins the accepted-forms contract the digest-pinning
+	// chain depends on.
+	tests := []struct {
+		name string
+		in   string
+		want int
+		ok   bool
+	}{
+		{name: "spec v1 form", in: "opencode 1.8.3\n", want: 1, ok: true},
+		{name: "spec v2 form", in: "opencode 2.0.1\n", want: 2, ok: true},
+		{name: "bare v1 form (shipped binary)", in: "1.19.0\n", want: 1, ok: true},
+		{name: "bare v2 form", in: "2.0.1", want: 2, ok: true},
+		{name: "real v2 form (@opencode/cli 2.6.6)", in: "opencode v2.6.6\n", want: 2, ok: true},
+		{name: "real v2 form (@opencode/cli 2.7.0)", in: "opencode v2.7.0", want: 2, ok: true},
+		{name: "bare v-prefixed form", in: "v1.19.0", want: 1, ok: true},
+		{name: "no major digits", in: "opencode x.y.z", ok: false},
+		{name: "trailing junk", in: "opencode 1.8.3 extra", ok: false},
+		{name: "prerelease suffix", in: "1.19.0-rc1", ok: false},
+		{name: "empty", in: "  \n", ok: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseOpencodeMajor(tt.in)
+			if tt.ok {
+				if err != nil {
+					t.Fatalf("ParseOpencodeMajor(%q) error: %v", tt.in, err)
+				}
+				if got != tt.want {
+					t.Errorf("ParseOpencodeMajor(%q) = %d, want %d", tt.in, got, tt.want)
+				}
+				return
+			}
+			if err == nil {
+				t.Errorf("ParseOpencodeMajor(%q) = %d, want an error", tt.in, got)
+			}
+		})
+	}
+}
+
+// ============================================================
+// Host major parse and image resolution tests (SBX-FR-045,
+// tasks 6.1 and 6.2)
+//
+// TestParseOpencodeMajor_SpecAndBareForms above pins the
+// accepted v1/v2 forms; this section completes the task 6.1
+// matrix: the unparseable-output error paths (empty output,
+// missing major, trailing junk, non-UTF-8 bytes, and the
+// 200-character quote truncation) and resolveSandboxImage's
+// fail-clearly paths — unparseable output (garbage, empty, or
+// over the 4 KiB read cap) and unmapped majors (e.g., 3).
+// None of these may fall back to a default image: a guessed
+// image would bypass the mismatch guard, which cannot run
+// without a host major (design.md D1). The success paths
+// (v1/v2 mapping, explicit --image wins, missing-binary
+// fallback) are pinned by the task 6.2 tests below.
+// ============================================================
+
+func TestParseOpencodeMajor_InvalidInputFailsClearly(t *testing.T) {
+	// SBX-FR-045 scenario "Unparseable version output fails
+	// clearly" at the parser seam: every shape without a
+	// parseable major is rejected with an error that says what
+	// came in — empty output and non-UTF-8 bytes say so in
+	// words, and everything else quotes the raw output. Raw
+	// unvalidated bytes never reach the message, mirroring the
+	// SBX-FR-047 server-side strictness.
+	tests := []struct {
+		name    string
+		in      string
+		wantErr string
+	}{
+		{name: "empty output", in: "", wantErr: "invalid opencode version output: empty"},
+		{name: "whitespace-only output", in: " \n\t ", wantErr: "invalid opencode version output: empty"},
+		{name: "missing major", in: "opencode x.y.z", wantErr: `invalid opencode version output: "opencode x.y.z"`},
+		{name: "prefix without a version", in: "opencode", wantErr: `invalid opencode version output: "opencode"`},
+		{name: "trailing junk", in: "opencode 1.8.3 extra", wantErr: `invalid opencode version output: "opencode 1.8.3 extra"`},
+		{
+			name:    "trailing shell metacharacters",
+			in:      "opencode 1.8.3; rm -rf /",
+			wantErr: `invalid opencode version output: "opencode 1.8.3; rm -rf /"`,
+		},
+		{name: "two-component version", in: "opencode 1.8", wantErr: `invalid opencode version output: "opencode 1.8"`},
+		{
+			name:    "non-UTF-8 bytes",
+			in:      "opencode \xff1.8.3",
+			wantErr: "invalid opencode version output: contains invalid UTF-8",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseOpencodeMajor(tt.in)
+			if err == nil {
+				t.Fatalf("ParseOpencodeMajor(%q) = %d, want an error", tt.in, got)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("ParseOpencodeMajor(%q) error = %q, want it to contain %q", tt.in, err.Error(), tt.wantErr)
+			}
+			if got != 0 {
+				t.Errorf("ParseOpencodeMajor(%q) = %d, want the zero major on error", tt.in, got)
+			}
+		})
+	}
+}
+
+func TestParseOpencodeMajor_TruncatesQuotedOutputTo200Chars(t *testing.T) {
+	// SBX-FR-045: the fail-clearly error quotes the raw output
+	// truncated to at most 200 characters, so a hostile or
+	// corrupted multi-kilobyte `opencode --version` stream
+	// cannot flood the error. The quote carries the full
+	// 200-character prefix and nothing past the cap.
+	in := strings.Repeat("a", 200) + strings.Repeat("b", 300)
+	got, err := ParseOpencodeMajor(in)
+	if err == nil {
+		t.Fatalf("ParseOpencodeMajor(500-character junk) = %d, want an error", got)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, strings.Repeat("a", 200)) {
+		t.Errorf("error does not quote the 200-character prefix: %q", msg)
+	}
+	if strings.Contains(msg, "b") {
+		t.Errorf("error quotes past the 200-character cap: %q", msg)
+	}
+}
+
+func TestResolveSandboxImage_UnparseableOutputFailsClearly(t *testing.T) {
+	// SBX-FR-045 scenario "Unparseable version output fails
+	// clearly" at the resolution seam: `opencode --version`
+	// exits successfully but carries no parseable major —
+	// garbage stdout, empty stdout, or a stream over the 4 KiB
+	// read cap, which the requirement treats as unparseable —
+	// so resolution fails quoting the raw output (truncated to
+	// at most 200 characters) and never silently falls back to
+	// a default image.
+	tests := []struct {
+		name      string
+		out       []byte
+		wantIn    string
+		wantNotIn string // "" skips the absence check
+	}{
+		{
+			name:   "garbage stdout is quoted in the error",
+			out:    []byte("this is not a version\n"),
+			wantIn: `invalid opencode version output: "this is not a version"`,
+		},
+		{
+			name:   "empty stdout",
+			out:    []byte(""),
+			wantIn: "invalid opencode version output: empty",
+		},
+		{
+			name:      "quoted output is truncated to 200 characters",
+			out:       []byte(strings.Repeat("a", 200) + strings.Repeat("b", 300)),
+			wantIn:    strings.Repeat("a", 200),
+			wantNotIn: "b",
+		},
+		{
+			name:      "stdout over the 4 KiB read cap",
+			out:       bytes.Repeat([]byte("x"), opencodeOutputCap+1),
+			wantIn:    fmt.Sprintf("exceeds %d bytes", opencodeOutputCap),
+			wantNotIn: strings.Repeat("x", 201),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+					return tt.out, nil
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			img, err := resolveSandboxImage(opts)
+			if err == nil {
+				t.Fatalf("resolveSandboxImage() = %q, want an unparseable-output error", img)
+			}
+			if !strings.Contains(err.Error(), tt.wantIn) {
+				t.Errorf("resolveSandboxImage() error = %q, want it to contain %q", err.Error(), tt.wantIn)
+			}
+			if tt.wantNotIn != "" && strings.Contains(err.Error(), tt.wantNotIn) {
+				t.Errorf("resolveSandboxImage() error = %q must not contain %q (the 200-character truncation)", err.Error(), tt.wantNotIn)
+			}
+			if img != "" {
+				t.Errorf("resolveSandboxImage() = %q on error, want no silent fallback to a default image", img)
+			}
+		})
+	}
+}
+
+func TestResolveSandboxImage_UnmappedMajorFailsClearly(t *testing.T) {
+	// SBX-FR-045 scenario "Major with no mapped tag fails
+	// clearly": a parseable major without a mapped tag (e.g.,
+	// 3) fails resolution naming the major. Guessing an image
+	// would bypass the mismatch guard, which cannot verify a
+	// pair without a mapped host major (design.md D1).
+	tests := []struct {
+		name    string
+		version string
+		wantIn  string
+	}{
+		{name: "major 3", version: "opencode 3.0.0\n", wantIn: "opencode major 3 has no mapped sandbox image"},
+		{name: "major 0", version: "opencode 0.0.1\n", wantIn: "opencode major 0 has no mapped sandbox image"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+					return []byte(tt.version), nil
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			img, err := resolveSandboxImage(opts)
+			if err == nil {
+				t.Fatalf("resolveSandboxImage() = %q, want an unmapped-major error", img)
+			}
+			if !strings.Contains(err.Error(), tt.wantIn) {
+				t.Errorf("resolveSandboxImage() error = %q, want it to name the major via %q", err.Error(), tt.wantIn)
+			}
+			if img != "" {
+				t.Errorf("resolveSandboxImage() = %q on error, want no image", img)
+			}
+		})
+	}
+}
+
+func TestResolveSandboxImage_MapsHostMajorToTag(t *testing.T) {
+	// SBX-FR-045 scenarios "v1 host selects :v1 image" and
+	// "v2 host selects :v2 image": with no explicit image
+	// configured, `opencode 1.8.3` resolves to the :v1 image and
+	// `opencode 2.0.1` to :v2. The expected values are the
+	// requirement's literal strings, so the major-to-tag mapping
+	// stays machine-checked against the spec, not against the
+	// constants it names. The bare `<semver>` rows cover the
+	// form the shipped v1 binary prints (verified: opencode
+	// 1.19.0 prints "1.19.0"), pinned at the parser seam by
+	// TestParseOpencodeMajor_SpecAndBareForms.
+	tests := []struct {
+		name string
+		out  string
+		want string
+	}{
+		{name: "v1 host selects :v1", out: "opencode 1.8.3\n", want: "quay.io/unbound-force/opencode-dev:v1"},
+		{name: "v2 host selects :v2", out: "opencode 2.0.1\n", want: "quay.io/unbound-force/opencode-dev:v2"},
+		{name: "bare v1 form selects :v1", out: "1.19.0\n", want: "quay.io/unbound-force/opencode-dev:v1"},
+		{name: "bare v2 form selects :v2", out: "2.0.1\n", want: "quay.io/unbound-force/opencode-dev:v2"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+					return []byte(tt.out), nil
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			img, err := resolveSandboxImage(opts)
+			if err != nil {
+				t.Fatalf("resolveSandboxImage() error: %v", err)
+			}
+			if img != tt.want {
+				t.Errorf("resolveSandboxImage() = %q, want %q", img, tt.want)
+			}
+		})
+	}
+}
+
+func TestResolveSandboxImage_ExplicitImageWins(t *testing.T) {
+	// SBX-FR-045 scenario "Explicit --image flag wins": an
+	// Options.Image pre-set by the command layer (where the
+	// --image flag, UF_SANDBOX_IMAGE, and config sandbox.image
+	// all land) is returned unchanged regardless of the host's
+	// opencode major, and resolution never runs
+	// `opencode --version` — resolveSandboxImage's documented
+	// short-circuit. Without it a host with a broken opencode
+	// binary would fail image resolution even though the user
+	// named the image outright. The stub would answer the probe
+	// with each row's version; the probe-count assertion pins
+	// that it is never consulted.
+	const explicit = "my-registry/custom:tag"
+	tests := []struct {
+		name    string
+		version string
+	}{
+		{name: "explicit image wins over a v2 host", version: "opencode 2.0.1\n"},
+		{name: "explicit image wins over a v1 host", version: "opencode 1.8.3\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.Image = explicit
+			versionProbes := 0
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+					versionProbes++
+					return []byte(tt.version), nil
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			img, err := resolveSandboxImage(opts)
+			if err != nil {
+				t.Fatalf("resolveSandboxImage() error: %v", err)
+			}
+			if img != explicit {
+				t.Errorf("resolveSandboxImage() = %q, want the explicit image %q", img, explicit)
+			}
+			if versionProbes != 0 {
+				t.Errorf("resolveSandboxImage() ran `opencode --version` %d time(s); an explicit image must short-circuit the version probe", versionProbes)
+			}
+		})
+	}
+}
+
+func TestResolveSandboxImage_MissingBinaryFallsBack(t *testing.T) {
+	// SBX-FR-045 scenario "Host opencode not installed": when
+	// `opencode --version` fails because the binary is absent,
+	// resolution falls back to DefaultImage and does not fail —
+	// the missing-binary error fires separately at attach/start
+	// time, so a host without opencode still resolves a usable
+	// image (graceful degrade per Constitution Principle II).
+	// The fallback is narrow by design: only a missing binary
+	// degrades, and any other execution failure (e.g., a
+	// timeout, which SBX-FR-045 treats as unparseable) fails
+	// clearly instead of guessing a tag.
+	tests := []struct {
+		name        string
+		err         error
+		wantErrText string // "" expects the DefaultImage fallback
+	}{
+		{name: "exec.ErrNotFound sentinel", err: exec.ErrNotFound},
+		{name: "wrapped not-found error", err: fmt.Errorf("run opencode --version: %w", exec.ErrNotFound)},
+		{
+			name:        "timeout fails clearly",
+			err:         fmt.Errorf("opencode --version timed out after 3s"),
+			wantErrText: "failed to detect opencode version",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := testOpts()
+			opts.ExecCmd = func(name string, args ...string) ([]byte, error) {
+				if name == "opencode" && len(args) == 1 && args[0] == "--version" {
+					return nil, tt.err
+				}
+				t.Fatalf("unexpected ExecCmd call: %s %v", name, args)
+				return nil, nil
+			}
+			img, err := resolveSandboxImage(opts)
+			if tt.wantErrText == "" {
+				if err != nil {
+					t.Fatalf("resolveSandboxImage() error: %v, want the graceful DefaultImage fallback", err)
+				}
+				if img != DefaultImage {
+					t.Errorf("resolveSandboxImage() = %q, want the default fallback %q", img, DefaultImage)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("resolveSandboxImage() = %q, want a fail-clearly error", img)
+			}
+			if !strings.Contains(err.Error(), tt.wantErrText) {
+				t.Errorf("resolveSandboxImage() error = %q, want it to contain %q", err.Error(), tt.wantErrText)
+			}
+			if img != "" {
+				t.Errorf("resolveSandboxImage() = %q on error, want no fallback image", img)
+			}
+		})
+	}
+}
+
+func TestValidateImageRef_ConservativeGrammar(t *testing.T) {
+	// SBX-FR-046: the explicit-image grammar accepts only the
+	// conservative tag and digest shapes and rejects every other
+	// byte — one table row per branch, so the decomposed helpers
+	// (scanImageRefCharset, validateTagImageRef,
+	// validateDigestImageRef) stay fully covered.
+	digest := testImageDigestRef
+	tests := []struct {
+		name    string
+		ref     string
+		wantErr string // "" expects acceptance
+	}{
+		{name: "empty", ref: "", wantErr: "must not be empty"},
+		{
+			name:    "over the length cap",
+			ref:     "r:" + strings.Repeat("a", maxImageRefLen),
+			wantErr: "exceeds the",
+		},
+		{name: "embedded space", ref: "repo /tag:1", wantErr: "whitespace or control character"},
+		{name: "embedded NUL", ref: "repo\x00/tag:1", wantErr: "whitespace or control character"},
+		{name: "shell metacharacter", ref: "repo;rm:1", wantErr: "disallowed character"},
+		{name: "non-ascii byte", ref: "repo/tüp:1", wantErr: "disallowed character"},
+		{name: "consecutive dots", ref: "re..po:1", wantErr: "consecutive dots"},
+		{name: "valid tag", ref: "example.com/team/app:1.0", wantErr: ""},
+		{name: "valid digest", ref: digest, wantErr: ""},
+		{name: "missing separator", ref: "example.com/team/app", wantErr: "missing :tag or @digest separator"},
+		{
+			name:    "two colons in tag form",
+			ref:     "registry.example:8443/repo:1.0",
+			wantErr: "allows exactly one colon-separated tag",
+		},
+		{name: "empty repository before colon", ref: ":1.0", wantErr: "empty repository name"},
+		{name: "empty tag", ref: "example.com/team/app:", wantErr: "empty tag"},
+		{
+			name:    "two digests",
+			ref:     "repo@sha256:" + testImageDigestHex + "@x",
+			wantErr: "allows exactly one @-separated digest",
+		},
+		{
+			name:    "digest without algorithm colon",
+			ref:     "repo@" + testImageDigestHex,
+			wantErr: "expected the <algorithm>:<digest> shape",
+		},
+		{
+			name:    "registry port mixed into digest form",
+			ref:     "registry.example:8443/repo@sha256:" + testImageDigestHex,
+			wantErr: "mixes :tag and @digest separators",
+		},
+		{
+			name:    "two colons after the digest separator",
+			ref:     "repo@sha256:" + testImageDigestHex + ":extra",
+			wantErr: "expected a single <algorithm>:<digest> colon",
+		},
+		{name: "empty repository before at", ref: "@sha256:" + testImageDigestHex, wantErr: "empty repository name"},
+		{name: "empty digest algorithm", ref: "repo@:" + testImageDigestHex, wantErr: "empty digest algorithm"},
+		{name: "empty digest", ref: "repo@sha256:", wantErr: "empty digest"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateImageRef(tt.ref)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("validateImageRef(%q) error: %v", tt.ref, err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatalf("validateImageRef(%q) = nil, want error %q", tt.ref, tt.wantErr)
+			}
+			if !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("validateImageRef(%q) error = %q, want it to contain %q", tt.ref, err.Error(), tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestIsBinaryNotFound_MatchesMissingBinaryErrors(t *testing.T) {
+	// resolveSandboxImage degrades gracefully only for a missing
+	// binary; every other failure fails clearly (SBX-FR-045), so
+	// the classifier must match the phrasings exec and the test
+	// seams produce and reject everything else.
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{name: "nil", err: nil, want: false},
+		{name: "exec.ErrNotFound", err: exec.ErrNotFound, want: true},
+		{
+			name: "wrapped exec.ErrNotFound",
+			err:  fmt.Errorf("run opencode --version: %w", exec.ErrNotFound),
+			want: true,
+		},
+		{name: "not found", err: fmt.Errorf("opencode not found"), want: true},
+		{name: "no such file", err: fmt.Errorf("No such file or directory"), want: true},
+		{name: "not installed", err: fmt.Errorf("opencode is not installed"), want: true},
+		{name: "connection refused", err: fmt.Errorf("dial tcp: connection refused"), want: false},
+		{name: "timeout", err: fmt.Errorf("opencode --version timed out after 3s"), want: false},
+		{name: "unparseable output", err: fmt.Errorf("invalid opencode version output"), want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := isBinaryNotFound(tt.err); got != tt.want {
+				t.Errorf("isBinaryNotFound(%v) = %v, want %v", tt.err, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestValidateExplicitImage_NamesSource(t *testing.T) {
+	// SBX-FR-046: a rejected explicit image must name where it
+	// came from, so the user knows which of the three sources to
+	// fix. Each source label gets one malformed case, plus a
+	// valid case proving acceptance across every source.
+	for _, source := range []string{ImageSourceFlag, ImageSourceEnv, ImageSourceConfig} {
+		t.Run("valid from "+source, func(t *testing.T) {
+			if err := ValidateExplicitImage("example.com/team/app:1.0", source); err != nil {
+				t.Fatalf("ValidateExplicitImage(valid, %q) error: %v", source, err)
+			}
+		})
+		t.Run("malformed from "+source, func(t *testing.T) {
+			err := ValidateExplicitImage("repo;rm -rf:1", source)
+			if err == nil {
+				t.Fatalf("ValidateExplicitImage(malformed, %q) = nil, want an error", source)
+			}
+			if !strings.Contains(err.Error(), "invalid sandbox image from "+source) {
+				t.Errorf("error %q does not name the source %q", err.Error(), source)
+			}
+			if !strings.Contains(err.Error(), "disallowed character") {
+				t.Errorf("error %q does not carry the underlying reason", err.Error())
+			}
+		})
+	}
+}
+
+func TestServerMajorFromHealthEndpoint_FailClosedSources(t *testing.T) {
+	// SBX-FR-047: the health endpoint is a version source only
+	// when it yields an exact <major>.<minor>.<patch> JSON
+	// version; every degraded shape — transport failure, non-2xx,
+	// nil body, non-JSON body, oversized body, malformed or
+	// overflowing versions — yields nothing rather than guessing.
+	// All cases run through the HTTPDo seam; one case leaves it
+	// nil so the default client path (a refused localhost dial)
+	// is exercised too.
+	oversized := `{"version":"1.2.3","pad":"` + strings.Repeat("x", int(opencodeOutputCap)) + `"}`
+	tests := []struct {
+		name    string
+		port    int
+		httpDo  func(req *http.Request) (*http.Response, error)
+		wantMaj int
+		wantOK  bool
+	}{
+		{
+			name: "v2 body",
+			port: 4097,
+			httpDo: func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != "http://localhost:4097/health" {
+					t.Errorf("request URL = %q, want the server health URL", req.URL.String())
+				}
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"2.7.0"}`))}, nil
+			},
+			wantMaj: 2, wantOK: true,
+		},
+		{
+			name: "v1 body",
+			port: 0, // default port
+			httpDo: func(req *http.Request) (*http.Response, error) {
+				if req.URL.String() != "http://localhost:4096/health" {
+					t.Errorf("request URL = %q, want the default health URL", req.URL.String())
+				}
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"1.19.0"}`))}, nil
+			},
+			wantMaj: 1, wantOK: true,
+		},
+		{
+			name: "transport failure",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return nil, fmt.Errorf("dial tcp: connection refused")
+			},
+		},
+		{
+			name: "non-2xx status",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 500,
+					Body: io.NopCloser(strings.NewReader("boom"))}, nil
+			},
+		},
+		{
+			name: "nil body",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200, Body: nil}, nil
+			},
+		},
+		{
+			name: "html body",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader("<html><body>web ui</body></html>"))}, nil
+			},
+		},
+		{
+			name: "missing version field",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"status":"ok"}`))}, nil
+			},
+		},
+		{
+			name: "two-component version",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"1.2"}`))}, nil
+			},
+		},
+		{
+			name: "four-component version",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"1.2.3.4"}`))}, nil
+			},
+		},
+		{
+			name: "non-digit component",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"1a.2.3"}`))}, nil
+			},
+		},
+		{
+			name: "whitespace around version",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":" 1.2.3"}`))}, nil
+			},
+		},
+		{
+			name: "major overflows int",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(`{"version":"99999999999999999999.1.2"}`))}, nil
+			},
+		},
+		{
+			name: "oversized body",
+			port: 4097,
+			httpDo: func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 200,
+					Body: io.NopCloser(strings.NewReader(oversized))}, nil
+			},
+		},
+		{
+			name:   "nil HTTPDo falls back to the default client",
+			port:   1, // nothing listens on 1 — refused dial
+			httpDo: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := Options{ServerPort: tt.port, HTTPDo: tt.httpDo}
+			got, ok := serverMajorFromHealthEndpoint(opts)
+			if ok != tt.wantOK || got != tt.wantMaj {
+				t.Errorf("serverMajorFromHealthEndpoint() = (%d, %v), want (%d, %v)",
+					got, ok, tt.wantMaj, tt.wantOK)
+			}
+		})
 	}
 }

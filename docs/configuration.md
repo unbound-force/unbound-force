@@ -165,7 +165,7 @@ sessions.
 |-------|------|---------|-------------|
 | `runtime` | string | `auto` | Container runtime. |
 | `backend` | string | `auto` | Sandbox backend. |
-| `image` | string | `quay.io/unbound-force/opencode-dev:latest` | Container image to use. |
+| `image` | string | *(unset)* | Container image. Unset by default: auto-selected from the host's opencode major (`:v1`/`:v2`; `:latest` when opencode is missing). |
 | `resources.memory` | string | `8g` | Memory limit for the container. |
 | `resources.cpus` | string | `4` | CPU limit for the container. |
 | `mode` | string | `isolated` | Sandbox isolation mode. |
@@ -197,11 +197,26 @@ Valid values for `ide`: `none`, `vscode`, `openvscode`,
 | `UF_SANDBOX_UIDMAP` | `sandbox.uid_map` (set to `1` or `true`) |
 | `UF_SANDBOX_IDE` | `sandbox.ide` |
 
+**Image precedence and validation:** `uf sandbox` resolves its
+image in this order: the `--image` flag, then `UF_SANDBOX_IMAGE`,
+then `sandbox.image`, then auto-selection from the host's
+opencode major (`:v1` for major 1, `:v2` for major 2; `:latest`
+when opencode is missing). An explicit value is used exactly as
+given and is validated before the container runtime runs: empty
+values, values over 512 characters, whitespace or control
+characters, and references outside the conservative
+`registry/repo:tag` or `registry/repo@digest` shape fail with an
+error naming the offending source. Auto-selected images are
+pulled and the container is created from the pulled digest
+(`<repository>@sha256:<digest>`), never from the movable tag.
+
 ```yaml
 sandbox:
   runtime: podman
   backend: podman
-  image: quay.io/unbound-force/opencode-dev:latest
+  # image is optional; unset, the sandbox auto-selects :v1/:v2
+  # from the host's opencode major:
+  image: quay.io/unbound-force/opencode-dev:v2
   resources:
     memory: 16g
     cpus: "8"

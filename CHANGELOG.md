@@ -1745,6 +1745,35 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- sandbox-opencode-major-matching: `uf sandbox` now matches its
+  container image to the host's opencode major. With no `--image`
+  flag, `UF_SANDBOX_IMAGE` or `sandbox.image`, it runs
+  `opencode --version`, maps major 1 to
+  `quay.io/unbound-force/opencode-dev:v1` and major 2 to `:v2`
+  (`:latest` when opencode is missing), pulls the tag, and
+  creates the container from the pulled digest
+  (`<repository>@sha256:<digest>`) — never from the movable tag —
+  printing both to stderr. Explicit image values are validated
+  (empty, over-length, whitespace, control characters or
+  off-charset values fail naming the source) and used exactly as
+  given. Before the client attaches, the host and container
+  majors are compared (container major from the image labels —
+  `io.unbound-force.opencode-major` authoritative,
+  `org.opencontainers.image.version` the fallback — or the health
+  endpoint); a mismatch, or a major that cannot be read, fails
+  closed with an error naming both versions and the matching
+  tag. The attach call follows the major: v1
+  `opencode attach <url>`, v2 `opencode --server <url>`. Attaching
+  to a v2 sandbox currently requires exporting `OPENCODE_PASSWORD`
+  first: the v2 server generates a password that `uf sandbox` does
+  not yet pass through. Password plumbing is tracked in #1908. A
+  busy host port 4096 picks the next free port in 4096–4110 and
+  reports it on stderr. `uf doctor` gains a `Sandbox` group
+  whose `sandbox version` check reports the host major and
+  mapped tag; it warns — never fails — when opencode is missing,
+  unparseable or unmapped, and never changes the exit code by
+  itself. (Issue #1180, docs #1909; Spec:
+  openspec/changes/sandbox-opencode-major-matching)
 - council-before-merge: the Review council rule in `AGENTS.md` now
   asks for a council approval before a PR merges, not before it
   opens. Code changes after an approval need a new one, and an

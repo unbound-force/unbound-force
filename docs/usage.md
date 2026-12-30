@@ -399,6 +399,18 @@ directly in Podman -- no Kubernetes required. The
 gateway proxy auto-starts when a cloud LLM provider
 is detected, injecting credentials into the workspace.
 
+The sandbox image is selected automatically: `uf sandbox`
+reads the host's `opencode --version` and maps the major
+to the matching image tag (`:v1` or `:v2`), so both majors
+start and pass their health check during the v1→v2
+transition with no extra flags. Attaching to a v2 sandbox
+currently requires exporting `OPENCODE_PASSWORD` first:
+the v2 server generates a password that `uf sandbox` does
+not yet pass through (tracked in #1908). The v1 flow needs
+no flags. A host/container mismatch fails early with an
+error naming both versions, and `uf doctor` reports the
+mapping under its `Sandbox` group.
+
 ## When to Use What
 
 | Situation | Workflow | Start with |
