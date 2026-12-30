@@ -565,7 +565,18 @@ describe("main", () => {
 })
 
 describe("the four real plugins", () => {
-  for (const id of ["invoke-agent", "review-dispatch", "uf-workflow", "uf-finale"]) {
+  // Upstream d81bbd94 ported invoke-agent to the dual-entry shape the
+  // plugin-dual-entry contract mandates (PR #1702): Plugin.define
+  // wrapped, v1 registry kept, transform registrations in setup. The
+  // other three plugins remain v1-only until ported the same way.
+  it("invoke-agent is dual-entry with a non-empty declared registry", () => {
+    const source = readFileSync(join(REPO, ".opencode/plugins", "invoke-agent", "index.ts"), "utf8")
+    expect(parseDualEntryId(source)).toBe("invoke-agent")
+    expect(parseRegistry(source).length).toBeGreaterThan(0)
+    expect(hasTransform(source)).toBe(true)
+  })
+
+  for (const id of ["review-dispatch", "uf-workflow", "uf-finale"]) {
     it(`${id} is v1-only with a non-empty declared registry`, () => {
       const source = readFileSync(join(REPO, ".opencode/plugins", id, "index.ts"), "utf8")
       expect(parseDualEntryId(source)).toBeNull()
