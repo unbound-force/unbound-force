@@ -6,6 +6,44 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- opencode-v2-uf-finale-port: the `uf-finale` plugin exports a dual
+  v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
+  same source loads under OpenCode v1 and OpenCode v2 (#1851, Phase 1
+  second port after invoke-agent's proof-of-pattern #1702). All nine
+  tools (`uf_finale_startup`, `uf_finale_stage`,
+  `uf_finale_commit_context`, `uf_finale_base_state`,
+  `uf_finale_push_state`, `uf_finale_pr_context`,
+  `uf_finale_create_pr`, `uf_finale_ci_poll` and
+  `uf_finale_return_to_main`) register on both majors from one zod
+  schema and one core per tool: the v1 adapter keeps
+  `tool({args, execute})` returning `{output}`, and the v2 path
+  registers through `ctx.tool.transform` with a JSON Schema input
+  derived via `z.toJSONSchema`, returning `{content}`; the JSON
+  envelope inside is unchanged, and `setup()` captures
+  `location.directory` once because ToolContext no longer carries it
+  on v2. Bun availability is probed, not assumed (spec 039 FR-013
+  re-check): `scripts/opencode-v2-bun-probe.sh` ran against the pinned
+  `@opencode/cli@2.6.6` (2026-12-30) and its in-runtime probe reported
+  `typeof Bun` = "object" (Bun 1.4.4) and `Bun.spawn(["echo","ok"])`
+  -> "ok" with exit 0 — PASS, so the direct call stays (the file's
+  only `Bun.spawn` site; the #798 R6 count of 2 included a doc
+  mention); a `node:child_process` fallback is built only if a
+  re-probe on a future pin fails. Package pins are unchanged —
+  `@opencode/plugin` 2.6.6, `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6
+  and `effect` 4.1.0 were already exact-pinned by the invoke-agent
+  port. The scaffold mirror
+  (`internal/scaffold/assets/opencode/plugins/uf-finale/index.ts`) is
+  overwritten byte-identical in the same commit, so `uf init` emission
+  stays in sync, and the v2 plugin load check now classifies
+  `uf-finale` as dual-entry (`review-dispatch` and `uf-workflow`
+  remain v1-only until ported). v2-path seam tests
+  (`.opencode/test/uf-finale-v2.test.ts`, design D6) drive each tool
+  through a fake v2 Context and verify the three DE-007 seams —
+  registration surface with v1-zod vs v2-JSON-Schema input parity,
+  the documented `{content}` output shape, and ok/error round-trips
+  through both majors — with faked subprocesses and no real binary;
+  all v1 tests pass unchanged. (Spec:
+  openspec/changes/phase-1-port-uf-finale-to-run-on-opencod, #1851)
 - phase-1-ci-v2-leg-plugin-suite-and-load: Local CI now runs an
   OpenCode v2 leg beside the v1 plugin-suite leg, so a plugin
   regression on either major fails `CI OK`. The new
