@@ -68,7 +68,7 @@ conditional file selection.
   at this change's landing)
 - **WHEN** the plugin is loaded via
   `Plugin.define`+`setup`
-- **THEN** all 20 tools MUST be registered with
+- **THEN** all 26 tools MUST be registered with
   their v2 descriptors and no `server()` call MUST
   be required
 
@@ -83,7 +83,7 @@ conditional file selection.
 
 **ID: UF-FR-014**
 
-Each of the 20 tools MUST share one zod 4 schema
+Each of the 26 tools MUST share one zod 4 schema
 (with `describe()`) and one core function that
 returns the discriminated `ToolResult` envelope
 (`status: "ok" | "error"`). The v1 adapter MUST be
@@ -117,7 +117,7 @@ identical on both majors.
 
 - **GIVEN** the ported plugin on either major
 - **WHEN** the tool list is enumerated
-- **THEN** 20 tools MUST be present with unchanged
+- **THEN** 26 tools MUST be present with unchanged
   ids
 
 ### Requirement: Runtime-Agnostic Lib Refactor For Review-Dispatch Surface
@@ -401,7 +401,7 @@ reporting intact (manual validation is enough here per
 - **GIVEN** the ported plugin in the repo
 - **WHEN** the CI v2 load probe runs
 - **THEN** the probe MUST report `review-dispatch` as
-  PORTED and list all 20 tool names
+  PORTED and list all 26 tool names
 
 #### Scenario: Coverage floor still holds
 

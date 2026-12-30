@@ -12,7 +12,7 @@ uf-workflow (issue #1852) — all tracked under epic
 stays v1-shaped per spec 039 D1 — but `uf setup`
 installs the latest opencode unpinned and any
 machine that runs it already receives v2. Without a
-port, `review-dispatch`'s 20 tool registrations (and
+port, `review-dispatch`'s 26 tool registrations (and
 its dispatch council that underpins every PR review)
 are absent on v2: `/uf.review-council`,
 `/uf.review-pr`, `/uf.triage-issue`, and
@@ -80,7 +80,7 @@ and a PR touching the council's plugins or
   v1 (>= 1.18.29, satisfied by pinned 1.19.0) reads
   `server()`; v2 reads `define` + `setup`. Tool
   cores become shared callables; only thin adapters
-  differ. All 20 tool ids, descriptions, and envelope
+  differ. All 26 tool ids, descriptions, and envelope
   shapes are preserved on both majors.
 - Satisfy spec 039 FR-009's PR split, each PR leaving
   v1 working: (a) runtime-agnostic `.opencode/lib`
