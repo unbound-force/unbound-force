@@ -254,7 +254,9 @@ func TestMakefile_CRAPGateMatchesCI(t *testing.T) {
 	}
 }
 
-var needsExpr = regexp.MustCompile(`^\$\{\{ needs\.([a-z-]+)\.result \}\}$`)
+// Job ids in needs may carry digits (plugin-tests-v2); the lookup
+// below still fails closed when ci-ok reads a job it does not need.
+var needsExpr = regexp.MustCompile(`^\$\{\{ needs\.([a-z0-9-]+)\.result \}\}$`)
 
 // TestCIWorkflow_CIOKVerdicts runs CI OK's script against job results:
 // on a code PR the gate and its base coverage must succeed; on a push
@@ -310,6 +312,8 @@ func TestCIWorkflow_CIOKVerdicts(t *testing.T) {
 		{"code PR, base coverage failed first", "pull_request", "true", with(all("success"), "base-coverage", "failure", "crap-gate", "failure"), false},
 		{"code PR, base coverage failed, gate skipped", "pull_request", "true", with(all("success"), "base-coverage", "failure", "crap-gate", "skipped"), false},
 		{"code PR, PR coverage failed, gate skipped", "pull_request", "true", with(all("success"), "build-and-test", "failure", "crap-gate", "skipped"), false},
+		{"code PR, v2 plugin suite fails", "pull_request", "true", with(all("success"), "plugin-tests-v2", "failure"), false},
+		{"code PR, v2 plugin suite skipped", "pull_request", "true", with(all("success"), "plugin-tests-v2", "skipped"), false},
 		{"chore PR, all skipped", "pull_request", "false", all("skipped"), true},
 		{"chore PR, gate ran", "pull_request", "false", with(all("skipped"), "crap-gate", "success"), false},
 		{"push, gate skipped", "push", "true", pushResults, true},

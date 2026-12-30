@@ -6,6 +6,22 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- phase-1-ci-v2-leg-plugin-suite-and-load: Local CI now runs an
+  OpenCode v2 leg beside the v1 plugin-suite leg, so a plugin
+  regression on either major fails `CI OK`. The new
+  `plugin-tests-v2` job in `ci_local.yml` installs the exact pinned
+  `@opencode/cli@2.6.6` under a job-scoped prefix with dedicated XDG
+  directories (never on PATH as `opencode`), runs the same
+  `make plugin-test` suite as the v1 leg, then loads every
+  `opencode.json`-registered plugin through the v2 binary with no
+  model calls (`.opencode/lib/plugin-load-check.ts`). A ported
+  plugin must register its full declared tool list; plugins still
+  on v1 are named — a `PORTED`/`UNPORTED` table plus `pending:
+  <id> — expected` lines — rather than failing or being skipped
+  silently. Both legs sit in `CI OK`'s `needs:` behind the same
+  job-level `if:` scope gating; no existing job, threshold, or pin
+  changed. (Spec:
+  openspec/changes/phase-1-ci-v2-leg-plugin-suite-and-load, #800)
 - review-action-v2-isolation: council-review-action can now run
   on OpenCode v2 (issue #1707, FR-022). The `opencode-version`
   input installs the requested major exactly (2.x →
