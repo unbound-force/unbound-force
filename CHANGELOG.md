@@ -6,6 +6,45 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- opencode-v2-uf-workflow-port: the `uf-workflow` plugin exports a dual
+  v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
+  same source loads under OpenCode v1 and OpenCode v2 (#1852, Phase 1
+  third port after invoke-agent's proof-of-pattern #1702 and uf-finale
+  #1851). All 42 tools (checkpoint/progress state, git operations, PR
+  checkout, review-thread handling, feedback triage, and the unleash
+  delegate/branch-gate machinery) register on both majors from one
+  shared registry built data-driven — one zod 4 schema and one core
+  per tool: the v1 `server()` keeps the `{ tool: { ... } }` registry
+  map returning `{output}`, and the v2 path registers all 42 through
+  one `ctx.tool.transform` call with a JSON Schema input derived via
+  `z.toJSONSchema`, returning `{content}`; the JSON envelope inside is
+  unchanged, every v2 description equals its v1 descriptor's, and
+  `setup()` captures `location.directory` once because ToolContext no
+  longer carries it on v2. Checkpoint files under `.uf/progress/` keep
+  their format and path layout, so a workflow started on one major
+  resumes on the other. `/uf.unleash`'s todos dependency is surfaced,
+  not assumed: `setup()` probes the host's registered tool list
+  (fail-open) and, when the todo tool is absent (v2 hides it behind
+  `experimental.todo`), threads a diagnostic naming the missing tool
+  and the config fix into the two todo-tracking tools' envelopes
+  (`uf_delegate_command`, `uf_unleash_detect_resume`). No Bun probe was
+  needed — the plugin has no direct subprocess spawns (0 `Bun.spawn`
+  sites; git and gh run through the injected `GitExec`/`GhRunner`
+  seams). Package pins are unchanged — `@opencode/plugin` 2.6.6,
+  `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6 and `effect` 4.1.0 were
+  already exact-pinned by the earlier ports. The scaffold mirrors (the
+  plugin plus `.opencode/lib/agent-executor.ts` and
+  `agent-executor-v2.ts`) are overwritten byte-identical in the same
+  commit, so `uf init` emission stays in sync, and the v2 plugin load
+  check now classifies `uf-workflow` as dual-entry, asserting its
+  42-tool registration (`review-dispatch` remains v1-only until
+  ported). v2-path seam tests (`.opencode/test/uf-workflow-v2.test.ts`)
+  drive the tools through a fake v2 Context with a shared per-test
+  subprocess router (`.opencode/test/helpers/subprocess-router.ts`)
+  faking git and gh — registration parity, input-schema parity, the
+  documented `{content}` output shape, and ok/error round-trips
+  through both majors; all v1 tests pass unchanged. (Spec:
+  openspec/changes/port-uf-workflow-v1-v2, #1852)
 - uf-finale-gh-argv: `uf-finale`'s four `gh` subprocess call sites
   (`uf_finale_pr_context`'s pr-view and repo-view, `uf_finale_create_pr`,
   `uf_finale_ci_poll`'s merge pre-check) now execute through
