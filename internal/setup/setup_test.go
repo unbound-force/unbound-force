@@ -228,6 +228,7 @@ func TestSetupRun_AllPresent(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -1360,6 +1361,7 @@ func TestSetupRun_DeweyAlreadyInstalled(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -1460,6 +1462,7 @@ func TestSetupRun_OllamaInstall(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -1524,6 +1527,7 @@ func TestSetupRun_NoOllamaTip(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -1563,6 +1567,7 @@ func TestSetupRun_OllamaNoHomebrew(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -1703,6 +1708,7 @@ func TestInstallOllama_LinuxFormula(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	if err := Run(opts); err != nil {
@@ -1756,6 +1762,7 @@ func TestInstallOllama_DarwinCask(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	if err := Run(opts); err != nil {
@@ -2281,6 +2288,7 @@ func TestSetupRun_GHMissing_BrewInstall(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)
@@ -2378,6 +2386,7 @@ func TestSetupRun_OpenSpecMissing_Install(t *testing.T) {
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 		WriteFile:    os.WriteFile,
+		RuntimeProbe: (&probeStub{result: v2Result()}).probe,
 	}
 
 	err := Run(opts)

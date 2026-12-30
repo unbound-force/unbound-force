@@ -143,6 +143,7 @@ unbound-force/
 │   ├── gate/                         # Constitution compliance gate checks
 │   ├── gateway/                      # LLM reverse proxy (Vertex/Bedrock/Anthropic)
 │   ├── homebrew/                     # Homebrew Cask release-publishing helpers
+│   ├── runtimeversion/               # Shared opencode runtime version probe (SC-FR-025)
 │   ├── sandbox/                      # Containerized sessions (Podman/DevPod)
 │   ├── scaffold/                     # Core scaffold engine (embed.FS); shipped/ holds generated files
 │   ├── schemas/                      # JSON Schema generation/validation
@@ -199,9 +200,11 @@ imported externally.
   as user-owned initial deployment templates, and the embedded
   `opencode/package.json` mirror deliberately diverges from
   canonical by its `devDependencies` block (D2a: `uf init`
-  preserves a target's existing devDependencies) — restoring byte
-  parity by copying the canonical manifest over the mirror would
-  regress the npm 10.9.9 crash avoidance
+  preserves a target's existing devDependencies) and by its
+  mirror-only `@opencode/plugin` pin (SC-FR-026: committed config
+  stays v1-shaped until cutover) — restoring byte parity by
+  copying the canonical manifest over the mirror would regress the
+  npm 10.9.9 crash avoidance and drop the v2 pin
 - **Customization rules**: `customizationRules` in
   `internal/scaffold/customization.go` restates what `/uf.init` adds
   to the Speckit and OpenSpec files. Change both together; a test

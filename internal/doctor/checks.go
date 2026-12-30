@@ -17,6 +17,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
 	"github.com/unbound-force/unbound-force/internal/schemas"
 )
@@ -164,6 +165,18 @@ func checkCoreTools(opts *Options, env DetectedEnvironment) CheckGroup {
 			group.Results[len(group.Results)-1] = result
 		}
 
+		// OpenCode post-check: when opencode is found, report the
+		// installed major version line (v1 vs v2) and exact version
+		// through the shared runtimeversion helper (SC-FR-030, design
+		// D5). Doctor MUST NOT grow a second version detector: the
+		// probe populates the named JSON fields on the opencode check
+		// and the message the text output renders.
+		if spec.name == "opencode" && result.Severity == Pass && result.Message != "not found" {
+			result = checkOpenCodeMajor(opts, result)
+			// Replace the last result with the enriched one.
+			group.Results[len(group.Results)-1] = result
+		}
+
 		// Podman post-check: when podman passes presence +
 		// version, verify runtime health via `podman info`.
 		// Platform-aware: macOS checks machine existence first.
@@ -202,6 +215,46 @@ func checkOllamaModel(opts *Options, base CheckResult) CheckResult {
 	// Model not pulled.
 	base.InstallHint = "ollama pull " + model
 	base.Message = base.Message + " (model not pulled)"
+	return base
+}
+
+// checkOpenCodeMajor enriches the opencode presence result with the
+// installed major version line and exact version per SC-FR-030: the check's
+// JSON payload carries them as the named fields installed_major and
+// installed_version, and its message states them so the text output reads
+// "installed — v2 (2.6.6)". The major comes from the shared runtimeversion
+// helper through the RuntimeProbe seam — the single version decision point
+// (SC-FR-025, design D1) — so doctor never runs its own version probe. The
+// operator-configured probe bound is parsed fail-closed: an invalid value
+// fails this check fast, naming the received value and the accepted bounds,
+// before any probe runs; an unverifiable major is a warning that names the
+// probe error, never a guessed default.
+func checkOpenCodeMajor(opts *Options, base CheckResult) CheckResult {
+	timeout, err := runtimeversion.ParseTimeout(opts.ProbeTimeoutSeconds)
+	if err != nil {
+		return CheckResult{
+			Name:     base.Name,
+			Severity: Fail,
+			Message:  err.Error(),
+			Detail:   base.Detail,
+		}
+	}
+	probe := opts.RuntimeProbe
+	if probe == nil {
+		probe = defaultRuntimeProbe
+	}
+	probed, err := probe(opts.LookPath, timeout)
+	if err != nil {
+		return CheckResult{
+			Name:     base.Name,
+			Severity: Warn,
+			Message:  base.Message + " — major could not be verified: " + err.Error(),
+			Detail:   base.Detail,
+		}
+	}
+	base.InstalledMajor = strconv.FormatUint(uint64(probed.Major), 10)
+	base.InstalledVersion = probed.Version.String()
+	base.Message = base.Message + " — " + probed.Major.String() + " (" + probed.Version.String() + ")"
 	return base
 }
 
@@ -2374,12 +2427,14 @@ const reviewPluginRuntimeRemediation = "install Node.js 22 and npm 11 (or run th
 const reviewPluginInstallRemediation = "run npm install --ignore-scripts --omit=dev --no-package-lock in .opencode (through npm 11, e.g. npx -y npm@11.6.2, when npm 10 crashes resolving devDependencies), then rerun uf init"
 
 // reviewPluginPackages lists the direct runtime npm packages declared by the
-// scaffolded review plugin manifest (design D13). The scaffold ships no
-// devDependencies (activation installs with --omit=dev, and generated
-// projects never run the plugin suite), so only runtime packages are
-// expected under node_modules. Order is significant: it
-// is the deterministic iteration order for the manifest-install and
-// dependency presence checks.
+// scaffolded review plugin manifest (design D13): the v1 plugin SDK
+// (@opencode-ai/plugin), the v2 plugin SDK (@opencode/plugin, pinned at 2.6.6
+// by the dual-emission mirror per SC-FR-030 and design D5), and zod. The
+// scaffold ships no devDependencies (activation installs with --omit=dev,
+// and generated projects never run the plugin suite), so only runtime
+// packages are expected under node_modules. Order is significant: it mirrors
+// the embedded manifest's declaration order and is the deterministic
+// iteration order for the manifest-install and dependency presence checks.
 var reviewPluginPackages = []string{
 	"@opencode-ai/plugin",
 	"@opencode/plugin",
@@ -2697,7 +2752,9 @@ func checkReviewPluginDependencies(opts *Options) CheckResult {
 
 // checkReviewPluginRuntime resolves and parses the exact Node.js or npm
 // version, then verifies it falls in the supported range (Node 20-24,
-// npm 10-11) per design D12. Reports the precise detected version. A
+// npm 10-11) per design D12. Parsing delegates to the shared
+// runtimeversion helper (SC-FR-025): doctor MUST NOT keep a second
+// version detector. Reports the precise detected version. A
 // supported npm 10 still warns when the target's manifest declares
 // devDependencies: a lockless install resolves them even under --omit=dev,
 // and the vitest 5 peer graph crashes npm 10.9.9's Arborist (design D2a).
@@ -2724,7 +2781,7 @@ func checkReviewPluginRuntime(opts *Options, name string, allowVPrefix bool) Che
 			InstallHint: reviewPluginRuntimeRemediation,
 		}
 	}
-	parsed, parseErr := parseExactSemver(string(output), allowVPrefix)
+	parsed, parseErr := runtimeversion.Parse(output, allowVPrefix)
 	if parseErr != nil {
 		return CheckResult{
 			Name:        name + " version",
@@ -2904,7 +2961,7 @@ func isRegularFile(path string) bool {
 // reviewPluginRuntimeSupported reports whether the parsed version is in the
 // supported range for the named runtime per design D12: Node 20 through 24,
 // npm 10 through 11 (inclusive).
-func reviewPluginRuntimeSupported(name string, v exactSemver) bool {
+func reviewPluginRuntimeSupported(name string, v runtimeversion.Version) bool {
 	switch name {
 	case "node":
 		return v.Major >= 20 && v.Major <= 24
@@ -2913,82 +2970,6 @@ func reviewPluginRuntimeSupported(name string, v exactSemver) bool {
 	default:
 		return false
 	}
-}
-
-// exactSemver is a parsed major.minor.patch semantic version.
-type exactSemver struct {
-	Major uint32
-	Minor uint32
-	Patch uint32
-}
-
-// String returns the canonical "X.Y.Z" rendering of the version.
-func (v exactSemver) String() string {
-	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
-}
-
-// parseExactSemver parses version command output into an exact semantic
-// version. It mirrors the scaffold activation parser (design D12): one
-// terminal LF or CRLF is permitted, then ASCII space and tab are trimmed at
-// both edges. The remaining value MUST match the anchored ASCII pattern
-//
-//	(v?)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
-//
-// where the optional `v` prefix is accepted only when allowVPrefix is true
-// (Node yes, npm no). Leading-zero components, non-ASCII digits, signs,
-// embedded whitespace, prerelease/build metadata, extra lines, and
-// components above the platform unsigned 32-bit limit are all rejected.
-// Length and overflow are checked before integer conversion.
-func parseExactSemver(output string, allowVPrefix bool) (exactSemver, error) {
-	value := strings.TrimSuffix(output, "\r\n")
-	value = strings.TrimSuffix(value, "\n")
-	value = strings.Trim(value, " \t")
-	if allowVPrefix {
-		value = strings.TrimPrefix(value, "v")
-	}
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return exactSemver{}, fmt.Errorf("version must contain exactly three ASCII decimal components")
-	}
-
-	components := [3]uint32{}
-	for index, part := range parts {
-		component, err := parseSemverComponent(part)
-		if err != nil {
-			return exactSemver{}, fmt.Errorf("version component %d: %w", index+1, err)
-		}
-		components[index] = component
-	}
-	return exactSemver{Major: components[0], Minor: components[1], Patch: components[2]}, nil
-}
-
-// parseSemverComponent parses a single dotted version component as an ASCII
-// decimal uint32. It rejects empty values, leading zeroes, non-ASCII digits,
-// and values that exceed the unsigned 32-bit range. Length is checked before
-// conversion to short-circuit grossly oversized input.
-func parseSemverComponent(value string) (uint32, error) {
-	if value == "" {
-		return 0, fmt.Errorf("component is empty")
-	}
-	if len(value) > 1 && value[0] == '0' {
-		return 0, fmt.Errorf("leading zeroes are not allowed")
-	}
-	if len(value) > 10 {
-		return 0, fmt.Errorf("component exceeds uint32")
-	}
-
-	var parsed uint32
-	for _, character := range []byte(value) {
-		if character < '0' || character > '9' {
-			return 0, fmt.Errorf("component must contain ASCII digits only")
-		}
-		digit := uint32(character - '0')
-		if parsed > (^uint32(0)-digit)/10 {
-			return 0, fmt.Errorf("component exceeds uint32")
-		}
-		parsed = parsed*10 + digit
-	}
-	return parsed, nil
 }
 
 // reviewMatrixGroupName is the report group the review matrix check

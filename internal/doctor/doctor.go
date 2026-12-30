@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 )
 
 // Options configures a doctor run. All external dependencies are
@@ -37,6 +39,16 @@ type Options struct {
 	// output. Used for subprocess calls that may hang (e.g., swarm doctor).
 	// Defaults to exec.CommandContext with the given timeout.
 	ExecCmdTimeout func(timeout time.Duration, name string, args ...string) ([]byte, error)
+
+	// RuntimeProbe reports the opencode runtime's major version line
+	// through the shared internal/runtimeversion helper — the single
+	// version decision point (SC-FR-025, design D1). It receives the
+	// doctor's LookPath seam and the parsed probe bound. The default
+	// (defaultRuntimeProbe) delegates to runtimeversion.Probe, so doctor
+	// never grows its own version detector; the opencode check consumes
+	// the result to report the installed major and exact version per
+	// SC-FR-030. Tests stub this field instead of installing a binary.
+	RuntimeProbe func(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error)
 
 	// EvalSymlinks resolves symlinks (like filepath.EvalSymlinks).
 	EvalSymlinks func(string) (string, error)
@@ -69,6 +81,14 @@ type Options struct {
 	// EmbeddingModel is the embedding model name from config.
 	// Used instead of the compiled default when non-empty.
 	EmbeddingModel string
+
+	// ProbeTimeoutSeconds bounds the opencode version probe as a raw
+	// string merged from the shared scaffold config key: empty means the
+	// 5-second default, and a value outside the accepted 1-to-60-second
+	// range fails the opencode check fast through runtimeversion
+	// ParseTimeout, naming the received value and the accepted bounds,
+	// instead of clamping or hanging (SC-FR-025).
+	ProbeTimeoutSeconds string
 
 	// GOOS overrides runtime.GOOS when non-empty. Used for
 	// platform-aware checks (e.g., Podman runtime health) and
@@ -108,6 +128,9 @@ func (o *Options) defaults() {
 	if o.ExecCmdTimeout == nil {
 		o.ExecCmdTimeout = defaultExecCmdTimeout
 	}
+	if o.RuntimeProbe == nil {
+		o.RuntimeProbe = defaultRuntimeProbe
+	}
 	if o.EvalSymlinks == nil {
 		o.EvalSymlinks = filepath.EvalSymlinks
 	}
@@ -133,6 +156,18 @@ func defaultExecCmdTimeout(timeout time.Duration, name string, args ...string) (
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	return exec.CommandContext(ctx, name, args...).CombinedOutput()
+}
+
+// defaultRuntimeProbe is the production RuntimeProbe: it delegates to
+// runtimeversion.Probe, the single version decision point (SC-FR-025,
+// design D1). doctor MUST NOT grow a second version detector; this
+// wrapper only adapts the doctor's LookPath seam and the parsed probe
+// bound to the helper's Options.
+func defaultRuntimeProbe(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+	return runtimeversion.Probe(runtimeversion.Options{
+		LookPath: lookPath,
+		Timeout:  timeout,
+	})
 }
 
 // Run executes all doctor checks and returns a Report.

@@ -17,9 +17,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 	"github.com/unbound-force/unbound-force/internal/schemas"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
@@ -87,12 +89,37 @@ func assertStringMap(t *testing.T, label string, got, want map[string]string) {
 // internal/scaffold/assets/ is byte-identical to the canonical
 // source file at the repo root. This prevents drift between the
 // embedded copies and the files developers actually use.
+// mirrorOnlyRuntimePinKey is the JSON key, quotes included, of the runtime
+// dependency the embedded mirror carries beyond the canonical manifest
+// (SC-FR-026, design D4): the pinned v2 plugin SDK. Committed config in
+// this repository stays v1-shaped until cutover (epic #1854 rule,
+// FR-006), so the pin cannot live in the canonical manifest yet; the key
+// doubles as the presence guard for injectMirrorOnlyRuntimePin.
+const mirrorOnlyRuntimePinKey = `"@opencode/plugin"`
+
+// mirrorOnlyRuntimePinEntry is the exact manifest line
+// injectMirrorOnlyRuntimePin inserts, in the two-space layout with a
+// trailing comma: the pin sorts between "@opencode-ai/plugin" and "zod",
+// so a follower entry always follows it while
+// TestPluginPackageInputs_ExactVersions pins the canonical dependency set.
+const mirrorOnlyRuntimePinEntry = `    "@opencode/plugin": "2.6.6",`
+
 // shippedPluginManifest derives the scaffolded .opencode/package.json from
 // this repository's manifest: the same bytes without the devDependencies
-// block. Generated projects never run the plugin suite, and a lockless
-// install still resolves devDependencies even under --omit=dev, which
-// crashes npm 10.9.9's Arborist on the vitest 5 peer graph.
+// block, plus the mirror-only v2 plugin SDK pin. Generated projects never
+// run the plugin suite, and a lockless install still resolves
+// devDependencies even under --omit=dev, which crashes npm 10.9.9's
+// Arborist on the vitest 5 peer graph (design D2a); the mirror-only pin is
+// the SC-FR-026 divergence on top of it.
 func shippedPluginManifest(source []byte) []byte {
+	return injectMirrorOnlyRuntimePin(stripManifestDevDependencies(source))
+}
+
+// stripManifestDevDependencies removes a manifest's devDependencies block
+// byte-for-byte: the shipped manifest carries runtime pins only (design
+// D2a), so a lockless activation install cannot resolve the vitest 5 peer
+// graph that crashes npm 10.9.9's Arborist.
+func stripManifestDevDependencies(source []byte) []byte {
 	lines := strings.SplitAfter(string(source), "\n")
 	var out strings.Builder
 	skipping := false
@@ -107,6 +134,37 @@ func shippedPluginManifest(source []byte) []byte {
 		default:
 			out.WriteString(line)
 		}
+	}
+	return []byte(out.String())
+}
+
+// injectMirrorOnlyRuntimePin inserts the mirror-only runtime pin
+// (SC-FR-026) into a manifest's dependencies block, in the sorted key
+// order preservePluginRuntimeDependencies renders. A manifest that already
+// declares the pin key — the canonical manifest once cutover moves the
+// pin into it — is returned unchanged, so the exemption collapses back to
+// byte parity and injecting the already-injected output is idempotent.
+func injectMirrorOnlyRuntimePin(manifest []byte) []byte {
+	if bytes.Contains(manifest, []byte(mirrorOnlyRuntimePinKey)) {
+		return manifest
+	}
+	pinLine := mirrorOnlyRuntimePinEntry + "\n"
+	lines := strings.SplitAfter(string(manifest), "\n")
+	var out strings.Builder
+	inDependencies := false
+	inserted := false
+	for _, line := range lines {
+		if !inserted && inDependencies && line > pinLine {
+			out.WriteString(pinLine)
+			inserted = true
+		}
+		switch {
+		case line == "  \"dependencies\": {\n":
+			inDependencies = true
+		case inDependencies && (line == "  },\n" || line == "  }\n"):
+			inDependencies = false
+		}
+		out.WriteString(line)
 	}
 	return []byte(out.String())
 }
@@ -202,12 +260,15 @@ func TestEmbeddedAssets_MatchSource(t *testing.T) {
 		if !bytes.Equal(embedded, expectedEmbedded(relPath, source)) {
 			if relPath == "opencode/package.json" {
 				// The embedded manifest is the canonical manifest
-				// WITHOUT its devDependencies block (D2a: the
-				// lockless scaffold ships runtime pins only). A
-				// plain cp would embed devDependencies and
-				// regress the shipped manifest.
-				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block\n"+
-					"Refresh the embedded copy by copying %s and removing the devDependencies block (the shippedPluginManifest transformation); a plain cp would regress the lockless scaffold",
+				// without its devDependencies block (D2a: the
+				// lockless scaffold ships runtime pins only)
+				// plus the mirror-only v2 plugin SDK pin
+				// (SC-FR-026: committed config stays v1-shaped
+				// until cutover). A plain cp would embed
+				// devDependencies and drop the pin, regressing
+				// both invariants.
+				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block plus the mirror-only @opencode/plugin pin\n"+
+					"Refresh the embedded copy by copying %s and applying the shippedPluginManifest transformation (remove the devDependencies block, add the mirror-only pin); a plain cp would regress the lockless scaffold and lose the v2 pin",
 					relPath, srcRel, srcRel)
 				continue
 			}
@@ -1925,6 +1986,38 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	assertStringMap(t, "node engines", manifest.Engines, expectedEngines)
 }
 
+// TestSCFR026_MirrorCarriesBothPluginPins pins the SC-FR-026 scenario
+// "Embedded manifest carries both plugin pins": the embedded mirror
+// declares the v1 plugin SDK and the pinned v2 SDK alongside zod at exact
+// versions per the Gatekeeping rule, while the canonical manifest stays
+// v1-shaped until cutover (FR-006), so the v2 pin is the mirror's alone.
+// The engines and overrides blocks travel to the mirror intact.
+func TestSCFR026_MirrorCarriesBothPluginPins(t *testing.T) {
+	root := findProjectRoot(t)
+	if root == "" {
+		t.Fatal("project root not found")
+	}
+
+	var mirror, canonical struct {
+		Engines      map[string]string `json:"engines"`
+		Dependencies map[string]string `json:"dependencies"`
+		Overrides    map[string]string `json:"overrides"`
+	}
+	readJSONFile(t, filepath.Join(root, "internal", "scaffold", "assets", "opencode", "package.json"), &mirror)
+	readJSONFile(t, filepath.Join(root, ".opencode", "package.json"), &canonical)
+
+	assertStringMap(t, "mirror runtime dependencies", mirror.Dependencies, map[string]string{
+		"@opencode-ai/plugin": "1.19.0",
+		"@opencode/plugin":    "2.6.6",
+		"zod":                 "4.6.6",
+	})
+	if _, ok := canonical.Dependencies["@opencode/plugin"]; ok {
+		t.Error("canonical runtime dependencies declare @opencode/plugin; during the dual period the pin must be mirror-only (FR-006)")
+	}
+	assertStringMap(t, "mirror node engines", mirror.Engines, canonical.Engines)
+	assertStringMap(t, "mirror security overrides", mirror.Overrides, canonical.Overrides)
+}
+
 func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 	root := findProjectRoot(t)
 	if root == "" {
@@ -2378,11 +2471,42 @@ func TestPluginPackageInputs_MirrorsMatchCanonical(t *testing.T) {
 			t.Fatalf("read scaffold mirror %s: %v", name, err)
 		}
 		if !bytes.Equal(shippedPluginManifest(canonical), mirror) {
-			t.Errorf("scaffold mirror %s differs from canonical input minus devDependencies", name)
+			t.Errorf("scaffold mirror %s differs from canonical input minus devDependencies plus the mirror-only @opencode/plugin pin (SC-FR-026)", name)
 		}
 		if bytes.Contains(mirror, []byte("devDependencies")) {
 			t.Errorf("scaffold mirror %s must not ship devDependencies", name)
 		}
+	}
+}
+
+// TestInjectMirrorOnlyRuntimePin_Cases pins the injection helper's
+// contract: a manifest without the pin gains it in sorted position among
+// its dependencies, and a manifest that already declares the pin key —
+// the canonical manifest once cutover moves the pin into it — is returned
+// unchanged, collapsing the SC-FR-026 exemption back to byte parity.
+func TestInjectMirrorOnlyRuntimePin_Cases(t *testing.T) {
+	withoutPin := `{
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.0",
+    "zod": "4.6.6"
+  },
+  "overrides": {}
+}
+`
+	withPin := `{
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.0",
+    "@opencode/plugin": "2.6.6",
+    "zod": "4.6.6"
+  },
+  "overrides": {}
+}
+`
+	if got := injectMirrorOnlyRuntimePin([]byte(withoutPin)); string(got) != withPin {
+		t.Errorf("pin absent: got:\n%s\nwant:\n%s", got, withPin)
+	}
+	if got := injectMirrorOnlyRuntimePin([]byte(withPin)); string(got) != withPin {
+		t.Errorf("pin declared (cutover shape): got:\n%s\nwant it unchanged:\n%s", got, withPin)
 	}
 }
 
@@ -9499,12 +9623,71 @@ func stubScaffoldLookPath(found map[string]string) func(string) (string, error) 
 	}
 }
 
+// stubRuntimeProbeV1 pins the opencode runtime probe to a v1 result so
+// configureOpencodeJSON and initSubTools tests exercise the v1 emission
+// deterministically, independent of the host's opencode installation
+// (SC-FR-025: the version gate fails closed when the probe cannot
+// determine a supported major, so tests MUST inject a probe result).
+func stubRuntimeProbeV1(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+	return runtimeversion.Result{Major: runtimeversion.MajorV1}, nil
+}
+
+// hasSubToolResult reports whether results carries a tool result with
+// the given name and action.
+func hasSubToolResult(results []subToolResult, name, action string) bool {
+	for _, r := range results {
+		if r.name == name && r.action == action {
+			return true
+		}
+	}
+	return false
+}
+
+// assertStringSlicesEqual compares got and want element-wise, failing on
+// a size mismatch and reporting element mismatches individually.
+func assertStringSlicesEqual(t *testing.T, label string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%s[%d] = %q, want %q", label, i, got[i], want[i])
+		}
+	}
+}
+
+// newConfigureTestOptions builds the Options every configureOpencodeJSON
+// test starts from: a target directory, the LookPath stub over found,
+// and the v1 runtime probe stub so the version gate passes
+// deterministically (SC-FR-025). Tests override individual fields as
+// needed (Force, DryRun, ReadFile, WriteFile).
+func newConfigureTestOptions(dir string, found map[string]string) *Options {
+	return &Options{
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(found),
+		RuntimeProbe: stubRuntimeProbeV1,
+	}
+}
+
 // scaffoldCmdRecorder records ExecCmd calls for scaffold tests.
 type scaffoldCmdRecorder struct {
 	mu      sync.Mutex
 	calls   []string
 	errors  map[string]error
 	outputs map[string]string
+}
+
+// hasCall reports whether the recorded call list contains want.
+func (r *scaffoldCmdRecorder) hasCall(want string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, call := range r.calls {
+		if call == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *scaffoldCmdRecorder) execCmd(name string, args ...string) ([]byte, error) {
@@ -9611,6 +9794,7 @@ func TestInitSubTools_DeweyAvailable(t *testing.T) {
 	opts := &Options{
 		TargetDir:    dir,
 		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -9695,6 +9879,7 @@ func TestInitSubTools_DeweyAlreadyInitialized(t *testing.T) {
 	opts := &Options{
 		TargetDir:    dir,
 		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -9733,6 +9918,7 @@ func TestInitSubTools_DeweyInitFails(t *testing.T) {
 	opts := &Options{
 		TargetDir:    dir,
 		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -10328,12 +10514,9 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir:    dir,
-		LookPath:     stubScaffoldLookPath(map[string]string{}),
-		ExecCmd:      rec.execCmd,
-		ExecCmdInDir: rec.execCmdInDir,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
@@ -10359,48 +10542,47 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 // parseOpencodeJSON is a test helper that parses opencode.json from a dir.
 func parseOpencodeJSON(t *testing.T, dir string) map[string]json.RawMessage {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
-	if err != nil {
-		t.Fatalf("read opencode.json: %v", err)
-	}
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal([]byte(readTree(t, dir, "opencode.json")), &m); err != nil {
 		t.Fatalf("parse opencode.json: %v", err)
 	}
 	return m
 }
 
+// ocMapKey returns the raw value stored at key, failing the test when
+// the key is absent.
+func ocMapKey(t *testing.T, rawMap map[string]json.RawMessage, key string) json.RawMessage {
+	t.Helper()
+	raw, ok := rawMap[key]
+	if !ok {
+		t.Fatalf("%s key not found", key)
+	}
+	return raw
+}
+
+// serverEntryMap extracts the named server entry object from a raw
+// container map. The container is opencode.json itself for the v1
+// "mcp" container, or the "mcp" container for a v2 "servers" entry.
+func serverEntryMap(t *testing.T, container map[string]json.RawMessage, containerLabel, name string) map[string]json.RawMessage {
+	t.Helper()
+	var server map[string]json.RawMessage
+	if err := json.Unmarshal(ocMapKey(t, container, name), &server); err != nil {
+		t.Fatalf("parse %s.%s: %v", containerLabel, name, err)
+	}
+	return server
+}
+
 // getMCPDewey extracts the mcp.dewey entry from a parsed opencode.json.
 func getMCPDewey(t *testing.T, ocMap map[string]json.RawMessage) map[string]json.RawMessage {
 	t.Helper()
-	mcpRaw, ok := ocMap["mcp"]
-	if !ok {
-		t.Fatal("mcp key not found")
-	}
-	var mcpMap map[string]json.RawMessage
-	if err := json.Unmarshal(mcpRaw, &mcpMap); err != nil {
-		t.Fatalf("parse mcp: %v", err)
-	}
-	deweyRaw, ok := mcpMap["dewey"]
-	if !ok {
-		t.Fatal("mcp.dewey not found")
-	}
-	var dewey map[string]json.RawMessage
-	if err := json.Unmarshal(deweyRaw, &dewey); err != nil {
-		t.Fatalf("parse mcp.dewey: %v", err)
-	}
-	return dewey
+	return serverEntryMap(t, serverEntryMap(t, ocMap, "opencode.json", "mcp"), "mcp", "dewey")
 }
 
 // getPlugins extracts the plugin array from a parsed opencode.json.
 func getPlugins(t *testing.T, ocMap map[string]json.RawMessage) []string {
 	t.Helper()
-	pluginRaw, ok := ocMap["plugin"]
-	if !ok {
-		t.Fatal("plugin key not found")
-	}
 	var plugins []string
-	if err := json.Unmarshal(pluginRaw, &plugins); err != nil {
+	if err := json.Unmarshal(ocMapKey(t, ocMap, "plugin"), &plugins); err != nil {
 		t.Fatalf("parse plugin: %v", err)
 	}
 	return plugins
@@ -10411,32 +10593,13 @@ func getPlugins(t *testing.T, ocMap map[string]json.RawMessage) []string {
 // getMCPReplicator extracts the mcp.replicator entry from a parsed opencode.json.
 func getMCPReplicator(t *testing.T, ocMap map[string]json.RawMessage) map[string]json.RawMessage {
 	t.Helper()
-	mcpRaw, ok := ocMap["mcp"]
-	if !ok {
-		t.Fatal("mcp key not found")
-	}
-	var mcpMap map[string]json.RawMessage
-	if err := json.Unmarshal(mcpRaw, &mcpMap); err != nil {
-		t.Fatalf("parse mcp: %v", err)
-	}
-	repRaw, ok := mcpMap["replicator"]
-	if !ok {
-		t.Fatal("mcp.replicator not found")
-	}
-	var rep map[string]json.RawMessage
-	if err := json.Unmarshal(repRaw, &rep); err != nil {
-		t.Fatalf("parse mcp.replicator: %v", err)
-	}
-	return rep
+	return serverEntryMap(t, serverEntryMap(t, ocMap, "opencode.json", "mcp"), "mcp", "replicator")
 }
 
 func TestConfigureOpencodeJSON_Create(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if len(results) != 1 {
@@ -10489,10 +10652,7 @@ func TestConfigureOpencodeJSON_Create(t *testing.T) {
 func TestConfigureOpencodeJSON_DeweyOnly(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -10515,10 +10675,7 @@ func TestConfigureOpencodeJSON_DeweyOnly(t *testing.T) {
 func TestConfigureOpencodeJSON_ReplicatorOnly(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -10540,10 +10697,7 @@ func TestConfigureOpencodeJSON_Neither(t *testing.T) {
 	dir := t.TempDir()
 	// No dewey, no replicator.
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "skipped" {
@@ -10585,10 +10739,7 @@ func TestConfigureOpencodeJSON_Idempotent(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "already configured" {
@@ -10624,10 +10775,7 @@ func TestConfigureOpencodeJSON_LegacyPluginMigration(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -10661,10 +10809,7 @@ func TestConfigureOpencodeJSON_LegacyPluginMigration_OtherPlugins(t *testing.T) 
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -10687,20 +10832,9 @@ func TestConfigureOpencodeJSON_RegistersReviewPlugins(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create the managed review plugin sources.
-	for _, assetPath := range []string{invokeAgentPluginAsset, reviewDispatchPluginAsset, ufWorkflowPluginAsset, ufFinalePluginAsset} {
-		targetPath := filepath.Join(dir, mapAssetPath(assetPath))
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-			t.Fatalf("mkdir plugin dir: %v", err)
-		}
-		if err := os.WriteFile(targetPath, []byte("// plugin source\n"), 0o644); err != nil {
-			t.Fatalf("write plugin source: %v", err)
-		}
-	}
+	writeManagedPluginSources(t, dir)
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -10708,30 +10842,13 @@ func TestConfigureOpencodeJSON_RegistersReviewPlugins(t *testing.T) {
 	}
 
 	ocMap := parseOpencodeJSON(t, dir)
-	gotPlugins := getPlugins(t, ocMap)
-	wantPlugins := []string{
-		"./" + mapAssetPath(invokeAgentPluginAsset),
-		"./" + mapAssetPath(reviewDispatchPluginAsset),
-		"./" + mapAssetPath(ufWorkflowPluginAsset),
-		"./" + mapAssetPath(ufFinalePluginAsset),
-	}
-	if len(gotPlugins) != len(wantPlugins) {
-		t.Fatalf("plugin = %v, want %v", gotPlugins, wantPlugins)
-	}
-	for i := range wantPlugins {
-		if gotPlugins[i] != wantPlugins[i] {
-			t.Errorf("plugin[%d] = %q, want %q", i, gotPlugins[i], wantPlugins[i])
-		}
-	}
+	assertStringSlicesEqual(t, "plugin", getPlugins(t, ocMap), managedPluginEntries(runtimeversion.MajorV1))
 }
 
 func TestConfigureOpencodeJSON_ReplicatorNotInstalled(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -10774,10 +10891,7 @@ func TestConfigureOpencodeJSON_AddMissing(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -10812,10 +10926,7 @@ func TestConfigureOpencodeJSON_PreserveCustom(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -10854,10 +10965,7 @@ func TestConfigureOpencodeJSON_LegacyMcpServers(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "already configured" {
@@ -10877,10 +10985,7 @@ func TestConfigureOpencodeJSON_Malformed(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "error" {
@@ -10901,8 +11006,9 @@ func TestConfigureOpencodeJSON_ReadPermissionDenied(t *testing.T) {
 	dir := t.TempDir()
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ReadFile: func(path string) ([]byte, error) {
 			return nil, fmt.Errorf("permission denied")
 		},
@@ -10921,8 +11027,9 @@ func TestConfigureOpencodeJSON_WriteFail(t *testing.T) {
 	dir := t.TempDir()
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		WriteFile: func(path string, data []byte, perm os.FileMode) error {
 			return fmt.Errorf("disk full")
 		},
@@ -10937,27 +11044,41 @@ func TestConfigureOpencodeJSON_WriteFail(t *testing.T) {
 	}
 }
 
+// TestConfigureOpencodeJSON_ByteIdentical asserts a second run reports
+// "already configured" and leaves the emitted file byte-identical
+// (FR-016), across both supported runtime majors' emission shapes.
 func TestConfigureOpencodeJSON_ByteIdentical(t *testing.T) {
-	dir := t.TempDir()
-
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
+	cases := []struct {
+		name  string
+		build func(dir string) *Options
+	}{
+		{
+			name: "v1",
+			build: func(dir string) *Options {
+				return newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+			},
+		},
+		{name: "v2", build: newV2TestOptions},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := c.build(dir)
 
-	// First run — creates the file.
-	configureOpencodeJSON(opts)
-	data1, _ := os.ReadFile(filepath.Join(dir, "opencode.json"))
+			// First run — creates the file.
+			configureOpencodeJSON(opts)
+			data1 := readTree(t, dir, "opencode.json")
 
-	// Second run — should be "already configured" and file unchanged.
-	results := configureOpencodeJSON(opts)
-	if results[0].action != "already configured" {
-		t.Errorf("expected 'already configured' on second run, got %q", results[0].action)
-	}
+			// Second run — should be "already configured" and file unchanged.
+			results := configureOpencodeJSON(opts)
+			if results[0].action != "already configured" {
+				t.Errorf("expected 'already configured' on second run, got %q", results[0].action)
+			}
 
-	data2, _ := os.ReadFile(filepath.Join(dir, "opencode.json"))
-	if !bytes.Equal(data1, data2) {
-		t.Error("output should be byte-identical on re-run (FR-016)")
+			if data2 := readTree(t, dir, "opencode.json"); data1 != data2 {
+				t.Error("output should be byte-identical on re-run (FR-016)")
+			}
+		})
 	}
 }
 
@@ -10987,11 +11108,8 @@ func TestConfigureOpencodeJSON_Force(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+	opts.Force = true
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "overwritten" {
@@ -11039,11 +11157,8 @@ func TestConfigureOpencodeJSON_ForceCorrect(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+	opts.Force = true
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "overwritten" {
@@ -11084,10 +11199,7 @@ func TestConfigureOpencodeJSON_SkipDewey(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action == "skipped" {
@@ -11124,10 +11236,7 @@ func TestConfigureOpencodeJSON_SkipReplicator(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action == "skipped" {
@@ -11164,10 +11273,7 @@ func TestConfigureOpencodeJSON_SkipBoth(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "skipped" {
@@ -11549,6 +11655,7 @@ func TestInitSubTools_DeweySkippedByConfig(t *testing.T) {
 	opts := &Options{
 		TargetDir:    dir,
 		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -11898,6 +12005,7 @@ func TestInitSubTools_ConcurrentOpencodeJSONAfterAll(t *testing.T) {
 			"dewey":      "/usr/local/bin/dewey",
 			"replicator": "/usr/local/bin/replicator",
 		}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -11963,6 +12071,7 @@ func TestInitSubTools_OpencodeJSON(t *testing.T) {
 	opts := &Options{
 		TargetDir:    dir,
 		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ExecCmd:      rec.execCmd,
 		ExecCmdInDir: rec.execCmdInDir,
 	}
@@ -12500,32 +12609,16 @@ func TestInitSubTools_GazeInit(t *testing.T) {
 	}
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
-	opts := &Options{
-		TargetDir:    dir,
-		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:      rec.execCmd,
-		ExecCmdInDir: rec.execCmdInDir,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
-	foundGaze := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "initialized" {
-			foundGaze = true
-		}
-	}
-	if !foundGaze {
+	if !hasSubToolResult(results, "gaze", "initialized") {
 		t.Errorf("expected gaze initialized, got %v", results)
 	}
-
-	found := false
-	for _, call := range rec.calls {
-		if call == "gaze init" {
-			found = true
-		}
-	}
-	if !found {
+	if !rec.hasCall("gaze init") {
 		t.Errorf("expected 'gaze init' call, got: %v", rec.calls)
 	}
 }
@@ -12543,30 +12636,19 @@ func TestInitSubTools_GazeSkipped(t *testing.T) {
 	}
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
-	opts := &Options{
-		TargetDir:    dir,
-		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:      rec.execCmd,
-		ExecCmdInDir: rec.execCmdInDir,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
 	// Should have a visible gaze "already configured" result.
-	foundSkipped := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "already configured" {
-			foundSkipped = true
-		}
-	}
-	if !foundSkipped {
+	if !hasSubToolResult(results, "gaze", "already configured") {
 		t.Errorf("expected gaze already configured, got %v", results)
 	}
 
-	for _, call := range rec.calls {
-		if call == "gaze init" {
-			t.Error("gaze init should NOT be called when gaze-reporter.md exists")
-		}
+	if rec.hasCall("gaze init") {
+		t.Error("gaze init should NOT be called when gaze-reporter.md exists")
 	}
 }
 
@@ -12582,22 +12664,13 @@ func TestInitSubTools_GazeFailed(t *testing.T) {
 		},
 	}
 
-	opts := &Options{
-		TargetDir:    dir,
-		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:      rec.execCmd,
-		ExecCmdInDir: rec.execCmdInDir,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
-	foundFailed := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "failed" {
-			foundFailed = true
-		}
-	}
-	if !foundFailed {
+	if !hasSubToolResult(results, "gaze", "failed") {
 		t.Errorf("expected gaze failed, got %v", results)
 	}
 }
@@ -14989,6 +15062,7 @@ func TestMoveFile_FallbackOnRenameError(t *testing.T) {
 	// creates dirs on the same filesystem. Instead, we test that
 	// moveFile works end-to-end and verify the result.
 	opts := &Options{
+		TargetDir: dstDir,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
 	}
@@ -15045,6 +15119,7 @@ func TestMoveFile_FallbackPath(t *testing.T) {
 	}
 
 	opts := &Options{
+		TargetDir: dstDir,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
 	}
@@ -15395,12 +15470,9 @@ func TestInitSubTools_ExitCodeOnly(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir:    dir,
-		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:      rec.execCmd,
-		ExecCmdInDir: rec.execCmdInDir,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 

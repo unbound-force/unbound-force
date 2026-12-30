@@ -15,8 +15,10 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/unbound-force/unbound-force/internal/config"
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
 
@@ -83,6 +85,15 @@ type Options struct {
 	MkdirAll     func(string, os.FileMode) error                 // Creates directories (default: os.MkdirAll)
 	Rename       func(string, string) error                      // Atomically renames a path (default: os.Rename)
 	RemoveAll    func(string) error                              // Removes a path tree (default: os.RemoveAll)
+
+	// RuntimeProbe reports the opencode runtime's major version line
+	// through the shared internal/runtimeversion helper — the single
+	// version decision point (SC-FR-025, design D1). It receives the
+	// scaffold's LookPath seam and the parsed probe bound. The emitter
+	// gates opencode.json emission on the result and fails closed on any
+	// error; tests stub this field instead of installing a binary.
+	// Default: defaultRuntimeProbe (delegates to runtimeversion.Probe).
+	RuntimeProbe func(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error)
 }
 
 // Result tracks the disposition of each scaffolded file.
@@ -119,6 +130,18 @@ func defaultExecCmdInDir(dir, name string, args ...string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// defaultRuntimeProbe is the production RuntimeProbe: it delegates to
+// runtimeversion.Probe, the single version decision point (SC-FR-025,
+// design D1). scaffold MUST NOT grow a second version detector; this
+// wrapper only adapts the scaffold's LookPath seam and the parsed probe
+// bound to the helper's Options.
+func defaultRuntimeProbe(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+	return runtimeversion.Probe(runtimeversion.Options{
+		LookPath: lookPath,
+		Timeout:  timeout,
+	})
+}
+
 // Run walks the embedded assets and writes them to the target directory.
 // It applies file ownership rules and version markers.
 func Run(opts Options) (*Result, error) {
@@ -150,6 +173,9 @@ func Run(opts Options) (*Result, error) {
 	}
 	if opts.RemoveAll == nil {
 		opts.RemoveAll = os.RemoveAll
+	}
+	if opts.RuntimeProbe == nil {
+		opts.RuntimeProbe = defaultRuntimeProbe
 	}
 
 	if opts.TargetDir == "" {
@@ -279,19 +305,13 @@ func Run(opts Options) (*Result, error) {
 		}
 
 		// Insert format-appropriate version marker for supported file types
-		ext := filepath.Ext(relPath)
-		var out []byte
-		if markerFileExtensions[ext] {
-			marker := versionMarker(opts.Version, ext)
-			out = insertMarkerAfterFrontmatter(content, marker)
-		} else {
-			out = content
-		}
+		out := applyVersionMarker(content, relPath, opts.Version)
 
-		// Create parent directories
-		dir := filepath.Dir(outPath)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return fmt.Errorf("create directory %s: %w", dir, err)
+		// Guard + parent creation (SC-FR-025): refuse a write path whose
+		// resolution escapes the target directory or loops before anything
+		// is created, then create the file's parent directory.
+		if err := createAssetDir(opts.TargetDir, outPath); err != nil {
+			return err
 		}
 
 		// Check if file already exists
@@ -379,10 +399,10 @@ func Run(opts Options) (*Result, error) {
 			filepath.Join(opts.TargetDir, "openspec", "specs"),
 			filepath.Join(opts.TargetDir, "openspec", "changes"),
 		}
-		for _, d := range emptyDirs {
-			if err := os.MkdirAll(d, 0o755); err != nil {
-				return nil, fmt.Errorf("create directory %s: %w", d, err)
-			}
+		// Symlink guard (SC-FR-025): each empty marker directory is refused
+		// when its resolution escapes the target directory or loops.
+		if err := createEmptyDirs(opts.TargetDir, emptyDirs); err != nil {
+			return nil, err
 		}
 	}
 
@@ -974,6 +994,18 @@ func detectLang(targetDir string) string {
 	return ""
 }
 
+// applyVersionMarker returns content with the format-appropriate version
+// marker inserted after the frontmatter for supported file types, and the
+// content unchanged for everything else.
+func applyVersionMarker(content []byte, relPath, version string) []byte {
+	ext := filepath.Ext(relPath)
+	if !markerFileExtensions[ext] {
+		return content
+	}
+	marker := versionMarker(version, ext)
+	return insertMarkerAfterFrontmatter(content, marker)
+}
+
 // versionMarker returns the provenance marker formatted for the
 // given file extension. Markdown files use HTML comments; YAML
 // and shell scripts use hash comments.
@@ -1063,8 +1095,20 @@ type subToolResult struct {
 // plugin array. A non-array plugin value (e.g., [name, options] tuples) is
 // left untouched — only plain string entries are managed. It returns true
 // when the plugin array changed.
-func configurePluginEntries(ocMap map[string]json.RawMessage, hasPlugins bool) bool {
-	pluginsRaw, hasPluginKey := ocMap["plugin"]
+//
+// The managed key and entry form are major-gated (SC-FR-025): v1 registers
+// individual file paths under the "plugin" key; v2 registers directory-form
+// entries under the v2-native "plugins" key (the pinned v2 binary drops a
+// JSON-object-shaped plugins map, so the array form is the accepted
+// v2-native shape). Legacy v1 file entries are migrated to directory form
+// before this runs by v2MigrateLegacyPluginEntries (SC-FR-031), so this
+// function only ensures the managed entries are present.
+func configurePluginEntries(ocMap map[string]json.RawMessage, hasPlugins bool, major runtimeversion.Major) bool {
+	key := "plugin"
+	if major == runtimeversion.MajorV2 {
+		key = "plugins"
+	}
+	pluginsRaw, hasPluginKey := ocMap[key]
 	var plugins []string
 	pluginEditable := !hasPluginKey
 	if hasPluginKey {
@@ -1083,12 +1127,7 @@ func configurePluginEntries(ocMap map[string]json.RawMessage, hasPlugins bool) b
 		next = append(next, p)
 	}
 	if hasPlugins {
-		for _, entry := range []string{
-			"./" + mapAssetPath(invokeAgentPluginAsset),
-			"./" + mapAssetPath(reviewDispatchPluginAsset),
-			"./" + mapAssetPath(ufWorkflowPluginAsset),
-			"./" + mapAssetPath(ufFinalePluginAsset),
-		} {
+		for _, entry := range managedPluginEntries(major) {
 			if seen[entry] {
 				continue
 			}
@@ -1096,237 +1135,259 @@ func configurePluginEntries(ocMap map[string]json.RawMessage, hasPlugins bool) b
 			next = append(next, entry)
 		}
 	}
-	pluginChanged := len(next) != len(plugins)
-	if !pluginChanged {
-		for i := range plugins {
-			if plugins[i] != next[i] {
-				pluginChanged = true
-				break
-			}
-		}
-	}
+	pluginChanged := pluginsChanged(plugins, next)
 	if pluginChanged {
 		if len(next) == 0 {
 			// Empty plugin array — remove the key entirely.
-			delete(ocMap, "plugin")
+			delete(ocMap, key)
 		} else {
 			pluginJSON, _ := json.Marshal(next)
-			ocMap["plugin"] = json.RawMessage(pluginJSON)
+			ocMap[key] = json.RawMessage(pluginJSON)
 		}
 	}
 	return pluginChanged
 }
 
-// configureOpencodeJSON creates or updates opencode.json with the Dewey
-// MCP server entry (when dewey is in PATH), the Replicator MCP entry
-// (when replicator is in PATH), and the managed review plugin entries
-// (when their sources are present). Respects setup.tools.*.method: skip in
-// .uf/config.yaml — tools configured as "skip" are treated as absent.
-// Migrates legacy opencode-swarm-plugin entries from the plugin array.
-// Idempotent by default; Force overwrites stale mcp.dewey entries.
-// Returns a subToolResult describing the outcome.
-//
-// Design decision: Uses map[string]json.RawMessage to preserve unknown
-// user keys (custom MCP servers, custom config). Per SOLID Open/Closed
-// Principle — the function adds managed entries without disturbing
-// user-owned entries.
-func configureOpencodeJSON(opts *Options) []subToolResult {
-	// Default file I/O for direct callers (tests) that bypass Run()/initSubTools().
+// pluginsChanged reports whether the plugin registration list differs
+// from the entries already present — a length change or an order change
+// both require a write.
+func pluginsChanged(plugins, next []string) bool {
+	if len(plugins) != len(next) {
+		return true
+	}
+	for i := range plugins {
+		if plugins[i] != next[i] {
+			return true
+		}
+	}
+	return false
+}
+
+// managedPluginEntries returns the managed review plugin registration
+// entries for the major: v1 file paths, v2 directory forms.
+func managedPluginEntries(major runtimeversion.Major) []string {
+	assets := []string{invokeAgentPluginAsset, reviewDispatchPluginAsset, ufWorkflowPluginAsset, ufFinalePluginAsset}
+	entries := make([]string, 0, len(assets))
+	for _, asset := range assets {
+		mapped := mapAssetPath(asset)
+		if major == runtimeversion.MajorV2 {
+			mapped = filepath.Dir(mapped)
+		}
+		entries = append(entries, "./"+mapped)
+	}
+	return entries
+}
+
+// resolveEmissionMajor resolves the opencode runtime major that decides
+// the emission shape (SC-FR-025). The operator-configured probe bound is
+// validated before any probe execution; any failure — an invalid bound, a
+// probe error, an expired bound, malformed version output, or
+// (defensively, for stubbed probes) a major outside the supported set —
+// fails closed: ok=false carries the failed sub-tool result, no shape is
+// emitted, the error demands operator action, and stealth mode rolls the
+// run back through the sub-tool error.
+func resolveEmissionMajor(opts *Options, probeTimeoutSeconds string) (runtimeversion.Major, []subToolResult, bool) {
+	timeout, timeoutErr := runtimeversion.ParseTimeout(probeTimeoutSeconds)
+	if timeoutErr != nil {
+		return 0, []subToolResult{{
+			name:   "opencode.json",
+			action: "failed",
+			err:    timeoutErr,
+			detail: "refusing to emit opencode.json; fix scaffold.probe_timeout_seconds in .uf/config.yaml, then rerun uf init",
+		}}, false
+	}
+	probe := opts.RuntimeProbe
+	if probe == nil {
+		probe = defaultRuntimeProbe
+	}
+	runtimeResult, probeErr := probe(opts.LookPath, timeout)
+	if probeErr != nil {
+		return 0, []subToolResult{{
+			name:   "opencode.json",
+			action: "failed",
+			err:    probeErr,
+			detail: "cannot determine the opencode runtime version; refusing to emit opencode.json. Install a supported opencode major (v1 or v2) on PATH or resolve the probe failure above, then rerun uf init",
+		}}, false
+	}
+	switch runtimeResult.Major {
+	case runtimeversion.MajorV1, runtimeversion.MajorV2:
+	default:
+		err := fmt.Errorf("unsupported opencode runtime major %s: supported majors are v1 and v2", runtimeResult.Major)
+		return 0, []subToolResult{{
+			name:   "opencode.json",
+			action: "failed",
+			err:    err,
+			detail: "refusing to emit opencode.json; install a supported major, then rerun uf init",
+		}}, false
+	}
+	return runtimeResult.Major, nil, true
+}
+
+// hasLegacyMCPServer reports whether the v1-shaped top-level
+// "mcpServers" map carries the named server entry. v1 emission treats
+// such an entry as already configured; on v2 the managed legacy move
+// has already relocated it into mcp.servers before this is consulted.
+func hasLegacyMCPServer(ocMap map[string]json.RawMessage, name string) bool {
+	mcpServersRaw, ok := ocMap["mcpServers"]
+	if !ok {
+		return false
+	}
+	var mcpServersMap map[string]json.RawMessage
+	if json.Unmarshal(mcpServersRaw, &mcpServersMap) != nil {
+		return false
+	}
+	_, has := mcpServersMap[name]
+	return has
+}
+
+// defaultOpencodeJSONFuncs fills the file-I/O seams for direct callers
+// (tests) that bypass Run()/initSubTools(), which normally set them.
+func defaultOpencodeJSONFuncs(opts *Options) {
 	if opts.ReadFile == nil {
 		opts.ReadFile = os.ReadFile
 	}
 	if opts.WriteFile == nil {
 		opts.WriteFile = os.WriteFile
 	}
+	if opts.LookPath == nil {
+		opts.LookPath = exec.LookPath
+	}
+	if opts.RuntimeProbe == nil {
+		opts.RuntimeProbe = defaultRuntimeProbe
+	}
+}
 
-	if opts.DryRun {
-		return []subToolResult{{
-			name:   "opencode.json",
-			action: "dry-run",
-		}}
+// managedToolEnabled reports whether tool is on PATH and not skipped via
+// setup.tools.<tool>.method: skip in .uf/config.yaml — the two conditions
+// under which uf init manages the tool's config entries. A tool configured
+// as "skip" is treated as absent even when installed.
+func managedToolEnabled(opts *Options, cfg *config.Config, tool string) bool {
+	if _, err := opts.LookPath(tool); err != nil {
+		return false
 	}
+	if tc, ok := cfg.Setup.Tools[tool]; ok && tc.Method == "skip" {
+		return false
+	}
+	return true
+}
 
-	// Load config to respect setup.tools.*.method: skip.
-	// Error ignored: Load returns compiled defaults on missing or
-	// malformed config files — graceful degradation by design.
-	cfg, _ := config.Load(config.LoadOptions{
-		ProjectDir: opts.TargetDir,
-		ReadFile:   opts.ReadFile,
-	})
-
-	// Detect what needs to be configured.
-	hasDewey := false
-	if _, err := opts.LookPath("dewey"); err == nil {
-		hasDewey = true
-	}
-	if tc, ok := cfg.Setup.Tools["dewey"]; ok && tc.Method == "skip" {
-		hasDewey = false
-	}
-	hasReplicator := false
-	if _, err := opts.LookPath("replicator"); err == nil {
-		hasReplicator = true
-	}
-	if tc, ok := cfg.Setup.Tools["replicator"]; ok && tc.Method == "skip" {
-		hasReplicator = false
-	}
-
-	// Detect whether the managed review plugin sources are present so
-	// OpenCode can load them explicitly (see configureOpencodeJSON plugin
-	// registration below).
-	hasPlugins := regularFileExists(filepath.Join(opts.TargetDir, mapAssetPath(invokeAgentPluginAsset))) &&
+// detectManagedSubTools reports which managed entries the emission must
+// configure: the MCP tools enabled per managedToolEnabled, and the managed
+// review plugin registration when all four scaffolded plugin sources are
+// present so OpenCode can load them explicitly (see the plugin registration
+// in configureOpencodeJSON).
+func detectManagedSubTools(opts *Options, cfg *config.Config) (hasDewey, hasReplicator, hasPlugins bool) {
+	hasDewey = managedToolEnabled(opts, cfg, "dewey")
+	hasReplicator = managedToolEnabled(opts, cfg, "replicator")
+	hasPlugins = regularFileExists(filepath.Join(opts.TargetDir, mapAssetPath(invokeAgentPluginAsset))) &&
 		regularFileExists(filepath.Join(opts.TargetDir, mapAssetPath(reviewDispatchPluginAsset))) &&
 		regularFileExists(filepath.Join(opts.TargetDir, mapAssetPath(ufWorkflowPluginAsset))) &&
 		regularFileExists(filepath.Join(opts.TargetDir, mapAssetPath(ufFinalePluginAsset)))
+	return hasDewey, hasReplicator, hasPlugins
+}
 
-	// Nothing to configure — skip.
-	if !hasDewey && !hasReplicator && !hasPlugins {
-		return []subToolResult{{
-			name:   "opencode.json",
-			action: "skipped",
-			detail: "nothing to configure",
-		}}
-	}
-
-	ocPath := filepath.Join(opts.TargetDir, "opencode.json")
+// loadOpencodeJSONMap reads the target opencode.json into the raw map the
+// emitter works in, or seeds a fresh map when the file does not exist. Any
+// other read error, or malformed JSON content, fails closed: ok=false
+// carries the "error" sub-tool result the caller returns unchanged.
+func loadOpencodeJSONMap(opts *Options, ocPath string) (ocMap map[string]json.RawMessage, fileExisted bool, res []subToolResult, ok bool) {
 	data, readErr := opts.ReadFile(ocPath)
-
-	var ocMap map[string]json.RawMessage
-	fileExisted := false
-
 	if readErr != nil {
 		if !os.IsNotExist(readErr) {
 			// Non-"not found" read error (e.g., permission denied).
-			return []subToolResult{{
+			return nil, false, []subToolResult{{
 				name:   "opencode.json",
 				action: "error",
 				detail: fmt.Sprintf("read failed: %v", readErr),
-			}}
+			}}, false
 		}
 		// File does not exist — create a new map.
-		ocMap = map[string]json.RawMessage{
+		return map[string]json.RawMessage{
 			"$schema": json.RawMessage(`"https://opencode.ai/config.json"`),
+		}, false, nil, true
+	}
+	if jsonErr := json.Unmarshal(data, &ocMap); jsonErr != nil {
+		return nil, false, []subToolResult{{
+			name:   "opencode.json",
+			action: "error",
+			detail: "malformed JSON",
+		}}, false
+	}
+	return ocMap, true, nil, true
+}
+
+// ensureManagedMCPServer writes the managed MCP server entry for name into
+// the major's canonical container when it is missing — or over it when
+// force is set. It reports whether the map changed and whether force
+// replaced an entry that was already there. checkLegacyV1 also honors a
+// v1-shaped top-level "mcpServers" entry as already configured (dewey's
+// historical v1 shape; on v2 the managed move has already relocated any
+// legacy entry before this runs).
+func ensureManagedMCPServer(ocMap map[string]json.RawMessage, major runtimeversion.Major, name string, entry json.RawMessage, checkLegacyV1, force bool) (changed, overwroteExisting bool) {
+	alreadyHas := false
+	if _, has := mcpServerEntry(ocMap, major, name); has {
+		alreadyHas = true
+	}
+	if !alreadyHas && checkLegacyV1 && major == runtimeversion.MajorV1 && hasLegacyMCPServer(ocMap, name) {
+		alreadyHas = true
+	}
+	if !alreadyHas || force {
+		if force && alreadyHas {
+			overwroteExisting = true
 		}
-	} else {
-		fileExisted = true
-		if jsonErr := json.Unmarshal(data, &ocMap); jsonErr != nil {
-			return []subToolResult{{
-				name:   "opencode.json",
-				action: "error",
-				detail: "malformed JSON",
-			}}
+		setMCPServerEntry(ocMap, major, name, entry)
+		changed = true
+	}
+	return changed, overwroteExisting
+}
+
+// applyManagedMCPServers applies the managed MCP server mutations to ocMap
+// and reports whether anything changed and whether force replaced an
+// existing managed entry. On v2, legacy v1-shaped mcp entries are relocated
+// into the v2-native mcp.servers nesting first (SC-FR-025; the strategic
+// contract's "mcp.servers nesting" shape), so the per-server ensures below
+// only fill gaps.
+func applyManagedMCPServers(ocMap map[string]json.RawMessage, runtimeMajor runtimeversion.Major, hasDewey, hasReplicator, force bool) (changed, forceOverwritten bool) {
+	if runtimeMajor == runtimeversion.MajorV2 {
+		if v2MoveLegacyMCPEntries(ocMap) {
+			changed = true
 		}
 	}
 
-	// Track whether we made any changes.
-	changed := false
-	forceOverwritten := false
-
 	// --- MCP dewey entry ---
 	if hasDewey {
-		deweyEntry := json.RawMessage(`{
-    "type": "local",
-    "command": ["dewey", "serve", "--vault", "."],
-    "enabled": true
-  }`)
-
-		// Check for existing mcp.dewey or legacy mcpServers.dewey.
-		alreadyHasDewey := false
-
-		// Check canonical "mcp" key.
-		if mcpRaw, ok := ocMap["mcp"]; ok {
-			var mcpMap map[string]json.RawMessage
-			if json.Unmarshal(mcpRaw, &mcpMap) == nil {
-				if _, hasDeweyKey := mcpMap["dewey"]; hasDeweyKey {
-					alreadyHasDewey = true
-				}
-			}
-		}
-
-		// Check legacy "mcpServers" key.
-		if !alreadyHasDewey {
-			if mcpServersRaw, ok := ocMap["mcpServers"]; ok {
-				var mcpServersMap map[string]json.RawMessage
-				if json.Unmarshal(mcpServersRaw, &mcpServersMap) == nil {
-					if _, hasDeweyKey := mcpServersMap["dewey"]; hasDeweyKey {
-						alreadyHasDewey = true
-					}
-				}
-			}
-		}
-
-		if !alreadyHasDewey || opts.Force {
-			// Get or create the mcp map.
-			var mcpMap map[string]json.RawMessage
-			if mcpRaw, ok := ocMap["mcp"]; ok {
-				if json.Unmarshal(mcpRaw, &mcpMap) != nil {
-					mcpMap = make(map[string]json.RawMessage)
-				}
-			} else {
-				mcpMap = make(map[string]json.RawMessage)
-			}
-
-			if opts.Force && alreadyHasDewey {
-				forceOverwritten = true
-			}
-
-			mcpMap["dewey"] = deweyEntry
-			mcpJSON, _ := json.Marshal(mcpMap)
-			ocMap["mcp"] = json.RawMessage(mcpJSON)
+		wrote, overwrote := ensureManagedMCPServer(
+			ocMap, runtimeMajor, "dewey",
+			json.RawMessage(mcpDeweyEntry(runtimeMajor)), true, force)
+		if wrote {
 			changed = true
+		}
+		if overwrote {
+			forceOverwritten = true
 		}
 	}
 
 	// --- Replicator MCP entry ---
+	// The overwrite signal is discarded: the historical emitter tracked
+	// Force-overwrites for dewey only, and keeping that asymmetry keeps
+	// the reported actions identical.
 	if hasReplicator {
-		replicatorEntry := json.RawMessage(`{
-    "type": "local",
-    "command": ["replicator", "serve"],
-    "enabled": true
-  }`)
-
-		// Check for existing mcp.replicator.
-		alreadyHasReplicator := false
-		if mcpRaw, ok := ocMap["mcp"]; ok {
-			var mcpMap map[string]json.RawMessage
-			if json.Unmarshal(mcpRaw, &mcpMap) == nil {
-				if _, hasKey := mcpMap["replicator"]; hasKey {
-					alreadyHasReplicator = true
-				}
-			}
-		}
-
-		if !alreadyHasReplicator || opts.Force {
-			// Get or create the mcp map.
-			var mcpMap map[string]json.RawMessage
-			if mcpRaw, ok := ocMap["mcp"]; ok {
-				if json.Unmarshal(mcpRaw, &mcpMap) != nil {
-					mcpMap = make(map[string]json.RawMessage)
-				}
-			} else {
-				mcpMap = make(map[string]json.RawMessage)
-			}
-
-			mcpMap["replicator"] = replicatorEntry
-			mcpJSON, _ := json.Marshal(mcpMap)
-			ocMap["mcp"] = json.RawMessage(mcpJSON)
+		if wrote, _ := ensureManagedMCPServer(
+			ocMap, runtimeMajor, "replicator",
+			json.RawMessage(mcpReplicatorEntry(runtimeMajor)), false, force); wrote {
 			changed = true
 		}
 	}
 
-	// --- Plugin registration and legacy migration ---
-	if configurePluginEntries(ocMap, hasPlugins) {
-		changed = true
-	}
+	return changed, forceOverwritten
+}
 
-	// Nothing changed — already configured.
-	if !changed {
-		return []subToolResult{{
-			name:   "opencode.json",
-			action: "already configured",
-		}}
-	}
-
-	// Marshal with 2-space indent + trailing newline (FR-016: deterministic output).
+// persistOpencodeJSON marshals the configured map with 2-space indent plus
+// a trailing newline (FR-016: deterministic output), applies the symlink
+// write guard (SC-FR-025), writes the file, and renders the final
+// sub-tool result: "created", "configured", or "overwritten" — or the
+// failure result when the guard refuses or the write fails.
+func persistOpencodeJSON(opts *Options, ocPath string, ocMap map[string]json.RawMessage, fileExisted, forceOverwritten bool) []subToolResult {
 	output, marshalErr := json.MarshalIndent(ocMap, "", "  ")
 	if marshalErr != nil {
 		return []subToolResult{{
@@ -1337,7 +1398,11 @@ func configureOpencodeJSON(opts *Options) []subToolResult {
 	}
 	output = append(output, '\n')
 
-	// Write the file.
+	// Write the file. The symlink guard refuses escapes and loops first
+	// (SC-FR-025) so a hostile target tree cannot redirect the emission.
+	if res, refused := refuseGuardedWrite(opts, "opencode.json", ocPath); refused {
+		return []subToolResult{res}
+	}
 	if writeErr := opts.WriteFile(ocPath, output, 0o644); writeErr != nil {
 		return []subToolResult{{
 			name:   "opencode.json",
@@ -1360,6 +1425,93 @@ func configureOpencodeJSON(opts *Options) []subToolResult {
 		name:   "opencode.json",
 		action: action,
 	}}
+}
+
+// configureOpencodeJSON creates or updates opencode.json with the Dewey
+// MCP server entry (when dewey is in PATH), the Replicator MCP entry
+// (when replicator is in PATH), and the managed review plugin entries
+// (when their sources are present). Respects setup.tools.*.method: skip in
+// .uf/config.yaml — tools configured as "skip" are treated as absent.
+// Migrates legacy opencode-swarm-plugin entries from the plugin array.
+// Idempotent by default; Force overwrites stale mcp.dewey entries.
+// Returns a subToolResult describing the outcome.
+//
+// Design decision: Uses map[string]json.RawMessage to preserve unknown
+// user keys (custom MCP servers, custom config). Per SOLID Open/Closed
+// Principle — the function adds managed entries without disturbing
+// user-owned entries.
+func configureOpencodeJSON(opts *Options) []subToolResult {
+	defaultOpencodeJSONFuncs(opts)
+
+	if opts.DryRun {
+		return []subToolResult{{
+			name:   "opencode.json",
+			action: "dry-run",
+		}}
+	}
+
+	// Load config to respect setup.tools.*.method: skip.
+	// Error ignored: Load returns compiled defaults on missing or
+	// malformed config files — graceful degradation by design.
+	cfg, _ := config.Load(config.LoadOptions{
+		ProjectDir: opts.TargetDir,
+		ReadFile:   opts.ReadFile,
+	})
+
+	// Detect what needs to be configured.
+	hasDewey, hasReplicator, hasPlugins := detectManagedSubTools(opts, cfg)
+
+	// Nothing to configure — skip.
+	if !hasDewey && !hasReplicator && !hasPlugins {
+		return []subToolResult{{
+			name:   "opencode.json",
+			action: "skipped",
+			detail: "nothing to configure",
+		}}
+	}
+
+	// --- Version-gated emission (SC-FR-025) ---
+	// The runtime's major version line decides the emission shape, and the
+	// shared probe helper is the only decision point.
+	runtimeMajor, gateRes, gateOK := resolveEmissionMajor(opts, cfg.Scaffold.ProbeTimeoutSeconds)
+	if !gateOK {
+		return gateRes
+	}
+
+	ocPath := filepath.Join(opts.TargetDir, "opencode.json")
+	ocMap, fileExisted, loadRes, loadOK := loadOpencodeJSONMap(opts, ocPath)
+	if !loadOK {
+		return loadRes
+	}
+
+	changed, forceOverwritten := applyManagedMCPServers(ocMap, runtimeMajor, hasDewey, hasReplicator, opts.Force)
+
+	// --- Plugin registration and legacy migration ---
+	// On v2, the v1 individual-file entries migrate to directory form
+	// first (SC-FR-031), so the registration below only fills gaps: the
+	// migration is the only writer that converts forms, and registration
+	// stays a plain managed-entry ensure.
+	if runtimeMajor == runtimeversion.MajorV2 && v2MigrateLegacyPluginEntries(ocMap) {
+		changed = true
+	}
+	if configurePluginEntries(ocMap, hasPlugins, runtimeMajor) {
+		changed = true
+	}
+
+	// --- v2-native shapes (SC-FR-025) ---
+	if runtimeMajor == runtimeversion.MajorV2 && applyV2NativeShapes(ocMap) {
+		changed = true
+	}
+
+	// Nothing changed — already configured.
+	if !changed {
+		return []subToolResult{{
+			name:   "opencode.json",
+			action: "already configured",
+		}}
+	}
+
+	return persistOpencodeJSON(opts, ocPath, ocMap, fileExisted, forceOverwritten)
 }
 
 // dcpConfigContent is the canonical .opencode/dcp.jsonc content.
@@ -1413,6 +1565,11 @@ func configureDCPConfig(opts *Options) []subToolResult {
 
 	dcpDir := filepath.Join(opts.TargetDir, ".opencode")
 	dcpPath := filepath.Join(dcpDir, "dcp.jsonc")
+	// Symlink guard (SC-FR-025): refuse escapes and loops before any read
+	// or write through this path.
+	if res, refused := refuseGuardedWrite(opts, "dcp.jsonc", dcpPath); refused {
+		return []subToolResult{res}
+	}
 	data, readErr := opts.ReadFile(dcpPath)
 
 	if readErr != nil {
@@ -1459,29 +1616,20 @@ func configureDCPConfig(opts *Options) []subToolResult {
 		}}
 	}
 
-	// Strip JSONC comments before unmarshalling.
-	stripped := stripJSONCComments(data)
-
-	var config map[string]json.RawMessage
-	if jsonErr := json.Unmarshal(stripped, &config); jsonErr != nil {
+	// File exists — check whether it already carries protectTags.
+	configured, malformed := dcpAlreadyConfigured(data)
+	if malformed {
 		return []subToolResult{{
 			name:   "dcp.jsonc",
 			action: "error",
 			detail: "malformed JSON",
 		}}
 	}
-
-	// Check if compress.protectTags already exists.
-	if compressRaw, ok := config["compress"]; ok {
-		var compressMap map[string]json.RawMessage
-		if json.Unmarshal(compressRaw, &compressMap) == nil {
-			if _, hasProtect := compressMap["protectTags"]; hasProtect {
-				return []subToolResult{{
-					name:   "dcp.jsonc",
-					action: "already configured",
-				}}
-			}
-		}
+	if configured {
+		return []subToolResult{{
+			name:   "dcp.jsonc",
+			action: "already configured",
+		}}
 	}
 
 	// protectTags is missing — overwrite with the canonical content.
@@ -1518,6 +1666,27 @@ func stripJSONCComments(data []byte) []byte {
 		result = append(result, line)
 	}
 	return []byte(strings.Join(result, "\n"))
+}
+
+// dcpAlreadyConfigured reports whether existing dcp.jsonc content
+// already carries the compress.protectTags entry, and whether the
+// content is malformed (JSONC comments are stripped before parsing,
+// mirroring the write-comments / read-stripped strategy).
+func dcpAlreadyConfigured(data []byte) (configured, malformed bool) {
+	var config map[string]json.RawMessage
+	if jsonErr := json.Unmarshal(stripJSONCComments(data), &config); jsonErr != nil {
+		return false, true
+	}
+	compressRaw, ok := config["compress"]
+	if !ok {
+		return false, false
+	}
+	var compressMap map[string]json.RawMessage
+	if json.Unmarshal(compressRaw, &compressMap) != nil {
+		return false, false
+	}
+	_, hasProtect := compressMap["protectTags"]
+	return hasProtect, false
 }
 
 // gitignoreBlock is the standard Unbound Force ignore block managed
@@ -1843,6 +2012,10 @@ func ensureGitignore(opts *Options) subToolResult {
 // success reports the given action, an I/O failure reports "failed"
 // with the underlying error in the detail (spec review advisory A1).
 func writeGitignore(opts *Options, path, content, action string) subToolResult {
+	// Symlink guard (SC-FR-025): refuse escapes and loops before writing.
+	if res, refused := refuseGuardedWrite(opts, ".gitignore", path); refused {
+		return res
+	}
 	if writeErr := opts.WriteFile(path, []byte(content), 0o644); writeErr != nil {
 		return subToolResult{
 			name:   ".gitignore",
@@ -1887,6 +2060,13 @@ func ensureOverrideStubs(opts *Options) []subToolResult {
 // ensureGitignore's error handling.
 func ensureOverrideStub(opts *Options, name, content string) subToolResult {
 	path := filepath.Join(opts.TargetDir, name)
+
+	// Symlink guard (SC-FR-025): refuse escapes and loops before any
+	// operation on the stub path — a hostile symlink must not be probed,
+	// seeded, or created through.
+	if res, refused := refuseGuardedWrite(opts, name, path); refused {
+		return res
+	}
 
 	// Existence probe mirroring ensureGitignore's ReadFile +
 	// os.IsNotExist pattern. Only the error matters: the bytes of an
@@ -1977,6 +2157,13 @@ func ensureOverrideStub(opts *Options, name, content string) subToolResult {
 func ensureOpencodeGitignore(opts *Options) subToolResult {
 	path := filepath.Join(opts.TargetDir, ".opencode", ".gitignore")
 
+	// Symlink guard (SC-FR-025): refuse escapes and loops before any
+	// operation on the file — both the creation and merge branches write
+	// through this path.
+	if res, refused := refuseGuardedWrite(opts, ".opencode/.gitignore", path); refused {
+		return res
+	}
+
 	existing, readErr := opts.ReadFile(path)
 	if readErr != nil && !os.IsNotExist(readErr) {
 		// Non-"not found" error (e.g., permission denied).
@@ -1991,21 +2178,7 @@ func ensureOpencodeGitignore(opts *Options) subToolResult {
 	// created as needed — the writer must not assume the asset walk
 	// or plugin activation already created .opencode/.
 	if readErr != nil {
-		if mkErr := opts.MkdirAll(filepath.Dir(path), 0o755); mkErr != nil {
-			return subToolResult{
-				name:   ".opencode/.gitignore",
-				action: "failed",
-				detail: fmt.Sprintf("mkdir failed: %v", mkErr),
-			}
-		}
-		if writeErr := opts.WriteFile(path, []byte(opencodeGitignore), 0o644); writeErr != nil {
-			return subToolResult{
-				name:   ".opencode/.gitignore",
-				action: "failed",
-				detail: fmt.Sprintf("write failed: %v", writeErr),
-			}
-		}
-		return subToolResult{name: ".opencode/.gitignore", action: "created"}
+		return createOpencodeGitignore(opts, path)
 	}
 
 	// File present: the merge path — first drop any subverting line
@@ -2124,6 +2297,28 @@ func subvertingOpencodeGitignoreLines(content string) []string {
 	return subverting
 }
 
+// createOpencodeGitignore writes a fresh .opencode/.gitignore with the
+// canonical content, creating the .opencode directory as needed — the
+// writer must not assume the asset walk or plugin activation already
+// created it.
+func createOpencodeGitignore(opts *Options, path string) subToolResult {
+	if mkErr := opts.MkdirAll(filepath.Dir(path), 0o755); mkErr != nil {
+		return subToolResult{
+			name:   ".opencode/.gitignore",
+			action: "failed",
+			detail: fmt.Sprintf("mkdir failed: %v", mkErr),
+		}
+	}
+	if writeErr := opts.WriteFile(path, []byte(opencodeGitignore), 0o644); writeErr != nil {
+		return subToolResult{
+			name:   ".opencode/.gitignore",
+			action: "failed",
+			detail: fmt.Sprintf("write failed: %v", writeErr),
+		}
+	}
+	return subToolResult{name: ".opencode/.gitignore", action: "created"}
+}
+
 // migrateCommandDir moves files from the legacy .opencode/command/
 // directory to the canonical .opencode/commands/ directory. Handles
 // three cases: atomic rename (only old exists), per-file merge (both
@@ -2153,6 +2348,12 @@ func migrateCommandDir(opts *Options) *subToolResult {
 			action: "skipped",
 			detail: "symlink detected; manual migration required",
 		}
+	}
+
+	// Symlink guard (SC-FR-025): the rename and merge paths both write
+	// into newDir; refuse escapes and loops before any operation.
+	if res, refused := refuseGuardedWrite(opts, ".opencode/command/ → commands/", newDir); refused {
+		return &res
 	}
 
 	// Case: only old dir exists — atomic rename.
@@ -2192,30 +2393,10 @@ func migrateCommandDir(opts *Options) *subToolResult {
 		newPath := filepath.Join(newDir, name)
 
 		if _, statErr := os.Stat(newPath); statErr == nil {
-			// File exists in both dirs.
-			oldContent, rErr := opts.ReadFile(oldPath)
-			if rErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ %s: read failed: %v\n", name, rErr)
-				warned++
-				continue
-			}
-			newContent, rErr := opts.ReadFile(newPath)
-			if rErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ %s: read failed: %v\n", name, rErr)
-				warned++
-				continue
-			}
-			if !bytes.Equal(oldContent, newContent) {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ %s: conflict — kept commands/ version"+
-						" (run /uf.init for AI-assisted resolution)\n", name)
-				warned++
-			}
-			// Remove old copy (keep commands/ version).
-			_ = os.Remove(oldPath)
-			skipped++
+			// File exists in both dirs — commands/ copy always wins.
+			s, w := mergeCommandFile(opts, name, oldPath, newPath)
+			skipped += s
+			warned += w
 		} else {
 			// File only in old dir — move it.
 			if moveErr := moveFile(oldPath, newPath, opts); moveErr != nil {
@@ -2274,6 +2455,12 @@ func migrateSkillDir(opts *Options) *subToolResult {
 		}
 	}
 
+	// Symlink guard (SC-FR-025): the rename and merge paths both write
+	// into newDir; refuse escapes and loops before any operation.
+	if res, refused := refuseGuardedWrite(opts, label, newDir); refused {
+		return &res
+	}
+
 	// Case: only old dir exists — atomic rename.
 	if _, statErr := os.Stat(newDir); os.IsNotExist(statErr) {
 		if renameErr := os.Rename(oldDir, newDir); renameErr != nil {
@@ -2323,68 +2510,12 @@ func migrateSkillDir(opts *Options) *subToolResult {
 
 	var moved, duplicates, stale, conflicts, warned int
 	for _, rel := range files {
-		slashRel := filepath.ToSlash(rel)
-		oldPath := filepath.Join(oldDir, rel)
-		newPath := filepath.Join(newDir, rel)
-
-		if _, statErr := os.Stat(newPath); statErr != nil {
-			// File only in old dir — move it.
-			if mkErr := os.MkdirAll(filepath.Dir(newPath), 0o755); mkErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ skill/%s: move failed: %v\n", slashRel, mkErr)
-				warned++
-				continue
-			}
-			if moveErr := moveFile(oldPath, newPath, opts); moveErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ skill/%s: move failed: %v\n", slashRel, moveErr)
-				warned++
-				continue
-			}
-			moved++
-			continue
-		}
-
-		oldContent, rErr := opts.ReadFile(oldPath)
-		if rErr != nil {
-			_, _ = fmt.Fprintf(opts.Stdout,
-				"  ⚠ skill/%s: read failed: %v\n", slashRel, rErr)
-			warned++
-			continue
-		}
-		newContent, rErr := opts.ReadFile(newPath)
-		if rErr != nil {
-			_, _ = fmt.Fprintf(opts.Stdout,
-				"  ⚠ skill/%s: read failed: %v\n", slashRel, rErr)
-			warned++
-			continue
-		}
-		switch {
-		case bytes.Equal(oldContent, newContent):
-			if rmErr := os.Remove(oldPath); rmErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ skill/%s: remove failed: %v\n", slashRel, rmErr)
-				warned++
-				continue
-			}
-			duplicates++
-		case isScaffoldSkillFile(slashRel):
-			// Tool-owned scaffold skill: skills/ holds the
-			// current version, so the legacy copy is stale.
-			if rmErr := os.Remove(oldPath); rmErr != nil {
-				_, _ = fmt.Fprintf(opts.Stdout,
-					"  ⚠ skill/%s: remove failed: %v\n", slashRel, rmErr)
-				warned++
-				continue
-			}
-			stale++
-		default:
-			_, _ = fmt.Fprintf(opts.Stdout,
-				"  ⚠ skill/%s: conflict — kept both copies; reconcile and remove"+
-					" .opencode/skill/%s\n",
-				slashRel, slashRel)
-			conflicts++
-		}
+		m, dup, st, con, w := mergeLegacySkillFile(opts, oldDir, newDir, rel)
+		moved += m
+		duplicates += dup
+		stale += st
+		conflicts += con
+		warned += w
 	}
 
 	// Remove emptied directories deepest-first; non-empty ones
@@ -2414,6 +2545,73 @@ func isScaffoldSkillFile(slashRel string) bool {
 	return err == nil
 }
 
+// mergeLegacySkillFile merges one legacy skill file into skills/. A
+// file with no counterpart is moved (its destination directory created
+// as needed). A byte-identical copy is removed as a duplicate; a
+// differing copy of a tool-owned scaffold skill is removed as stale
+// (uf init has just written the current version under skills/); any
+// other differing copy is kept in place with a conflict warning,
+// never overwritten or deleted. It returns the counter deltas for the
+// migration report.
+func mergeLegacySkillFile(opts *Options, oldDir, newDir, rel string) (moved, duplicates, stale, conflicts, warned int) {
+	slashRel := filepath.ToSlash(rel)
+	oldPath := filepath.Join(oldDir, rel)
+	newPath := filepath.Join(newDir, rel)
+
+	if _, statErr := os.Stat(newPath); statErr != nil {
+		// File only in old dir — move it.
+		if mkErr := os.MkdirAll(filepath.Dir(newPath), 0o755); mkErr != nil {
+			_, _ = fmt.Fprintf(opts.Stdout,
+				"  ⚠ skill/%s: move failed: %v\n", slashRel, mkErr)
+			return 0, 0, 0, 0, 1
+		}
+		if moveErr := moveFile(oldPath, newPath, opts); moveErr != nil {
+			_, _ = fmt.Fprintf(opts.Stdout,
+				"  ⚠ skill/%s: move failed: %v\n", slashRel, moveErr)
+			return 0, 0, 0, 0, 1
+		}
+		return 1, 0, 0, 0, 0
+	}
+
+	oldContent, rErr := opts.ReadFile(oldPath)
+	if rErr != nil {
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ skill/%s: read failed: %v\n", slashRel, rErr)
+		return 0, 0, 0, 0, 1
+	}
+	newContent, rErr := opts.ReadFile(newPath)
+	if rErr != nil {
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ skill/%s: read failed: %v\n", slashRel, rErr)
+		return 0, 0, 0, 0, 1
+	}
+	switch {
+	case bytes.Equal(oldContent, newContent):
+		if rmErr := os.Remove(oldPath); rmErr != nil {
+			_, _ = fmt.Fprintf(opts.Stdout,
+				"  ⚠ skill/%s: remove failed: %v\n", slashRel, rmErr)
+			return 0, 0, 0, 0, 1
+		}
+		return 0, 1, 0, 0, 0
+	case isScaffoldSkillFile(slashRel):
+		// Tool-owned scaffold skill: skills/ holds the current
+		// version, so the legacy copy is stale.
+		if rmErr := os.Remove(oldPath); rmErr != nil {
+			_, _ = fmt.Fprintf(opts.Stdout,
+				"  ⚠ skill/%s: remove failed: %v\n", slashRel, rmErr)
+			return 0, 0, 0, 0, 1
+		}
+		return 0, 0, 1, 0, 0
+	default:
+		// Differing user-owned file — keep it in place with a warning.
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ skill/%s: conflict — kept both copies; reconcile and remove"+
+				" .opencode/skill/%s\n",
+			slashRel, slashRel)
+		return 0, 0, 0, 1, 0
+	}
+}
+
 // countSubdirs counts the immediate subdirectories of dir.
 func countSubdirs(dir string) int {
 	entries, err := os.ReadDir(dir)
@@ -2431,8 +2629,13 @@ func countSubdirs(dir string) int {
 
 // moveFile moves a file from src to dst. Uses os.Rename first
 // (fast, atomic on same filesystem). On failure, falls back to
-// read → write → remove.
+// read → write → remove. The destination is symlink-guarded
+// (SC-FR-025): a dst whose resolution escapes the target or loops
+// is refused before any operation.
 func moveFile(src, dst string, opts *Options) error {
+	if guardErr := checkWritePath(opts.TargetDir, dst); guardErr != nil {
+		return fmt.Errorf("move %s: %w", dst, guardErr)
+	}
 	if err := os.Rename(src, dst); err == nil {
 		return nil
 	}
@@ -2462,9 +2665,60 @@ func countMDFiles(dir string) int {
 	return count
 }
 
+// mergeCommandFile handles a command file present in both the legacy
+// and canonical directories: the commands/ copy always wins — an
+// identical legacy copy is dropped, a differing one is dropped with a
+// conflict warning. It returns duplicate and warning counts for the
+// migration report.
+func mergeCommandFile(opts *Options, name, oldPath, newPath string) (duplicates, warned int) {
+	oldContent, rErr := opts.ReadFile(oldPath)
+	if rErr != nil {
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ %s: read failed: %v\n", name, rErr)
+		return 0, 1
+	}
+	newContent, rErr := opts.ReadFile(newPath)
+	if rErr != nil {
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ %s: read failed: %v\n", name, rErr)
+		return 0, 1
+	}
+	if !bytes.Equal(oldContent, newContent) {
+		_, _ = fmt.Fprintf(opts.Stdout,
+			"  ⚠ %s: conflict — kept commands/ version"+
+				" (run /uf.init for AI-assisted resolution)\n", name)
+		warned++
+	}
+	// Remove old copy (keep commands/ version).
+	_ = os.Remove(oldPath)
+	return 1, warned
+}
+
 // agentsmdPackMarker is the heading used to detect whether the
 // Convention Packs section has already been appended to AGENTS.md.
 const agentsmdPackMarker = "## Convention Packs"
+
+// readAGENTSmd reads AGENTS.md through the injected ReadFile for the
+// section appenders. A missing AGENTS.md maps to ok=false with the
+// "skipped" disposition; any other read error maps to ok=false with the
+// "failed" disposition. ok=true carries the existing content.
+func readAGENTSmd(opts *Options, name string) (content []byte, res subToolResult, ok bool) {
+	existing, readErr := opts.ReadFile(filepath.Join(opts.TargetDir, "AGENTS.md"))
+	if readErr == nil {
+		return existing, subToolResult{}, true
+	}
+	if os.IsNotExist(readErr) {
+		return nil, subToolResult{
+			name:   name,
+			action: "skipped (no AGENTS.md)",
+		}, false
+	}
+	return nil, subToolResult{
+		name:   name,
+		action: "failed",
+		detail: fmt.Sprintf("read failed: %v", readErr),
+	}, false
+}
 
 // ensureAGENTSmdPackSection appends a "Convention Packs" section to
 // AGENTS.md listing the deployed convention packs. Idempotent: if the
@@ -2474,19 +2728,15 @@ const agentsmdPackMarker = "## Convention Packs"
 func ensureAGENTSmdPackSection(opts *Options, lang string) subToolResult {
 	agentsPath := filepath.Join(opts.TargetDir, "AGENTS.md")
 
-	existing, readErr := opts.ReadFile(agentsPath)
-	if readErr != nil {
-		if os.IsNotExist(readErr) {
-			return subToolResult{
-				name:   "AGENTS.md pack section",
-				action: "skipped (no AGENTS.md)",
-			}
-		}
-		return subToolResult{
-			name:   "AGENTS.md pack section",
-			action: "failed",
-			detail: fmt.Sprintf("read failed: %v", readErr),
-		}
+	// Symlink guard (SC-FR-025): refuse escapes and loops before any
+	// operation on AGENTS.md — the append path writes through it.
+	if res, refused := refuseGuardedWrite(opts, "AGENTS.md pack section", agentsPath); refused {
+		return res
+	}
+
+	existing, readRes, readOK := readAGENTSmd(opts, "AGENTS.md pack section")
+	if !readOK {
+		return readRes
 	}
 
 	if strings.Contains(string(existing), agentsmdPackMarker) {
@@ -2551,19 +2801,15 @@ func ensureAGENTSmdSiblingSection(opts *Options) subToolResult {
 
 	agentsPath := filepath.Join(opts.TargetDir, "AGENTS.md")
 
-	existing, readErr := opts.ReadFile(agentsPath)
-	if readErr != nil {
-		if os.IsNotExist(readErr) {
-			return subToolResult{
-				name:   "AGENTS.md sibling section",
-				action: "skipped (no AGENTS.md)",
-			}
-		}
-		return subToolResult{
-			name:   "AGENTS.md sibling section",
-			action: "failed",
-			detail: fmt.Sprintf("read failed: %v", readErr),
-		}
+	// Symlink guard (SC-FR-025): refuse escapes and loops before any
+	// operation on AGENTS.md — the append path writes through it.
+	if res, refused := refuseGuardedWrite(opts, "AGENTS.md sibling section", agentsPath); refused {
+		return res
+	}
+
+	existing, readRes, readOK := readAGENTSmd(opts, "AGENTS.md sibling section")
+	if !readOK {
+		return readRes
 	}
 
 	if strings.Contains(string(existing), agentsmdSiblingMarker) {
@@ -3224,7 +3470,7 @@ func generateDeweySources(opts *Options, force bool) *subToolResult {
 	org := extractGitHubOrg(opts)
 
 	// Generate and write the multi-repo sources config.
-	if writeErr := writeSourcesConfig(sourcesPath, currentName, siblings, parentDir, org); writeErr != nil {
+	if writeErr := writeSourcesConfig(opts.TargetDir, sourcesPath, currentName, siblings, parentDir, org); writeErr != nil {
 		return &subToolResult{
 			name:   "dewey sources",
 			action: "failed",
@@ -3302,7 +3548,12 @@ func DevcontainerContent() ([]byte, error) {
 // directory, and optionally a GitHub API source if the org name
 // was detected. The generated YAML is hand-crafted (not marshalled)
 // to produce clean, commented output.
-func writeSourcesConfig(path, currentName string, siblings []string, parentDir, org string) error {
+func writeSourcesConfig(targetDir, path, currentName string, siblings []string, parentDir, org string) error {
+	// Symlink guard (SC-FR-025): refuse escapes and loops before
+	// writing the config.
+	if guardErr := checkWritePath(targetDir, path); guardErr != nil {
+		return fmt.Errorf("write %s: %w", path, guardErr)
+	}
 	var b strings.Builder
 
 	b.WriteString("# Auto-generated by uf init. Customize as needed.\n")

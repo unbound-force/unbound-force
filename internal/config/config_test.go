@@ -82,6 +82,50 @@ func TestMerge_ZeroOverlayPreservesBase(t *testing.T) {
 	}
 }
 
+// TestMerge_ScaffoldProbeTimeout verifies the raw probe bound travels
+// through the overlay merge (SC-FR-025): a set overlay value wins, and an
+// unset overlay preserves the base value.
+func TestMerge_ScaffoldProbeTimeout(t *testing.T) {
+	base := Defaults()
+	overlay := Config{Scaffold: ScaffoldConfig{ProbeTimeoutSeconds: "10"}}
+	if got := merge(base, overlay).Scaffold.ProbeTimeoutSeconds; got != "10" {
+		t.Errorf("ProbeTimeoutSeconds = %q, want overlay value %q", got, "10")
+	}
+
+	baseWithBound := Defaults()
+	baseWithBound.Scaffold.ProbeTimeoutSeconds = "7.5"
+	if got := merge(baseWithBound, Config{}).Scaffold.ProbeTimeoutSeconds; got != "7.5" {
+		t.Errorf("ProbeTimeoutSeconds = %q, want base value %q preserved", got, "7.5")
+	}
+}
+
+// TestMerge_SetupNpmTimeout verifies the raw npm step bound travels
+// through the overlay merge (SETUP-FR-002, change
+// scaffold-v2-dual-emission): a set overlay value wins — including
+// values the v2 install path will later reject, so its fail-fast
+// error can name the operator's own value — and an unset overlay
+// preserves the base value.
+func TestMerge_SetupNpmTimeout(t *testing.T) {
+	base := Defaults()
+	overlay := Config{Setup: SetupConfig{NpmTimeoutSeconds: "150"}}
+	if got := merge(base, overlay).Setup.NpmTimeoutSeconds; got != "150" {
+		t.Errorf("NpmTimeoutSeconds = %q, want overlay value %q", got, "150")
+	}
+
+	// An out-of-range value still merges: validation fails fast at
+	// the v2 install path, not at config load.
+	overlayInvalid := Config{Setup: SetupConfig{NpmTimeoutSeconds: "1200"}}
+	if got := merge(base, overlayInvalid).Setup.NpmTimeoutSeconds; got != "1200" {
+		t.Errorf("NpmTimeoutSeconds = %q, want out-of-range value preserved for fail-fast", got)
+	}
+
+	baseWithBound := Defaults()
+	baseWithBound.Setup.NpmTimeoutSeconds = "90"
+	if got := merge(baseWithBound, Config{}).Setup.NpmTimeoutSeconds; got != "90" {
+		t.Errorf("NpmTimeoutSeconds = %q, want base value %q preserved", got, "90")
+	}
+}
+
 func TestMerge_SliceReplacement(t *testing.T) {
 	base := Config{
 		Setup: SetupConfig{Skip: []string{"a", "b"}},
@@ -179,8 +223,8 @@ func TestApplyEnvOverrides_StringFields(t *testing.T) {
 func TestApplyEnvOverrides_IntFields(t *testing.T) {
 	cfg := Defaults()
 	env := map[string]string{
-		"OLLAMA_EMBED_DIM":  "1024",
-		"UF_GATEWAY_PORT":   "9999",
+		"OLLAMA_EMBED_DIM": "1024",
+		"UF_GATEWAY_PORT":  "9999",
 	}
 	result := applyEnvOverrides(cfg, func(k string) string { return env[k] })
 
