@@ -727,6 +727,38 @@ func warnStaleCommandRefs(w io.Writer, targetDir string) {
 	_, _ = fmt.Fprintln(w, "  be updated by hand.")
 }
 
+// toolOwnedLibFiles lists the .opencode/lib runtime files that are
+// tool-owned and ship in both full and DivisorOnly modes, so
+// isToolOwned and isDivisorAsset answer from this one set. Membership
+// is data, not an || chain: the chain form grew one comparison per
+// ported file and regressed the CRAP gate at 22 entries (the v2
+// migration phase 1 port added agent-executor-v2.ts and
+// executor-watchdog.ts).
+var toolOwnedLibFiles = map[string]bool{
+	"opencode/lib/agent-executor.ts":                   true,
+	"opencode/lib/agent-executor-v2.ts":                true,
+	"opencode/lib/executor-watchdog.ts":                true,
+	"opencode/lib/branch-classification.ts":            true,
+	"opencode/lib/delegation-budget.ts":                true,
+	"opencode/lib/feedback-replies.ts":                 true,
+	"opencode/lib/gh-error.ts":                         true,
+	"opencode/lib/model-matrix.ts":                     true,
+	"opencode/lib/preflight-declared.ts":               true,
+	"opencode/lib/progress-state.ts":                   true,
+	"opencode/lib/report-recovery.ts":                  true,
+	"opencode/lib/review-dispatch-artifact.ts":         true,
+	"opencode/lib/review-dispatch-sibling-evidence.ts": true,
+	"opencode/lib/review-dispatch-lesson-proposal.ts":  true,
+	"opencode/lib/review-diff.ts":                      true,
+	"opencode/lib/review-diff-manifest.ts":             true,
+	"opencode/lib/review-matrix-disabled.ts":           true,
+	"opencode/lib/reviewer-manifest.ts":                true,
+	"opencode/lib/review-threads.ts":                   true,
+	"opencode/lib/run-timeout.ts":                      true,
+	"opencode/lib/uf-workflow-types.ts":                true,
+	"opencode/lib/unleash-templates.ts":                true,
+}
+
 // isToolOwned returns true if the file is maintained by the
 // unbound tool and should be overwritten when content differs.
 // Tool-owned files: all OpenCode commands, OpenSpec schema
@@ -765,28 +797,7 @@ func isToolOwned(relPath string) bool {
 	if isActivationGatedAsset(relPath) {
 		return true
 	}
-	if relPath == "opencode/lib/agent-executor.ts" ||
-		relPath == "opencode/lib/agent-executor-v2.ts" ||
-		relPath == "opencode/lib/executor-watchdog.ts" ||
-		relPath == "opencode/lib/branch-classification.ts" ||
-		relPath == "opencode/lib/delegation-budget.ts" ||
-		relPath == "opencode/lib/feedback-replies.ts" ||
-		relPath == "opencode/lib/gh-error.ts" ||
-		relPath == "opencode/lib/model-matrix.ts" ||
-		relPath == "opencode/lib/preflight-declared.ts" ||
-		relPath == "opencode/lib/progress-state.ts" ||
-		relPath == "opencode/lib/report-recovery.ts" ||
-		relPath == "opencode/lib/review-dispatch-artifact.ts" ||
-		relPath == "opencode/lib/review-dispatch-sibling-evidence.ts" ||
-		relPath == "opencode/lib/review-dispatch-lesson-proposal.ts" ||
-		relPath == "opencode/lib/review-diff.ts" ||
-		relPath == "opencode/lib/review-diff-manifest.ts" ||
-		relPath == "opencode/lib/review-matrix-disabled.ts" ||
-		relPath == "opencode/lib/reviewer-manifest.ts" ||
-		relPath == "opencode/lib/review-threads.ts" ||
-		relPath == "opencode/lib/run-timeout.ts" ||
-		relPath == "opencode/lib/uf-workflow-types.ts" ||
-		relPath == "opencode/lib/unleash-templates.ts" {
+	if toolOwnedLibFiles[relPath] {
 		return true
 	}
 	// The capabilities manifest is a project-owned extension point:
@@ -872,28 +883,7 @@ func isDivisorAsset(relPath string) bool {
 	if relPath == pluginManifestAsset {
 		return true
 	}
-	if relPath == "opencode/lib/agent-executor.ts" ||
-		relPath == "opencode/lib/agent-executor-v2.ts" ||
-		relPath == "opencode/lib/executor-watchdog.ts" ||
-		relPath == "opencode/lib/branch-classification.ts" ||
-		relPath == "opencode/lib/delegation-budget.ts" ||
-		relPath == "opencode/lib/feedback-replies.ts" ||
-		relPath == "opencode/lib/gh-error.ts" ||
-		relPath == "opencode/lib/model-matrix.ts" ||
-		relPath == "opencode/lib/preflight-declared.ts" ||
-		relPath == "opencode/lib/progress-state.ts" ||
-		relPath == "opencode/lib/report-recovery.ts" ||
-		relPath == "opencode/lib/review-dispatch-artifact.ts" ||
-		relPath == "opencode/lib/review-dispatch-sibling-evidence.ts" ||
-		relPath == "opencode/lib/review-dispatch-lesson-proposal.ts" ||
-		relPath == "opencode/lib/review-diff.ts" ||
-		relPath == "opencode/lib/review-diff-manifest.ts" ||
-		relPath == "opencode/lib/review-matrix-disabled.ts" ||
-		relPath == "opencode/lib/reviewer-manifest.ts" ||
-		relPath == "opencode/lib/review-threads.ts" ||
-		relPath == "opencode/lib/run-timeout.ts" ||
-		relPath == "opencode/lib/uf-workflow-types.ts" ||
-		relPath == "opencode/lib/unleash-templates.ts" {
+	if toolOwnedLibFiles[relPath] {
 		return true
 	}
 	if relPath == "uf/review-matrix.yaml" || relPath == "uf/reviewer-capabilities.yaml" ||
