@@ -6,6 +6,32 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- review-action-v2-isolation: council-review-action can now run
+  on OpenCode v2 (issue #1707, FR-022). The `opencode-version`
+  input installs the requested major exactly (2.x →
+  `@opencode/cli@2.6.6`, verified; the default stays
+  `opencode-ai@1.15.13` on v1, whose `--pure` path is unchanged).
+  v2 has no `--pure` and `OPENCODE_CONFIG_CONTENT` cannot
+  subtract a hostile checkout's own config, so the new
+  `scripts/sanitize-layout.sh` builds a sanitized scratch copy of
+  the workspace (no `.opencode/` plugins, no repo config files,
+  no `.git`; only the agent, command, and pack files return) and
+  the fused, checksum-verified artifact
+  `isolation/sanitized-opencode.json` (`plugin: []`, `mcp: {}`,
+  wildcard-deny `permissions` allowing only read/glob/grep)
+  becomes its `opencode.json`. `run-review.sh` detects the major
+  from the binary and fails closed on unknown versions or a
+  missing scratch dir; the v2 run uses `--standalone
+  --print-logs` with XDG homes pointed at a throwaway dir. The
+  `isolation-version` input must match `isolation/manifest.json`
+  (version → sha256), so isolation changes are conscious. Tests
+  36-41 cover the hostile-repo fixture (landed from the #1708
+  spike), neutralization, fail-closed drift, and the v2
+  invocation shape (141 assertions total); `test/canary-v2.sh`
+  verifies both layers live with a real v2 binary and model
+  (manual/opt-in). v2 reviews run single-agent and read-only
+  (accepted costs in council-review-action/docs/security-risks.md
+  A8). (Spec: specs/039-opencode-v2-migration FR-022)
 - finding-action-verdict: every council finding now says whether
   acting on it is worth the cost: `action` (`act-now`, `defer` or
   `dont-act`), a one-line `value_reason` and an `effort` (`S`, `M`

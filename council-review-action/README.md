@@ -17,6 +17,8 @@ your repo in three steps.
 | `meta-path` | Yes | — | Path to the PR metadata JSON |
 | `github-token` | Yes | — | GitHub token for `gh` CLI |
 | `agents-pattern` | No | `.opencode/agents/divisor-*.md` | Glob for Divisor agent files |
+| `opencode-version` | No | `1.15.13` | Exact OpenCode version. 1.x installs `opencode-ai@V` (v1 CLI, review runs from the workspace with `--pure`); 2.x installs `@opencode/cli@V` (v2 CLI, review runs from the sanitized layout) |
+| `isolation-version` | No | `1` | Fused isolation-artifact version the caller expects (v2 only); must match `isolation/manifest.json` or the run fails closed |
 
 ## Outputs
 
@@ -41,8 +43,10 @@ three-workflow chain.
 5. Discovers Divisor reviewer personas in three tiers:
    repo agents, bundled agents, or single-agent fallback
 6. Builds a review prompt referencing the repo's methodology files
-7. Invokes `opencode run` with a runtime permission sandbox
-8. Parses structured JSON output
+7. On OpenCode v2, builds a sanitized scratch layout (no repo
+   plugins, MCP servers, or config files enter the run directory)
+8. Invokes `opencode run` with a runtime permission sandbox
+9. Parses structured JSON output
 
 ## Security
 
@@ -57,6 +61,14 @@ Three layers of defense prevent tool misuse:
 3. **Agent frontmatter** — each Divisor agent's `permission:`
    config denies dangerous tools as defense-in-depth
 
+On OpenCode v2 (opt-in via `opencode-version`) the same guarantees
+hold through different mechanics: the review runs from a
+sanitized scratch layout (isolation by absence — repo plugins,
+MCP servers, and config files never enter the run directory) and
+a deny-by-default `permissions` array that allows only
+read/glob/grep. See [docs/security-risks.md](docs/security-risks.md)
+A3/A8 for both threat models.
+
 The diff stays in a file read by OpenCode's Read tool — it is
 never interpolated into the prompt string.
 
@@ -70,16 +82,23 @@ full risk register and
 council-review-action/
 ├── action.yml              # Composite action definition
 ├── README.md
+├── isolation/              # Fused, versioned v2 isolation artifact
+│   ├── sanitized-opencode.json  # plugin: [], mcp: {}, wildcard-deny permissions
+│   └── manifest.json       # version → sha256 (fail-closed drift check)
 ├── scripts/
 │   ├── prepare-diff.sh     # Noise filter + line annotation
 │   ├── build-prompt.sh     # Prompt construction
-│   ├── run-review.sh       # OpenCode invocation + sandbox
+│   ├── sanitize-layout.sh  # v2 sanitized scratch layout builder
+│   ├── run-review.sh       # OpenCode invocation + sandbox (v1/v2)
 │   ├── prefetch.sh         # PR context pre-fetch (CI, reviews)
 │   ├── parse-output.sh     # Review output parsing + filtering
 │   ├── extract-review-json.py  # JSON extraction from JSONL
 │   └── filter-diff-lines.py    # Line number validation
 ├── test/
-│   └── test-pipeline.sh    # Pipeline tests (91 assertions)
+│   ├── test-pipeline.sh    # Pipeline tests (141 assertions)
+│   ├── canary-v2.sh        # LIVE v2 isolation canary (manual/opt-in)
+│   └── fixtures/
+│       └── hostile-repo/   # Evil plugin + MCP fixture (the canaries)
 └── docs/
     ├── quickstart.md        # Quick start guide
     ├── architecture.md      # End-to-end flow, workflow chain
@@ -94,8 +113,9 @@ council-review-action/
 bash council-review-action/test/test-pipeline.sh
 ```
 
-35 scenarios with 91 assertions covering diff processing, JSON
+41 scenarios with 141 assertions covering diff processing, JSON
 extraction, prompt construction, output parsing, sandbox config
-generation, and agent frontmatter validation. See
-[docs/testing.md](docs/testing.md) for the coverage matrix and
-live integration testing instructions.
+generation, the v2 isolation surface (sanitized layout, exact
+allow list, fail-closed drift), and agent frontmatter validation.
+See [docs/testing.md](docs/testing.md) for the coverage matrix,
+the live v2 canary, and live integration testing instructions.
