@@ -1179,6 +1179,55 @@ assert_contains "missing scratch reported" \
   "SCRATCH_DIR is required on OpenCode v2" "${T41_OUT}"
 assert_ok "run never invoked" test ! -f "${V41_CAPTURE}/argv.txt"
 
+# ── Test 42: sanitize-layout.sh — non-regular files stripped ──
+echo "Test 42: sanitize-layout.sh — PR-planted symlinks never reach the scratch tree"
+
+SYMLINK_DIR=$(mktemp -d)
+SYMLINK_WS="${SYMLINK_DIR}/ws"
+SYMLINK_SCRATCH="${SYMLINK_DIR}/scratch"
+SYMLINK_OUT="${SYMLINK_DIR}/github_output.txt"
+SYMLINK_SECRET="${SYMLINK_DIR}/runner-secret.txt"
+mkdir -p "${SYMLINK_WS}/src" "${SYMLINK_WS}/.opencode/agents"
+echo 'runner-secret-value' > "${SYMLINK_SECRET}"
+echo 'agent' > "${SYMLINK_WS}/.opencode/agents/divisor-test.md"
+echo 'code' > "${SYMLINK_WS}/src/main.go"
+echo 'doc' > "${SYMLINK_WS}/README.md"
+# PR-planted non-regular entries: an absolute symlink (the secret
+# exfiltration case), a relative symlink, a symlinked directory,
+# and a hostile FIFO.
+ln -s "${SYMLINK_SECRET}" "${SYMLINK_WS}/leak"
+ln -s README.md "${SYMLINK_WS}/docs-link.md"
+ln -s "${SYMLINK_WS}/src" "${SYMLINK_WS}/src-link"
+mkfifo "${SYMLINK_WS}/hostile-fifo"
+
+SYMLINK_EXIT=0
+GITHUB_OUTPUT="${SYMLINK_OUT}" ACTION_PATH="${ACTION_ROOT}" \
+  WORKSPACE_DIR="${SYMLINK_WS}" SCRATCH_DIR="${SYMLINK_SCRATCH}" \
+  ISOLATION_VERSION="${SAN_ISOLATION_VERSION}" \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" \
+  > "${SYMLINK_DIR}/sanitize.log" 2>&1 || SYMLINK_EXIT=$?
+
+assert_eq "sanitize with planted symlinks exits 0" "0" "${SYMLINK_EXIT}"
+assert_ok "absolute symlink stripped" test ! -L "${SYMLINK_SCRATCH}/leak"
+assert_ok "relative symlink stripped" test ! -L "${SYMLINK_SCRATCH}/docs-link.md"
+assert_ok "symlinked directory stripped" test ! -L "${SYMLINK_SCRATCH}/src-link"
+assert_ok "FIFO stripped" test ! -p "${SYMLINK_SCRATCH}/hostile-fifo"
+assert_ok "regular files still copied" test -f "${SYMLINK_SCRATCH}/src/main.go"
+assert_ok "linked target still copied" test -f "${SYMLINK_SCRATCH}/README.md"
+assert_ok "agent staged" \
+  test -f "${SYMLINK_SCRATCH}/.opencode/agents/divisor-test.md"
+SYMLINK_NONREG=$(find "${SYMLINK_SCRATCH}" \( ! -type f -a ! -type d \) -print \
+  | wc -l | tr -d ' ')
+assert_eq "scratch holds only regular files and dirs" "0" "${SYMLINK_NONREG}"
+if grep -Rq 'runner-secret-value' "${SYMLINK_SCRATCH}" 2>/dev/null; then
+  echo "  FAIL: symlink target content reached the scratch tree"
+  FAIL=$((FAIL + 1))
+else
+  echo "  PASS: symlink target content never exposed"
+  PASS=$((PASS + 1))
+fi
+rm -rf "${SYMLINK_DIR}"
+
 rm -rf "${V2_DIR}" "${V41_DIR}" "${TAMPER_DIR}" "${SAN_DIR}"
 
 rm -rf "${RUN_DIR}"

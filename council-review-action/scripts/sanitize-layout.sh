@@ -130,13 +130,23 @@ stage_under "uf/packs" "*.md"
 # is discovered from the cwd), and .git (no review reads it and it
 # roughly doubles the copy). Nothing else is removed: the reviewer
 # keeps the same read surface over the PR tree it had on v1.
-tar -C "${WORKSPACE_ABS}" \
-  --exclude='./.opencode' \
-  --exclude='./.git' \
-  --exclude='./opencode.json' \
-  --exclude='./opencode.jsonc' \
-  --exclude='./.opencode.json' \
-  -cf - . | tar -C "${SCRATCH_ABS}" -xf -
+# Non-regular entries (symlinks, FIFOs, sockets, devices) never
+# reach the archive: tar preserves them as-is, and a PR-planted
+# symlink (`leak -> $RUNNER_TEMP/creds.json`) would survive into
+# the scratch tree where the review model's read/glob allows could
+# follow it — defeating the isolation-by-absence guarantee
+# (FR-022 layer 1). The find filter prunes them at the source;
+# the post-copy verification below re-asserts the invariant.
+(
+  cd "${WORKSPACE_ABS}"
+  find . \
+    \( -path './.opencode' -o -path './.git' \
+       -o -path './opencode.json' -o -path './opencode.jsonc' \
+       -o -path './.opencode.json' \) -prune -o \
+    \( ! -type d -a ! -type f \) -prune -o \
+    -print0 |
+  tar --null --no-recursion --files-from=- -cf -
+) | tar -C "${SCRATCH_ABS}" -xf -
 
 # ── Write the fused artifact as the project config (layer 2) ────
 cp "${FUSED_ARTIFACT}" "${SCRATCH_ABS}/opencode.json"
@@ -156,6 +166,14 @@ for cfg in opencode.jsonc .opencode.json; do
   [[ ! -e "${SCRATCH_ABS}/${cfg}" ]] \
     || die "sanitized layout still contains ${cfg}"
 done
+# FR-022 layer 1: the scratch tree must hold only regular files
+# and directories. A symlink, FIFO, socket, or device that slipped
+# past the copy filter could let the review model's read/glob
+# reach the runner's filesystem, so fail closed on the first
+# non-regular entry found.
+NONREGULAR=$(find "${SCRATCH_ABS}" \( ! -type f -a ! -type d \) -print -quit)
+[[ -z "${NONREGULAR}" ]] \
+  || die "sanitized layout contains non-regular entry: ${NONREGULAR}"
 COPIED_SHA=$(sha256sum "${SCRATCH_ABS}/opencode.json" | awk '{print $1}')
 [[ "${COPIED_SHA}" == "${MANIFEST_SHA}" ]] \
   || die "sanitized opencode.json does not match the fused artifact"
