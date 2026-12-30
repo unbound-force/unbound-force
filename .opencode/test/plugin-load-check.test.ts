@@ -575,22 +575,15 @@ describe("the four real plugins", () => {
   // transform registration in setup. uf-workflow registers data-driven
   // from its shared registry (port port-uf-workflow-v1-v2, D5) — no
   // literal editor.add names, so the binary load state is its coverage
-  // assertion. review-dispatch remains v1-only until ported the same way.
-  for (const id of ["invoke-agent", "uf-finale", "uf-workflow"]) {
+  // assertion. review-dispatch joined the same data-driven shape with
+  // the port-review-dispatch-v1-v2 port (FR-009 step (c), task 2.3), so
+  // its binary load state is likewise the coverage assertion.
+  for (const id of ["invoke-agent", "uf-finale", "uf-workflow", "review-dispatch"]) {
     it(`${id} is dual-entry with a non-empty declared registry`, () => {
       const source = readFileSync(join(REPO, ".opencode/plugins", id, "index.ts"), "utf8")
       expect(parseDualEntryId(source)).toBe(id)
       expect(parseRegistry(source).length).toBeGreaterThan(0)
       expect(hasTransform(source)).toBe(true)
-    })
-  }
-
-  for (const id of ["review-dispatch"]) {
-    it(`${id} is v1-only with a non-empty declared registry`, () => {
-      const source = readFileSync(join(REPO, ".opencode/plugins", id, "index.ts"), "utf8")
-      expect(parseDualEntryId(source)).toBeNull()
-      expect(parseRegistry(source).length).toBeGreaterThan(0)
-      expect(hasTransform(source)).toBe(false)
     })
   }
 

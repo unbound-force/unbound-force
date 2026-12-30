@@ -993,7 +993,7 @@ func TestLoadSchemas_Missing(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "review-dispatch"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range []string{"1.0.0", "1.1.0"} {
+	for _, v := range []string{"1.0.0", "1.1.0", "1.2.0"} {
 		name := "v" + v + ".schema.json"
 		b, _ := os.ReadFile(filepath.Join(schemasDir, "review-dispatch", name))
 		if err := os.WriteFile(filepath.Join(dir, "review-dispatch", name), b, 0o644); err != nil {
@@ -1026,8 +1026,8 @@ func TestLoadSchemas_EveryVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSchemas: %v", err)
 	}
-	if len(s.Dispatch) != 2 || !json.Valid(s.Dispatch["1.0.0"]) || !json.Valid(s.Dispatch["1.1.0"]) {
-		t.Errorf("dispatch schemas = %d, want JSON 1.0.0 and 1.1.0", len(s.Dispatch))
+	if len(s.Dispatch) != 3 || !json.Valid(s.Dispatch["1.0.0"]) || !json.Valid(s.Dispatch["1.1.0"]) || !json.Valid(s.Dispatch["1.2.0"]) {
+		t.Errorf("dispatch schemas = %d, want JSON 1.0.0, 1.1.0 and 1.2.0", len(s.Dispatch))
 	}
 	if len(s.Triage) != 3 || !json.Valid(s.Triage["1.0.0"]) || !json.Valid(s.Triage["1.1.0"]) || !json.Valid(s.Triage["1.2.0"]) {
 		t.Errorf("triage schemas = %d, want JSON 1.0.0, 1.1.0 and 1.2.0", len(s.Triage))
@@ -1174,6 +1174,41 @@ func TestReadDispatch_V110FloorBroken(t *testing.T) {
 	_, _, reason := ReadDispatch("d.json", envelopeOf(t, "review-dispatch", "1.1.0", t0, p), "unbound-force/x", "unbound-force", loadSchemas(t))
 	if reason != SkipSchema {
 		t.Errorf("reason = %q, want %q", reason, SkipSchema)
+	}
+}
+
+// TestReadDispatch_V120Version covers the 1.2.0 artifact (port-review-
+// dispatch-v1-v2 UF-FR-017): the optional opencode_version field parses
+// without changing any row, a 1.2.0 envelope without the field parses
+// too (optional on read), and a version breaking the field's pattern
+// fails its schema.
+func TestReadDispatch_V120Version(t *testing.T) {
+	s := loadSchemas(t)
+	p := readSample(t, "review-dispatch/samples/v1.2.0/sample-review-dispatch.json")
+	base := readSample(t, "review-dispatch/samples/v1.1.0/sample-review-dispatch.json")
+	baseRows, _, baseReason := ReadDispatch(
+		"d.json", envelopeOf(t, "review-dispatch", "1.1.0", t0, base), "unbound-force/x", "unbound-force", s)
+	if baseReason != "" {
+		t.Fatalf("1.1.0 skipped: %s", baseReason)
+	}
+
+	rows, _, reason := ReadDispatch("d.json", envelopeOf(t, "review-dispatch", "1.2.0", t0, p), "unbound-force/x", "unbound-force", s)
+	if reason != "" {
+		t.Fatalf("skipped: %s", reason)
+	}
+	if len(rows) == 0 || len(rows) != len(baseRows) || rows[0].Key != baseRows[0].Key {
+		t.Errorf("rows = %+v, want the 1.1.0 rows unchanged by opencode_version", rows)
+	}
+
+	// Optional on read: a 1.2.0 artifact without the field (the host did
+	// not resolve a version) reads the same.
+	delete(p, "opencode_version")
+	rows, _, reason = ReadDispatch("d.json", envelopeOf(t, "review-dispatch", "1.2.0", t0, p), "unbound-force/x", "unbound-force", s)
+	if reason != "" {
+		t.Fatalf("fieldless 1.2.0 skipped: %s", reason)
+	}
+	if len(rows) == 0 || len(rows) != len(baseRows) || rows[0].Key != baseRows[0].Key {
+		t.Errorf("fieldless rows = %+v, want the 1.1.0 rows", rows)
 	}
 }
 

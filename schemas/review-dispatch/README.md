@@ -45,6 +45,19 @@ severity floors: a CRITICAL finding's action is `act-now`, and a HIGH
 finding's is not `dont-act`. The plugin writes 1.1.0; 1.0.0 stays for
 historical reads, and every 1.0.0 artifact is valid under 1.1.0.
 
+## OpenCode Version (1.2.0)
+
+Version 1.2.0 adds one optional payload field, `opencode_version`: the
+OpenCode host version the dispatch ran under, such as `2.6.6` or
+`1.19.0`. A leading integer names the major. The plugin's persistence
+helper is the field's only writer: it resolves the version at plugin
+entry — the v2 context exposes it directly, the v1 entry reads the
+plugin runtime package, which the host versions in lockstep — and
+stamps it into every artifact it persists; a caller-supplied value is
+overridden, and an unresolved or malformed version leaves the field
+absent. The field is optional on read: every 1.1.0 and 1.0.0 artifact
+is valid under 1.2.0, and consumers ignore the field.
+
 ## Samples
 
 - `samples/sample-review-dispatch.json` is a successful PR review.
@@ -58,6 +71,7 @@ historical reads, and every 1.0.0 artifact is valid under 1.1.0.
   Hero Interface Contract envelope.
 
 - `samples/v1.1.0/` holds 1.1.0 samples with finding verdicts.
+- `samples/v1.2.0/` holds 1.2.0 samples with `opencode_version`.
 
 Files beginning with `invalid-` exercise rejected structure, enums,
 nullability, bounds, discriminators, and unknown properties.
@@ -69,3 +83,4 @@ nullability, bounds, discriminators, and unknown properties.
 | 1.0.0 | 2026-10-01 | Initial observability contract |
 | 1.0.0 | 2026-12-23 | Correction: accept `@` in model segments and `model_id`, and host-resolved advisor runs, as the plugin already wrote and validated (#1713) |
 | 1.1.0 | 2026-12-28 | Optional `action`, `value_reason` and `effort` on findings, with severity floors (finding-action-verdict) |
+| 1.2.0 | 2026-12-30 | Optional `opencode_version` payload field carrying the running OpenCode version (port-review-dispatch-v1-v2) |
