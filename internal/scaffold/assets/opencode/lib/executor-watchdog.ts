@@ -46,7 +46,6 @@ import type { BudgetClamp } from "./delegation-budget.js"
  */
 export type TimeoutKind = "wall_clock" | "idle" | "budget" | "storm"
 
-/** Limit details attached to runs that ended by a limit (timeout, storm, or exhausted budget; design D4). */
 /**
  * Advisory resume hint for a timed-out per-task delegation
  * (per-task-delegation-budgets design D3, PTB-FR-003): the files the
@@ -65,6 +64,10 @@ export interface PerTaskResumeHint {
   readonly tasks_completed: readonly string[]
 }
 
+/**
+ * Limit details attached to runs that ended by a limit (timeout, storm,
+ * or exhausted budget; design D4).
+ */
 export interface TimeoutDetails {
   readonly kind: TimeoutKind
   /** Wall clock actually applied, after any budget clamp. */
@@ -83,7 +86,6 @@ export interface TimeoutDetails {
   readonly child_active: boolean | null
   /** A question tool call was pending in the subtree at the last probe. */
   readonly pending_question: boolean
-  /**
   /**
    * Tool name of the running part with the lexicographically smallest
    * partId at abort time (DT-FR-015), validated against
@@ -112,8 +114,6 @@ export interface TimeoutDetails {
    */
   readonly resume?: PerTaskResumeHint | null
 }
-
-
 
 /**
  * Timeout for the best-effort child interrupt issued during cleanup.

@@ -2,8 +2,11 @@
  * OpenCode v2 executor for Divisor plugin runs (#714, Workstream 1).
  *
  * The v1 path (agent-executor.ts + delegation-budget.ts against the
- * v1 plugin client) stays byte-identical. This module implements the
- * same contract on the v2 plugin API:
+ * v1 plugin client) preserves its behavior and its tests, not its
+ * bytes: the watchdog extraction (executor-watchdog.ts) and the
+ * ProbeClient interface in delegation-budget.ts touch both v1 files
+ * without changing what the v1 executor does. This module implements
+ * the same contract on the v2 plugin API:
  *
  * - child session create: `ctx.session.create({ parentID, title, agent,
  *   model: { id, providerID, variant }, location })` — agent and model
@@ -175,7 +178,6 @@ export function v2MessageToMessageLike(message: V2SessionMessageInfo): MappedMes
 /** Children-page size for the probe walk: one past the probe session cap. */
 const CHILDREN_PROBE_LIMIT = 33
 
-/** Structural v1-envelope adapter over the v2 session domain, for the probe machinery. */
 /**
  * Structural v1-envelope adapter over the v2 session domain, for the probe
  * machinery. Threads each probe call's AbortSignal through to the v2
