@@ -195,9 +195,9 @@ export function createV2ProbeClient(session: V2SessionDomain): ProbeClient {
       },
       messages: async ({ path, signal, query }) => {
         const messages = await session.context({ sessionID: path.id }, opts(signal))
-        const mapped = messages.map(v2MessageToMessageLike)
         const limit = query?.limit
-        return { data: limit === undefined ? mapped : mapped.slice(-limit) }
+        const windowed = limit === undefined ? messages : messages.slice(-limit)
+        return { data: windowed.map(v2MessageToMessageLike) }
       },
       children: async ({ path, signal }) => {
         // One past MAX_PROBE_SESSIONS (32) so the probe can detect the cap
