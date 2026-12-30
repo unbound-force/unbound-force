@@ -11,6 +11,13 @@
         "thdxr"
       ]
     },
+    "@opencode/plugin": {
+      "version": "2.6.6",
+      "license": "MIT",
+      "maintained_by": "OpenCode",
+      "project_url": "https://github.com/anomalyco/opencode",
+      "registry_maintainers": ["thdxr"]
+    },
     "zod": {
       "version": "4.6.6",
       "license": "MIT",

@@ -1190,10 +1190,11 @@ func TestConfigureOpencodeJSON_DryRunSuppressesWrite(t *testing.T) {
 	// DryRun=false: dewey present -> opencode.json is written with the MCP entry.
 	dir := t.TempDir()
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  lookFoundDewey,
-		ReadFile:  os.ReadFile,
-		WriteFile: os.WriteFile,
+		TargetDir:    dir,
+		LookPath:     lookFoundDewey,
+		RuntimeProbe: stubRuntimeProbeV1,
+		ReadFile:     os.ReadFile,
+		WriteFile:    os.WriteFile,
 	}
 	configureOpencodeJSON(opts)
 	if _, err := os.Stat(filepath.Join(dir, "opencode.json")); os.IsNotExist(err) {

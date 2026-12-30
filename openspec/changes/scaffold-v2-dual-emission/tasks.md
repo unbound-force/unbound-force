@@ -12,12 +12,12 @@
 
 ## 1. Embedded Mirror & Provenance
 
-- [ ] 1.1 Update
+- [x] 1.1 Update
   `internal/scaffold/assets/opencode/package.json` to
   add pinned `@opencode/plugin@2.6.6` alongside
   `@opencode-ai/plugin@1.19.0` and `zod@4.6.6` with exact
   pins, keeping `engines` and `overrides` intact
-- [ ] 1.2 Update
+- [x] 1.2 Update
   `internal/scaffold/testdata/plugin-package-provenance.json`
   to include `@opencode/plugin@2.6.6` in the pin set and
   set `VerifiedAt` to merge date, naming `2.6.6` in PR
@@ -27,7 +27,7 @@ Checkpoint: `go test -race -count=1
 
 ## 2. Version-Gated Dual Emission
 
-- [ ] 2.1 Create the shared version-sniff helper as a new
+- [x] 2.1 Create the shared version-sniff helper as a new
   leaf package `internal/runtimeversion` (strategic spec
   task T012): major detection from `opencode --version`;
   relocate the existing `runtimeVersion` probe (today at
@@ -38,7 +38,7 @@ Checkpoint: `go test -race -count=1
   MUST be treated as probe failure (fail closed); the
   scaffold gate, doctor, and installer MUST delegate to
   it — single version decision point, no second detector
-- [ ] 2.2 Gate `uf init` emission on the shared helper per
+- [x] 2.2 Gate `uf init` emission on the shared helper per
   SC-FR-025: v1-shaped `opencode.json` / package assets
   for v1 runtimes; v2-native shapes when v2 is detected
   (`plugins` object form, `mcp.servers` nesting,
@@ -57,18 +57,18 @@ Checkpoint: `go test -race -count=1
   writes stay within the target through the existing
   scaffold write path, refusing symlink escapes and
   symlink loops
-- [ ] 2.3 Extend scaffold drift tests in
+- [x] 2.3 Extend scaffold drift tests in
   `internal/scaffold/scaffold_test.go` (and related) to
   assert both v1 and v2 golden shapes per SC-FR-027 with
   mocked `runtimeVersion`, including the ask-rule
   byte-match assertion and a failing case for a v2
   emission omitting the entry; keep `*-custom.md` exempt
   via `isToolOwned`
-- [ ] 2.4 Migrate existing individual-file plugin entries
+- [x] 2.4 Migrate existing individual-file plugin entries
   to v2 directory-form entries without duplicate
   registration on upgrade, idempotent on re-run, per
   SC-FR-031
-- [ ] 2.5 Verify the shared helper's seam per DE-007:
+- [x] 2.5 Verify the shared helper's seam per DE-007:
   registration surface (the scaffold gate, doctor, and
   installer all delegate to `internal/runtimeversion` —
   no second version detector anywhere), documented
@@ -82,13 +82,13 @@ plugin-test` plugin suite 94% floor green
 
 ## 3. Doctor
 
-- [ ] 3.1 Update `reviewPluginPackages` in
+- [x] 3.1 Update `reviewPluginPackages` in
   `internal/doctor/checks.go` to include
   `@opencode/plugin` and report installed major (v1 vs v2)
   with exact version per SC-FR-030, exposing named fields
   (`installed_major`, `installed_version`) in the doctor
   JSON payload and the text output
-- [ ] 3.2 Update
+- [x] 3.2 Update
   `internal/doctor/review_plugins_test.go` fixtures to
   cover the new pin, including the `9.9.9` broken-lock
   case and a v2-installed case asserting the named fields
@@ -98,7 +98,7 @@ passes
 
 ## 4. Installer
 
-- [ ] 4.1 Add explicit opt-in v2 install path in
+- [x] 4.1 Add explicit opt-in v2 install path in
   `internal/setup/setup.go` behind the `--opencode
   <major>` value flag (`uf setup --opencode v2`),
   accepting exactly `v1` or `v2` case-sensitive and
@@ -123,7 +123,7 @@ passes
   fail-safe);
   pin-honoring is absolute (no override flag); install
   failures abort with wrapped errors and no partial state
-- [ ] 4.2 Add post-install and doctor guidance in
+- [x] 4.2 Add post-install and doctor guidance in
   `internal/setup/setup.go` and `internal/doctor/checks.go`
   reporting which major is installed per SETUP-FR-002
   (doctor output contract owned by SC-FR-030):
@@ -135,7 +135,7 @@ and `./internal/doctor/...` pass
 
 ## 5. Devcontainer & Provenance Probe
 
-- [ ] 5.1 Verify `opencode serve --port 4096` flags in
+- [x] 5.1 Verify `opencode serve --port 4096` flags in
   `internal/scaffold/assets/devcontainer/devcontainer.json`
   remain valid on v2 CLI per SC-FR-028; add check against
   `opencode serve --help` for both majors

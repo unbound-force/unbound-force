@@ -16,6 +16,7 @@
         "internal/gate",
         "internal/gateway",
         "internal/homebrew",
+        "internal/runtimeversion",
         "internal/sandbox",
         "internal/setup"
       ]

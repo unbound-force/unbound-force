@@ -16,6 +16,7 @@ import (
 
 	"github.com/charmbracelet/lipgloss"
 
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
@@ -71,6 +72,33 @@ func stubExecCmdTimeout(outputs map[string]string, errors map[string]error) func
 	return func(_ time.Duration, name string, args ...string) ([]byte, error) {
 		return inner(name, args...)
 	}
+}
+
+// stubRuntimeProbe pins the opencode runtime probe to a fixed result so
+// tests never need a real binary (Constitution Principle IV). It mirrors
+// the scaffold's stubRuntimeProbe helpers over the same seam
+// (SC-FR-025, SC-FR-030).
+func stubRuntimeProbe(result runtimeversion.Result) func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return func(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+		return result, nil
+	}
+}
+
+// stubRuntimeProbeV1 pins a v1 runtime result, the dual-period default.
+func stubRuntimeProbeV1() func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return stubRuntimeProbe(runtimeversion.Result{
+		Major:   runtimeversion.MajorV1,
+		Version: runtimeversion.Version{Major: 1, Minor: 19, Patch: 6},
+	})
+}
+
+// stubRuntimeProbeV2 pins the v2 runtime result named by SC-FR-030's
+// reporting scenario (opencode 2.6.6).
+func stubRuntimeProbeV2() func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return stubRuntimeProbe(runtimeversion.Result{
+		Major:   runtimeversion.MajorV2,
+		Version: runtimeversion.Version{Major: 2, Minor: 6, Patch: 6},
+	})
 }
 
 // stubEvalSymlinks returns a function that resolves paths via a map.
@@ -1380,6 +1408,7 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -1929,6 +1958,7 @@ func TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -2217,7 +2247,12 @@ func TestCheckSkillIntegrity(t *testing.T) {
 	}
 }
 
-func TestDoctorRun(t *testing.T) {
+// runMinimalDoctor runs the full doctor over a minimal scaffolded tree
+// with the standard v1 stub set, failing the test when Run returns no
+// report. The full-run scenario suites (group ordering, InstallHint
+// hygiene) share this base so a new Options seam lands in one place.
+func runMinimalDoctor(t *testing.T) (*Report, error) {
+	t.Helper()
 	dir := t.TempDir()
 
 	// Create minimal scaffolded files.
@@ -2243,6 +2278,7 @@ func TestDoctorRun(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -2252,6 +2288,11 @@ func TestDoctorRun(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
+	return report, err
+}
+
+func TestDoctorRun(t *testing.T) {
+	report, err := runMinimalDoctor(t)
 	if (err != nil) != (report.Summary.Failed > 0) {
 		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
@@ -2292,7 +2333,12 @@ func TestDoctorRun(t *testing.T) {
 	}
 }
 
-func TestDoctorRun_AllPass(t *testing.T) {
+// allPassDoctorOpts builds the Options a green full run needs: the
+// complete scaffold roster (including the SC-FR-019 .opencode/.gitignore
+// the visibility advisory probes), the v1 runtime probe stub, and the
+// stub lookpath/exec set every core and replicator check answers.
+func allPassDoctorOpts(t *testing.T) Options {
+	t.Helper()
 	dir := t.TempDir()
 
 	// Create all scaffolded files.
@@ -2311,16 +2357,15 @@ func TestDoctorRun_AllPass(t *testing.T) {
 		t.Fatalf("mkdir .uf/replicator: %v", err)
 	}
 
-	replicatorOut := "✓ OK\n"
-
 	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
 	// fires during Run: a genuine exit-1 error answers check-ignore's
 	// "no rule matches", keeping the advisory a Pass so every check in
 	// the report stays green.
 	visibilityProbeErr := genuineExitOneError(t)
+	replicatorOut := "✓ OK\n"
 
 	var buf bytes.Buffer
-	opts := Options{
+	return Options{
 		TargetDir: dir,
 		Format:    "text",
 		Stdout:    &buf,
@@ -2349,10 +2394,62 @@ func TestDoctorRun_AllPass(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 	}
+}
+
+// findCheckGroup returns the named group within groups, or nil when the
+// report does not carry it.
+func findCheckGroup(groups []CheckGroup, name string) *CheckGroup {
+	for i := range groups {
+		if groups[i].Name == name {
+			return &groups[i]
+		}
+	}
+	return nil
+}
+
+// findCheckResult returns the named result within group, or nil when the
+// group does not carry it.
+func findCheckResult(group *CheckGroup, name string) *CheckResult {
+	if group == nil {
+		return nil
+	}
+	for i := range group.Results {
+		if group.Results[i].Name == name {
+			return &group.Results[i]
+		}
+	}
+	return nil
+}
+
+// assertOpenCodeNamedFields asserts the SC-FR-030 output contract on a
+// group's opencode check: the installed major and exact version surface
+// as named fields, and the message states them so the text output
+// renders them.
+func assertOpenCodeNamedFields(t *testing.T, group *CheckGroup, wantMajor, wantVersion string) {
+	t.Helper()
+	oc := findCheckResult(group, "opencode")
+	if oc == nil {
+		t.Fatal("opencode result not found in Core Tools")
+	}
+	if oc.InstalledMajor != wantMajor {
+		t.Errorf("opencode installed_major = %q, want %q", oc.InstalledMajor, wantMajor)
+	}
+	if oc.InstalledVersion != wantVersion {
+		t.Errorf("opencode installed_version = %q, want %q", oc.InstalledVersion, wantVersion)
+	}
+	wantMsg := fmt.Sprintf("v%s (%s)", wantMajor, wantVersion)
+	if !strings.Contains(oc.Message, wantMsg) {
+		t.Errorf("opencode message = %q, want it to contain %q", oc.Message, wantMsg)
+	}
+}
+
+func TestDoctorRun_AllPass(t *testing.T) {
+	opts := allPassDoctorOpts(t)
 
 	report, err := Run(opts)
 	if report == nil {
@@ -2364,6 +2461,11 @@ func TestDoctorRun_AllPass(t *testing.T) {
 	if report.Summary.Failed != 0 {
 		t.Errorf("expected 0 failures, got %d", report.Summary.Failed)
 	}
+
+	// SC-FR-030: the opencode check carries the installed major and
+	// exact version as named fields, and its message states them so
+	// the text output renders them.
+	assertOpenCodeNamedFields(t, findCheckGroup(report.Groups, "Core Tools"), "1", "1.19.6")
 }
 
 func TestExitCode(t *testing.T) {
@@ -4145,6 +4247,7 @@ func TestCheckOllama_InstalledWithModel(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -4187,6 +4290,7 @@ func TestCheckOllama_InstalledWithoutModel(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -4215,7 +4319,7 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 	opts := &Options{
 		TargetDir: dir,
 		LookPath: stubLookPath(map[string]string{
-			"go":       "/usr/local/bin/go",
+			"go":       "/usr/local/go/bin/go",
 			"opencode": "/usr/local/bin/opencode",
 		}),
 		ExecCmd: stubExecCmd(
@@ -4224,6 +4328,7 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -4250,40 +4355,7 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 // for FR-006: all doctor InstallHint fields must reference `uf`
 // or `unbound-force`, not bare `unbound `.
 func TestDoctorHints_NoBareUnboundReferences(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create minimal scaffolded files so all check groups execute.
-	createFile(t, dir, ".opencode/agents/test.md", "---\ndescription: test\n---\n# Agent")
-	createFile(t, dir, ".opencode/commands/test.md", "# Command")
-	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
-	createFile(t, dir, ".specify/config.yaml", "# config")
-	createFile(t, dir, "AGENTS.md", "# Agents")
-	createFile(t, dir, "opencode.json", `{"mcpServers":{}}`)
-
-	var buf bytes.Buffer
-	opts := Options{
-		TargetDir: dir,
-		Format:    "text",
-		Stdout:    &buf,
-		LookPath: stubLookPath(map[string]string{
-			"go":       "/usr/local/go/bin/go",
-			"opencode": "/usr/local/bin/opencode",
-		}),
-		ExecCmd: stubExecCmd(
-			map[string]string{
-				"go version": "go version go1.24.3 darwin/arm64",
-			},
-			nil,
-		),
-		EvalSymlinks: stubEvalSymlinks(nil),
-		Getenv:       stubGetenv(map[string]string{}),
-		ReadFile:     os.ReadFile,
-	}
-
-	report, err := Run(opts)
-	if report == nil {
-		t.Fatal("Run returned nil report")
-	}
+	report, err := runMinimalDoctor(t)
 	if (err != nil) != (report.Summary.Failed > 0) {
 		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
@@ -4316,6 +4388,292 @@ func TestDoctorHints_NoBareUnboundReferences(t *testing.T) {
 					r.Name, r.InstallHint)
 			}
 		}
+	}
+}
+
+// --- OpenCode major reporting tests (SC-FR-030) ---
+
+func TestCheckOpenCodeMajor_ReportsInstalledMajorAndVersion(t *testing.T) {
+	tests := []struct {
+		name            string
+		probe           func(func(string) (string, error), time.Duration) (runtimeversion.Result, error)
+		wantMajor       string
+		wantVersion     string
+		wantMessagePart string
+	}{
+		{
+			name:            "v1 runtime",
+			probe:           stubRuntimeProbeV1(),
+			wantMajor:       "1",
+			wantVersion:     "1.19.6",
+			wantMessagePart: "v1 (1.19.6)",
+		},
+		{
+			name:            "v2 runtime",
+			probe:           stubRuntimeProbeV2(),
+			wantMajor:       "2",
+			wantVersion:     "2.6.6",
+			wantMessagePart: "v2 (2.6.6)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Capture the timeout the check hands the probe: an unset
+			// configured bound must pass the helper's 5s default
+			// through unchanged (SC-FR-025).
+			var gotTimeout time.Duration
+			opts := &Options{
+				LookPath: stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+				RuntimeProbe: func(lp func(string) (string, error), d time.Duration) (runtimeversion.Result, error) {
+					gotTimeout = d
+					return tt.probe(lp, d)
+				},
+			}
+			base := CheckResult{
+				Name:     "opencode",
+				Severity: Pass,
+				Message:  "installed",
+				Detail:   "/usr/local/bin/opencode",
+			}
+
+			result := checkOpenCodeMajor(opts, base)
+
+			if result.Severity != Pass {
+				t.Errorf("severity = %v, want Pass: a reported major is never a gate", result.Severity)
+			}
+			if result.InstalledMajor != tt.wantMajor {
+				t.Errorf("InstalledMajor = %q, want %q", result.InstalledMajor, tt.wantMajor)
+			}
+			if result.InstalledVersion != tt.wantVersion {
+				t.Errorf("InstalledVersion = %q, want %q", result.InstalledVersion, tt.wantVersion)
+			}
+			if !strings.Contains(result.Message, tt.wantMessagePart) {
+				t.Errorf("message = %q, want it to contain %q", result.Message, tt.wantMessagePart)
+			}
+			if gotTimeout != runtimeversion.DefaultTimeout {
+				t.Errorf("probe timeout = %v, want the %v default", gotTimeout, runtimeversion.DefaultTimeout)
+			}
+		})
+	}
+}
+
+func TestCheckOpenCodeMajor_ProbeFailureWarnsWithoutFields(t *testing.T) {
+	probeErr := errors.New("probe refused")
+	opts := &Options{
+		LookPath: stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+			return runtimeversion.Result{}, probeErr
+		},
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed via mise",
+		Detail:   "/usr/local/bin/opencode",
+	}
+
+	result := checkOpenCodeMajor(opts, base)
+
+	if result.Severity != Warn {
+		t.Errorf("severity = %v, want Warn", result.Severity)
+	}
+	if !strings.Contains(result.Message, "major could not be verified") {
+		t.Errorf("message = %q, want it to contain %q", result.Message, "major could not be verified")
+	}
+	if !strings.Contains(result.Message, probeErr.Error()) {
+		t.Errorf("message = %q, want it to contain the probe error %q", result.Message, probeErr.Error())
+	}
+	// An unverifiable major must not leak guessed named fields.
+	if result.InstalledMajor != "" {
+		t.Errorf("InstalledMajor = %q, want empty on probe failure", result.InstalledMajor)
+	}
+	if result.InstalledVersion != "" {
+		t.Errorf("InstalledVersion = %q, want empty on probe failure", result.InstalledVersion)
+	}
+}
+
+func TestCheckOpenCodeMajor_InvalidConfiguredTimeoutFails(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured string
+	}{
+		{name: "above range", configured: "70"},
+		{name: "non-numeric", configured: "fast"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			probeCalls := 0
+			opts := &Options{
+				ProbeTimeoutSeconds: tt.configured,
+				RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+					probeCalls++
+					return runtimeversion.Result{Major: runtimeversion.MajorV2}, nil
+				},
+			}
+			base := CheckResult{
+				Name:     "opencode",
+				Severity: Pass,
+				Message:  "installed",
+				Detail:   "/usr/local/bin/opencode",
+			}
+
+			result := checkOpenCodeMajor(opts, base)
+
+			if result.Severity != Fail {
+				t.Errorf("severity = %v, want Fail", result.Severity)
+			}
+			if !strings.Contains(result.Message, tt.configured) {
+				t.Errorf("message = %q, want it to name the configured value %q", result.Message, tt.configured)
+			}
+			if !strings.Contains(result.Message, "1 to 60 seconds") {
+				t.Errorf("message = %q, want it to state the accepted bounds", result.Message)
+			}
+			// Fail fast: the probe must never run on an invalid bound.
+			if probeCalls != 0 {
+				t.Errorf("probe ran %d time(s), want 0", probeCalls)
+			}
+			if result.InstalledMajor != "" || result.InstalledVersion != "" {
+				t.Errorf("named fields = (%q, %q), want empty on invalid timeout", result.InstalledMajor, result.InstalledVersion)
+			}
+		})
+	}
+}
+
+func TestCheckOpenCodeMajor_MissingBinarySkipsProbe(t *testing.T) {
+	probeCalls := 0
+	opts := &Options{
+		TargetDir: t.TempDir(),
+		LookPath:  stubLookPathSimple(map[string]bool{}),
+		ExecCmd:   stubExecCmd(nil, nil),
+		RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+			probeCalls++
+			return runtimeversion.Result{Major: runtimeversion.MajorV2}, nil
+		},
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	env := DetectEnvironment(opts)
+	group := checkCoreTools(opts, env)
+
+	var oc *CheckResult
+	for i := range group.Results {
+		if group.Results[i].Name == "opencode" {
+			oc = &group.Results[i]
+		}
+	}
+	if oc == nil {
+		t.Fatal("opencode result not found in Core Tools")
+	}
+	if oc.Severity != Fail {
+		t.Errorf("severity = %v, want Fail", oc.Severity)
+	}
+	if oc.Message != "not found" {
+		t.Errorf("message = %q, want %q", oc.Message, "not found")
+	}
+	if oc.InstalledMajor != "" || oc.InstalledVersion != "" {
+		t.Errorf("named fields = (%q, %q), want empty: a missing binary reports no major", oc.InstalledMajor, oc.InstalledVersion)
+	}
+	if probeCalls != 0 {
+		t.Errorf("probe ran %d time(s), want 0", probeCalls)
+	}
+}
+
+func TestCheckOpenCodeMajor_JSONNamedFields(t *testing.T) {
+	opts := &Options{
+		LookPath:     stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		ExecCmd:      stubExecCmd(nil, nil),
+		RuntimeProbe: stubRuntimeProbeV2(),
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed",
+		Detail:   "/usr/local/bin/opencode",
+	}
+	group := CheckGroup{Name: "Core Tools", Results: []CheckResult{checkOpenCodeMajor(opts, base)}}
+
+	// Serialize exactly as `uf doctor --format json` does.
+	report := &Report{
+		Environment: DetectedEnvironment{Managers: []ManagerInfo{}, Platform: "test"},
+		Groups:      []CheckGroup{group},
+		Summary:     computeSummary([]CheckGroup{group}),
+	}
+	var buf bytes.Buffer
+	if err := FormatJSON(report, &buf); err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+
+	// The named fields are the machine contract (SC-FR-030): assert
+	// them on the raw payload, not only via struct round-trip.
+	for _, want := range []string{`"installed_major": "2"`, `"installed_version": "2.6.6"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("JSON payload missing %s: %s", want, buf.String())
+		}
+	}
+
+	// Parse the serialized output back and locate the result by walking
+	// group name then result name — the lookup path a JSON consumer
+	// keys on.
+	var parsed Report
+	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+
+	var oc *CheckResult
+	coreGroupFound := false
+	for i := range parsed.Groups {
+		if parsed.Groups[i].Name != "Core Tools" {
+			continue
+		}
+		coreGroupFound = true
+		for j := range parsed.Groups[i].Results {
+			if parsed.Groups[i].Results[j].Name == "opencode" {
+				oc = &parsed.Groups[i].Results[j]
+			}
+		}
+	}
+	if !coreGroupFound {
+		t.Fatal("Core Tools group not found in serialized JSON output")
+	}
+	if oc == nil {
+		t.Fatal("opencode result not found in serialized Core Tools group results")
+	}
+	if oc.InstalledMajor != "2" {
+		t.Errorf("installed_major = %q, want %q", oc.InstalledMajor, "2")
+	}
+	if oc.InstalledVersion != "2.6.6" {
+		t.Errorf("installed_version = %q, want %q", oc.InstalledVersion, "2.6.6")
+	}
+}
+
+func TestCheckOpenCodeMajor_TextOutputStatesMajor(t *testing.T) {
+	opts := &Options{
+		LookPath:     stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		RuntimeProbe: stubRuntimeProbeV2(),
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed",
+		Detail:   "/usr/local/bin/opencode",
+	}
+	group := CheckGroup{Name: "Core Tools", Results: []CheckResult{checkOpenCodeMajor(opts, base)}}
+	report := &Report{
+		Environment: DetectedEnvironment{Managers: []ManagerInfo{}, Platform: "test"},
+		Groups:      []CheckGroup{group},
+		Summary:     computeSummary([]CheckGroup{group}),
+	}
+
+	var buf bytes.Buffer
+	if err := FormatText(report, &buf); err != nil {
+		t.Fatalf("FormatText: %v", err)
+	}
+
+	// SC-FR-030: the text output states which major is installed.
+	if !strings.Contains(buf.String(), "v2 (2.6.6)") {
+		t.Errorf("text output = %q, want it to state %q", buf.String(), "v2 (2.6.6)")
 	}
 }
 

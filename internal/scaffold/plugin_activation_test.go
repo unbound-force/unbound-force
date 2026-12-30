@@ -14,65 +14,6 @@ import (
 	"testing"
 )
 
-func TestParseRuntimeVersion_AcceptsAnchoredASCIIVersions(t *testing.T) {
-	tests := []struct {
-		name         string
-		output       string
-		allowVPrefix bool
-		want         runtimeVersion
-	}{
-		{name: "node v prefix", output: "v20.0.0", allowVPrefix: true, want: runtimeVersion{20, 0, 0}},
-		{name: "node without v prefix", output: "24.1.2\n", allowVPrefix: true, want: runtimeVersion{24, 1, 2}},
-		{name: "npm CRLF and ASCII edge trim", output: "\t 11.6.2 \t\r\n", want: runtimeVersion{11, 6, 2}},
-		{name: "uint32 boundary", output: "24.4294967295.0", allowVPrefix: true, want: runtimeVersion{24, 4294967295, 0}},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			got, err := parseRuntimeVersion([]byte(test.output), test.allowVPrefix)
-			if err != nil {
-				t.Fatalf("parseRuntimeVersion() error: %v", err)
-			}
-			if got != test.want {
-				t.Errorf("parseRuntimeVersion() = %+v, want %+v", got, test.want)
-			}
-		})
-	}
-}
-
-func TestParseRuntimeVersion_RejectsMalformedAndOverflowValues(t *testing.T) {
-	tests := []struct {
-		name         string
-		output       string
-		allowVPrefix bool
-	}{
-		{name: "explicit npm v prefix", output: "v10.11.0"},
-		{name: "major leading zero", output: "020.1.1", allowVPrefix: true},
-		{name: "minor leading zero", output: "20.01.1", allowVPrefix: true},
-		{name: "patch leading zero", output: "20.1.01", allowVPrefix: true},
-		{name: "major overflow", output: "4294967296.1.1", allowVPrefix: true},
-		{name: "minor overflow", output: "20.4294967296.1", allowVPrefix: true},
-		{name: "patch overflow", output: "20.1.4294967296", allowVPrefix: true},
-		{name: "malformed major", output: "x20.1.1", allowVPrefix: true},
-		{name: "malformed minor", output: "20.x1.1", allowVPrefix: true},
-		{name: "malformed patch", output: "20.1.x1", allowVPrefix: true},
-		{name: "trailing garbage", output: "20.1.1garbage", allowVPrefix: true},
-		{name: "negative component", output: "-20.1.1", allowVPrefix: true},
-		{name: "float component", output: "20.1.1.0", allowVPrefix: true},
-		{name: "empty component", output: "20..1", allowVPrefix: true},
-		{name: "whitespace component", output: "20. 1.1", allowVPrefix: true},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			_, err := parseRuntimeVersion([]byte(test.output), test.allowVPrefix)
-			if err == nil {
-				t.Error("parseRuntimeVersion() want error, got nil")
-			}
-		})
-	}
-}
-
 func TestRun_InstallsProbesAndAtomicallyActivatesReviewPlugins(t *testing.T) {
 	targetDir := t.TempDir()
 	opencodeDir := filepath.Join(targetDir, ".opencode")
@@ -102,6 +43,10 @@ func TestRun_InstallsProbesAndAtomicallyActivatesReviewPlugins(t *testing.T) {
 		TargetDir: targetDir,
 		Version:   "1.0.0-test",
 		Stdout:    &bytes.Buffer{},
+		// Pin the runtime probe to v1 so the opencode.json emission is
+		// deterministic (SC-FR-025); the LookPath stub below resolves
+		// "opencode" for plugin activation, not for a real probe run.
+		RuntimeProbe: stubRuntimeProbeV1,
 		LookPath: func(name string) (string, error) {
 			events = append(events, "lookpath "+name)
 			switch name {
@@ -1266,22 +1211,7 @@ func TestSCFR003_RunPreservesTargetDevDependencies(t *testing.T) {
 }
 
 func TestPreservePluginDevDependencies_RestoresRepositoryManifest(t *testing.T) {
-	root := findProjectRoot(t)
-	if root == "" {
-		t.Fatal("project root not found")
-	}
-	repo, err := os.ReadFile(filepath.Join(root, ".opencode", "package.json"))
-	if err != nil {
-		t.Fatalf("read repository manifest: %v", err)
-	}
-	shipped, err := assetContent(pluginManifestAsset)
-	if err != nil {
-		t.Fatalf("read shipped manifest: %v", err)
-	}
-	// uf init over this repository must leave its dev manifest untouched.
-	if got := preservePluginDevDependencies(shipped, repo); !bytes.Equal(got, repo) {
-		t.Errorf("merged manifest differs from the repository manifest:\n%s", got)
-	}
+	assertRepositoryManifestFixedPoint(t, preservePluginDevDependencies)
 }
 
 func TestPreservePluginDevDependencies_Cases(t *testing.T) {

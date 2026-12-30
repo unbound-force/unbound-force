@@ -343,6 +343,10 @@ func runDoctor(p doctorParams) error {
 		opts.SkipChecks = cfg.Doctor.Skip
 		opts.ToolSeverities = cfg.Doctor.Tools
 		opts.EmbeddingModel = cfg.Embedding.Model
+		// The opencode version probe honors the shared probe bound
+		// (SC-FR-025): one knob for the same helper across commands.
+		// The opencode check parses it fail-closed.
+		opts.ProbeTimeoutSeconds = cfg.Scaffold.ProbeTimeoutSeconds
 	}
 
 	report, err := doctor.Run(opts)
@@ -404,28 +408,37 @@ Exit code 1 when any check fails.`,
 
 // setupParams holds testable parameters for the setup command.
 type setupParams struct {
-	targetDir string
-	dryRun    bool
-	yesFlag   bool
-	stdout    io.Writer
-	stderr    io.Writer
+	targetDir          string
+	dryRun             bool
+	yesFlag            bool
+	opencodeMajor      string
+	opencodeMajorGiven bool
+	stdout             io.Writer
+	stderr             io.Writer
 }
 
 // runSetup executes the setup command with testable parameters.
 func runSetup(p setupParams) error {
 	cfg, _ := config.Load(config.LoadOptions{ProjectDir: p.targetDir})
 	opts := setup.Options{
-		TargetDir: p.targetDir,
-		DryRun:    p.dryRun,
-		YesFlag:   p.yesFlag,
-		Stdout:    p.stdout,
-		Stderr:    p.stderr,
-		Version:   version,
+		TargetDir:          p.targetDir,
+		DryRun:             p.dryRun,
+		YesFlag:            p.yesFlag,
+		Stdout:             p.stdout,
+		Stderr:             p.stderr,
+		Version:            version,
+		OpencodeMajor:      p.opencodeMajor,
+		OpencodeMajorGiven: p.opencodeMajorGiven,
 	}
 	if cfg != nil {
 		opts.PackageManager = cfg.Setup.PackageManager
 		opts.SkipTools = cfg.Setup.Skip
 		opts.ToolMethods = cfg.Setup.Tools
+		opts.NpmTimeoutSeconds = cfg.Setup.NpmTimeoutSeconds
+		// The opencode version probe behind the post-install major
+		// report honors the shared probe bound (SC-FR-025): one knob
+		// for the same helper across commands, as in runDoctor.
+		opts.ProbeTimeoutSeconds = cfg.Scaffold.ProbeTimeoutSeconds
 		opts.EmbeddingModel = cfg.Embedding.Model
 		opts.EmbeddingDimensions = cfg.Embedding.Dimensions
 	}
@@ -442,7 +455,10 @@ in opencode.json, and scaffold project files. Idempotent -- safe
 to run multiple times.
 
 Use --dry-run to preview actions without executing.
-Use --yes to skip confirmation prompts for curl|bash installs.`,
+Use --yes to skip confirmation prompts for curl|bash installs.
+Use --opencode v2 to install the pinned opencode v2 runtime from
+npm with integrity verification (opt-in; version-manager pins are
+always honored).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			yesFlag, _ := cmd.Flags().GetBool("yes")
@@ -456,17 +472,29 @@ Use --yes to skip confirmation prompts for curl|bash installs.`,
 				dir = cwd
 			}
 
+			// Only a provided --opencode flag is validated by the
+			// setup package; an absent flag means the default (v1)
+			// install path (SETUP-FR-002, FR-019).
+			opencodeMajor := ""
+			opencodeMajorGiven := cmd.Flags().Changed("opencode")
+			if opencodeMajorGiven {
+				opencodeMajor, _ = cmd.Flags().GetString("opencode")
+			}
+
 			return runSetup(setupParams{
-				targetDir: dir,
-				dryRun:    dryRun,
-				yesFlag:   yesFlag,
-				stdout:    cmd.OutOrStdout(),
-				stderr:    cmd.ErrOrStderr(),
+				targetDir:          dir,
+				dryRun:             dryRun,
+				yesFlag:            yesFlag,
+				opencodeMajor:      opencodeMajor,
+				opencodeMajorGiven: opencodeMajorGiven,
+				stdout:             cmd.OutOrStdout(),
+				stderr:             cmd.ErrOrStderr(),
 			})
 		},
 	}
 	cmd.Flags().String("dir", ".", "Target directory for setup")
 	cmd.Flags().Bool("dry-run", false, "Print actions without executing")
 	cmd.Flags().Bool("yes", false, "Skip confirmation prompts")
+	cmd.Flags().String("opencode", "", "OpenCode major to install: v1 or v2 (v2 is opt-in; absent means the default v1 path)")
 	return cmd
 }

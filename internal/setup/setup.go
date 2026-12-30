@@ -7,6 +7,7 @@
 package setup
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
@@ -16,9 +17,11 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/unbound-force/unbound-force/internal/config"
 	"github.com/unbound-force/unbound-force/internal/doctor"
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
@@ -94,6 +97,60 @@ type Options struct {
 	// EmbeddingDimensions is the embedding vector dimension from config.
 	// Defaults to 256.
 	EmbeddingDimensions int
+
+	// OpencodeMajor is the raw --opencode flag value (SETUP-FR-002).
+	// It is only ever read by resolveRequestedMajor; no downstream
+	// command, config write, or environment variable sees it.
+	OpencodeMajor string
+
+	// OpencodeMajorGiven reports whether the --opencode flag was
+	// provided at all. False means the flag was absent and the
+	// installer takes the default (v1) path — v2 stays opt-in until
+	// cutover (FR-019). When true, Run validates OpencodeMajor
+	// fail-closed before any install or detection step: exactly "v1"
+	// or "v2", case-sensitive, no default fallback, no partial state.
+	OpencodeMajorGiven bool
+
+	// NpmTimeoutSeconds bounds each npm network step of the opencode
+	// v2 install path (SETUP-FR-002) as a raw string: empty means the
+	// 120-second default, and a value outside the accepted
+	// 1-to-900-second range fails fast when the v2 install path
+	// starts, before any network step. A string keeps non-numeric
+	// values nameable in the fail-fast error instead of dying in
+	// YAML decode; goccy/go-yaml coerces bare numbers ("150", "7.5")
+	// into the string field.
+	NpmTimeoutSeconds string
+
+	// ExecBounded runs a command bound by ctx and returns combined
+	// output (default: exec.CommandContext). The ctx deadline both
+	// kills a hung process and, through the caller's ctx.Err()
+	// check, classifies step expiry (SETUP-FR-002 network bounds).
+	ExecBounded func(ctx context.Context, name string, args ...string) ([]byte, error)
+
+	// ProbeTimeoutSeconds bounds the opencode version probe behind
+	// the post-install major report (SETUP-FR-002) as a raw string
+	// merged from the shared scaffold config key — one knob for the
+	// same helper across commands. Empty means the 5-second default,
+	// and a value outside the accepted 1-to-60-second range fails
+	// closed at the report through runtimeversion.ParseTimeout,
+	// naming the received value and the accepted bounds, instead of
+	// clamping or hanging (SC-FR-025). A string keeps non-numeric
+	// values nameable in the fail-closed warning instead of dying in
+	// YAML decode.
+	ProbeTimeoutSeconds string
+
+	// RuntimeProbe reports the opencode runtime's major version line
+	// through the shared internal/runtimeversion helper — the single
+	// version decision point (SC-FR-025, design D1). It receives the
+	// setup LookPath seam and the parsed probe bound. The default
+	// (defaultRuntimeProbe) delegates to runtimeversion.Probe, so the
+	// installer never grows its own version detector; the post-install
+	// major report (SETUP-FR-002) consumes the result to name the
+	// installed major and exact version. Tests stub this field instead
+	// of installing a binary. The default binds at the report call
+	// site (printInstalledOpenCodeMajor), not in defaults(): the extra
+	// branch there tipped defaults over the CRAP gate.
+	RuntimeProbe func(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error)
 }
 
 // defaults fills zero-value fields with production implementations.
@@ -134,11 +191,32 @@ func (o *Options) defaults() {
 	if o.ResolveRelease == nil {
 		o.ResolveRelease = o.defaultResolveRelease
 	}
+	if o.ExecBounded == nil {
+		// The ctx deadline both kills a hung process and, through
+		// the caller's ctx.Err() check, classifies step expiry
+		// (SETUP-FR-002). Defined inline with the other defaults
+		// so the exec contract lives in one place.
+		o.ExecBounded = func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return exec.CommandContext(ctx, name, args...).CombinedOutput()
+		}
+	}
 }
 
 // defaultExecCmd is the production implementation of ExecCmd.
 func defaultExecCmd(name string, args ...string) ([]byte, error) {
 	return exec.Command(name, args...).CombinedOutput()
+}
+
+// defaultRuntimeProbe is the production RuntimeProbe: it delegates to
+// runtimeversion.Probe, the single version decision point (SC-FR-025,
+// design D1). setup MUST NOT grow a second version detector; this
+// wrapper only adapts the setup LookPath seam and the parsed probe
+// bound to the helper's Options.
+func defaultRuntimeProbe(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+	return runtimeversion.Probe(runtimeversion.Options{
+		LookPath: lookPath,
+		Timeout:  timeout,
+	})
 }
 
 // repoPattern validates the GitHub "owner/repo" format per D7.
@@ -386,6 +464,14 @@ type stepDef struct {
 func Run(opts Options) error {
 	opts.defaults()
 
+	// The --opencode value is validated before any install or
+	// detection step (SETUP-FR-002): an invalid request aborts with
+	// an error naming the received value and the accepted set, with
+	// no default fallback and no partial state.
+	if _, err := resolveRequestedMajor(opts.OpencodeMajorGiven, opts.OpencodeMajor); err != nil {
+		return err
+	}
+
 	// Platform guard: Windows is not supported (FR-037).
 	if runtime.GOOS == "windows" {
 		return fmt.Errorf("platform not supported: doctor and setup require macOS or Linux")
@@ -575,6 +661,10 @@ func printSummary(opts *Options, results []stepResult) error {
 
 	fmt.Fprintln(opts.Stdout, "Setup complete! Run `uf doctor` to verify.")
 
+	// Post-install major report (SETUP-FR-002): the completion
+	// summary names the installed major and exact version.
+	printInstalledOpenCodeMajor(opts)
+
 	// Embedding model alignment note.
 	fmt.Fprintln(opts.Stdout)
 	fmt.Fprintln(opts.Stdout, "Note: Replicator and Dewey are configured to use "+opts.embeddingModel()+".")
@@ -585,8 +675,83 @@ func printSummary(opts *Options, results []stepResult) error {
 	return nil
 }
 
-// installOpenCode installs OpenCode if missing per FR-022/FR-036.
+// printInstalledOpenCodeMajor prints the post-install major report
+// (SETUP-FR-002): the completion summary names the installed opencode
+// major and exact version, for example "OpenCode installed: v2
+// (2.6.6)". The report is a statement of machine state, not of intent:
+// the major comes from the shared runtimeversion helper through the
+// RuntimeProbe seam — the single version decision point (SC-FR-025,
+// design D1) — so the installer never grows its own version detector,
+// and `uf doctor` reporting keeps following the output contract owned
+// by SC-FR-030 instead of this line re-declaring its fields.
+//
+// A dry run installs nothing and reports nothing. A machine with no
+// opencode on PATH — skipped by config, or pin-honored without a
+// binary (SETUP-FR-001) — has no installed major to name, and the step
+// results above already report what happened, including the detected
+// manager for an honored pin. A configured probe bound that fails
+// validation, or a present binary whose major cannot be verified, is
+// surfaced as a stderr warning naming the error — never clamped, never
+// a guessed major.
+func printInstalledOpenCodeMajor(opts *Options) {
+	if opts.DryRun {
+		return
+	}
+	if _, err := opts.LookPath("opencode"); err != nil {
+		return
+	}
+	timeout, err := runtimeversion.ParseTimeout(opts.ProbeTimeoutSeconds)
+	if err != nil {
+		fmt.Fprintf(opts.Stderr, "warning: %v — the installed OpenCode major was not reported\n", err)
+		return
+	}
+	// The single default-binding point for the probe seam: defaults()
+	// deliberately does not assign RuntimeProbe, because the extra
+	// branch tipped defaults over the CRAP gate. The guard mirrors
+	// doctor's checkOpenCodeMajor (SC-FR-030), which defends the same
+	// way against callers that skip defaults().
+	probe := opts.RuntimeProbe
+	if probe == nil {
+		probe = defaultRuntimeProbe
+	}
+	probed, err := probe(opts.LookPath, timeout)
+	if err != nil {
+		fmt.Fprintf(opts.Stderr, "warning: installed OpenCode major could not be verified: %v\n", err)
+		return
+	}
+	fmt.Fprintf(opts.Stdout, "OpenCode installed: %s (%s)\n", probed.Major, probed.Version)
+}
+
+// installOpenCode installs OpenCode if missing per FR-022/FR-036 and
+// SETUP-FR-001/002. Version-manager pins are honored before any
+// install path — pin-honoring is absolute, so neither the default
+// path nor the explicit --opencode v2 request installs a second
+// unpinned copy on a pinning host. The explicit v2 request installs
+// the pinned npm package with fail-closed integrity verification;
+// the default and v1 paths keep the Homebrew/curl chain.
 func installOpenCode(opts *Options, env doctor.DetectedEnvironment) stepResult {
+	// Pin detection precedes every install path (SETUP-FR-001).
+	pin := detectOpencodePin(opts)
+	if pin.pinned {
+		return opencodePinHonored(opts, pin)
+	}
+
+	// Fail closed on an invalid --opencode value here too: Run
+	// already validated it, so this only fires for direct callers
+	// that bypassed Run — never a silent fallback to v1.
+	major, err := resolveRequestedMajor(opts.OpencodeMajorGiven, opts.OpencodeMajor)
+	if err != nil {
+		return stepResult{name: "OpenCode", action: "failed", detail: "invalid --opencode value", err: err}
+	}
+
+	// The explicit v2 request installs the pinned runtime even when
+	// a binary is already present (npm install of the same pinned
+	// version is idempotent); the default and v1 paths keep the
+	// already-installed short-circuit below.
+	if major == runtimeversion.MajorV2 {
+		return installOpenCodeV2(opts)
+	}
+
 	if _, err := opts.LookPath("opencode"); err == nil {
 		return stepResult{name: "OpenCode", action: "already installed"}
 	}

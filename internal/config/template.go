@@ -18,6 +18,7 @@ func Template() string {
 # Controls how ` + "`uf setup`" + ` installs tools.
 # setup:
 #   package_manager: auto        # auto | homebrew | dnf | apt | manual
+#   npm_timeout_seconds: "120"   # seconds per npm network step for --opencode v2 (1-900)
 #   skip: []                     # tool names to skip: [ollama, dewey, ...]
 #   tools:                       # per-tool install overrides
 #     opencode:

@@ -455,15 +455,54 @@ func TestNewSetupCmd_FlagRegistered(t *testing.T) {
 	if yesFlag == nil {
 		t.Error("expected --yes flag")
 	}
+	// SETUP-FR-002: the --opencode value flag documents its accepted
+	// set, and the Long help names the opt-in v2 path.
+	opencodeFlag := cmd.Flags().Lookup("opencode")
+	if opencodeFlag == nil {
+		t.Fatal("expected --opencode flag")
+	}
+	if !strings.Contains(opencodeFlag.Usage, "v1 or v2") {
+		t.Errorf("expected --opencode usage to name the accepted set, got %q", opencodeFlag.Usage)
+	}
+	if !strings.Contains(cmd.Long, "--opencode v2") {
+		t.Errorf("expected Long help to mention --opencode v2:\n%s", cmd.Long)
+	}
 }
 
 func TestSetupParamsStruct(t *testing.T) {
 	_ = setupParams{
-		targetDir: ".",
-		dryRun:    true,
-		yesFlag:   true,
-		stdout:    nil,
-		stderr:    nil,
+		targetDir:          ".",
+		dryRun:             true,
+		yesFlag:            true,
+		opencodeMajor:      "v2",
+		opencodeMajorGiven: true,
+		stdout:             nil,
+		stderr:             nil,
+	}
+}
+
+// TestNewSetupCmd_OpencodeInvalidValueFailsClosed runs the real
+// command path with an invalid --opencode value and verifies the
+// fail-closed abort: the command errors naming the received value
+// and the accepted set, before any install or detection step.
+func TestNewSetupCmd_OpencodeInvalidValueFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	cmd := newSetupCmd()
+	root := &cobra.Command{Use: "uf"}
+	root.AddCommand(cmd)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"setup", "--dir", dir, "--opencode", "V2"})
+
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("expected the invalid --opencode value to fail the command")
+	}
+	for _, want := range []string{`"V2"`, `"v1"`, `"v2"`, "no default fallback"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
 	}
 }
 
