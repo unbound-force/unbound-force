@@ -138,6 +138,14 @@ const TRANSFORM_CALL = /\.tool\s*\.\s*transform\b/
 const DEFAULT_SETTLE_TIMEOUT_MS = 120_000
 const POLL_INTERVAL_MS = 3_000
 
+/** Per-call bound for every real spawn. A hung v2 binary or a stuck
+ * sleep(1) must degrade to one more non-settled poll — the settle
+ * deadline then fails the job — never block past it up to the
+ * runner's default job timeout. A timed-out poll reports ETIMEDOUT
+ * through the spawn error detail line. */
+const POLL_TIMEOUT_MS = 30_000
+const SLEEP_KILL_GRACE_MS = 5_000
+
 /** Usage line printed on argument errors. */
 const USAGE =
   "usage: node .opencode/lib/plugin-load-check.ts <v2-binary> [--root <dir>] [--xdg <dir>] [--settle-timeout-ms <n>]"
@@ -312,11 +320,15 @@ export function classify(entry: PluginEntry, source: string, rowId: string): Plu
 /** Real runner: `<binary> plugin list` at the repo root with the four
  * XDG exports pointed inside xdgDir (FR-015 isolation posture). The
  * spawn error, when present, rides stderr so the settle deadline
- * diagnostic carries it. */
+ * diagnostic carries it. Each call is bounded by POLL_TIMEOUT_MS so a
+ * hung CLI degrades to a non-settled poll instead of stalling the
+ * probe indefinitely. */
 export const realRunner: PluginListRunner = (binary, root, xdgDir) => {
   const result = spawnSync(binary, ["plugin", "list"], {
     cwd: root,
     encoding: "utf8",
+    timeout: POLL_TIMEOUT_MS,
+    killSignal: "SIGKILL",
     env: {
       ...process.env,
       XDG_CONFIG_HOME: join(xdgDir, "config"),
@@ -456,10 +468,16 @@ export function renderReport(outcomes: PluginOutcome[], binary: string, root: st
 /** Real sleep: a pause via the sleep(1) binary (CI is Linux; the
  * probe is a synchronous CLI, not a vitest test). Subsecond requests
  * round up to one second, which only the first poll after a fresh
- * boot ever pays.
+ * boot ever pays. The spawn is bounded too: a stuck sleep(1) is
+ * killed SLEEP_KILL_GRACE_MS past its requested duration instead of
+ * blocking the poll indefinitely.
  * @param ms Milliseconds to sleep. */
 export const realSleep = (ms: number): void => {
-  spawnSync("sleep", [String(Math.max(1, Math.round(ms / 1000)))])
+  const seconds = Math.max(1, Math.round(ms / 1000))
+  spawnSync("sleep", [String(seconds)], {
+    timeout: seconds * 1000 + SLEEP_KILL_GRACE_MS,
+    killSignal: "SIGKILL",
+  })
 }
 
 /** Run the load check.
