@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { afterAll, describe, expect, it } from "vitest"
+import type { PluginInput } from "@opencode-ai/plugin"
+import { z } from "zod"
 
 import { parseRegistry } from "../lib/tool-inventory.js"
 import {
@@ -26,6 +28,8 @@ import {
   type PluginListRunner,
   type PluginOutcome,
 } from "../lib/plugin-load-check.js"
+import UfWorkflowPlugin from "../plugins/uf-workflow/index.js"
+import { withBun } from "./helpers/bun-runtime.js"
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url))
 const roots: string[] = []
@@ -566,11 +570,13 @@ describe("main", () => {
 
 describe("the four real plugins", () => {
   // Upstream d81bbd94 ported invoke-agent to the dual-entry shape the
-  // plugin-dual-entry contract mandates (PR #1702), and this change
-  // ports uf-finale the same way: Plugin.define wrapped, v1 registry
-  // kept, transform registrations in setup. The other two plugins
-  // remain v1-only until ported the same way.
-  for (const id of ["invoke-agent", "uf-finale"]) {
+  // plugin-dual-entry contract mandates (PR #1702), and uf-finale and
+  // uf-workflow followed: Plugin.define wrapped, v1 registry kept,
+  // transform registration in setup. uf-workflow registers data-driven
+  // from its shared registry (port port-uf-workflow-v1-v2, D5) — no
+  // literal editor.add names, so the binary load state is its coverage
+  // assertion. review-dispatch remains v1-only until ported the same way.
+  for (const id of ["invoke-agent", "uf-finale", "uf-workflow"]) {
     it(`${id} is dual-entry with a non-empty declared registry`, () => {
       const source = readFileSync(join(REPO, ".opencode/plugins", id, "index.ts"), "utf8")
       expect(parseDualEntryId(source)).toBe(id)
@@ -579,7 +585,7 @@ describe("the four real plugins", () => {
     })
   }
 
-  for (const id of ["review-dispatch", "uf-workflow"]) {
+  for (const id of ["review-dispatch"]) {
     it(`${id} is v1-only with a non-empty declared registry`, () => {
       const source = readFileSync(join(REPO, ".opencode/plugins", id, "index.ts"), "utf8")
       expect(parseDualEntryId(source)).toBeNull()
@@ -587,6 +593,112 @@ describe("the four real plugins", () => {
       expect(hasTransform(source)).toBe(false)
     })
   }
+
+  it("uf-workflow registers its 42 declared tools data-driven through one v2 transform", async () => {
+    const source = readFileSync(join(REPO, ".opencode/plugins/uf-workflow/index.ts"), "utf8")
+    const declared = parseRegistry(source).map((t) => t.name)
+    expect(declared).toHaveLength(42)
+
+    // Runtime view of one v1-registered tool from server().
+    interface V1Tool {
+      readonly description: string
+      readonly args?: Record<string, unknown>
+      readonly execute: (
+        args: Record<string, unknown>,
+        context: { sessionID: string },
+      ) => Promise<{ output: string }>
+    }
+    // One tool registration captured by the fake ToolEditor.add.
+    interface V2Tool {
+      readonly name: string
+      readonly description: string
+      readonly input: unknown
+      readonly execute: (rawInput: unknown, callContext: unknown) => Promise<{ content: string }>
+    }
+
+    const registered: V2Tool[] = []
+    let transformCalls = 0
+    let disposed = false
+    const fakeContext = {
+      location: { directory: "/v2-host/uf-workflow-workspace" },
+      session: {},
+      model: undefined,
+      tool: {
+        transform: async (
+          mutate: (editor: { add: (info: V2Tool) => void }) => void,
+        ): Promise<{ dispose: () => Promise<void> }> => {
+          transformCalls += 1
+          mutate({
+            add: (info) => {
+              registered.push(info)
+            },
+          })
+          return {
+            dispose: async () => {
+              disposed = true
+            },
+          }
+        },
+      },
+    }
+    const v2Entry = UfWorkflowPlugin as unknown as {
+      readonly id: string
+      readonly setup: (context: unknown) => Promise<() => Promise<void>>
+    }
+    expect(v2Entry.id).toBe("uf-workflow")
+
+    let dispose: (() => Promise<void>) | undefined
+    let v1Tools: Record<string, V1Tool> = {}
+    await withBun(async () => {
+      dispose = await v2Entry.setup(fakeContext)
+      const hooks = await UfWorkflowPlugin.server({
+        directory: "/v2-host/uf-workflow-workspace",
+        worktree: "/v2-host/uf-workflow-workspace",
+        client: {} as PluginInput["client"],
+      } as PluginInput)
+      v1Tools = (hooks.tool ?? {}) as unknown as Record<string, V1Tool>
+    })
+
+    // One transform call registered exactly the declared tool set.
+    expect(transformCalls).toBe(1)
+    expect(registered.map((t) => t.name).sort()).toEqual([...declared].sort())
+
+    // Single-sourcing: every v2 description equals its v1 descriptor's,
+    // and every v2 JSON Schema input derives from the same zod shape
+    // (UF-FR-008: z.toJSONSchema, never hand-authored).
+    for (const t of registered) {
+      const v1Tool = v1Tools[t.name]
+      expect(v1Tool, t.name).toBeDefined()
+      expect(t.description, t.name).toBe(v1Tool?.description)
+      const rawShape = (v1Tool?.args ?? {}) as Parameters<typeof z.object>[0]
+      expect(t.input, t.name).toEqual(z.toJSONSchema(z.object(rawShape)))
+    }
+
+    // Wrapper round-trip: the same input through both majors parses to
+    // the same envelope; only the wrapper key differs (output vs content).
+    const rawInput = { rawModelId: "google-vertex-anthropic/claude-sonnet-4-20250514@default" }
+    const callContext = {
+      sessionID: "session-v2",
+      messageID: "message-v2",
+      agent: "general",
+      signal: new AbortController().signal,
+    }
+    const normalizeTool = registered.find((t) => t.name === "normalize_model_name")
+    expect(normalizeTool).toBeDefined()
+    const v2Result = await normalizeTool!.execute(rawInput, callContext)
+    const v1Result = await v1Tools["normalize_model_name"].execute(rawInput, { sessionID: "session-v1" })
+    expect(Object.keys(v2Result)).toEqual(["content"])
+    expect(v2Result.content).toBe(v1Result.output)
+
+    // The v2 wrapper re-parses raw input through the zod shape, so a call
+    // missing required fields fails closed exactly like the v1 host would.
+    await expect(normalizeTool!.execute({}, callContext)).rejects.toThrow()
+
+    // Disposal releases the transform registration.
+    expect(disposed).toBe(false)
+    await dispose!()
+    expect(disposed).toBe(true)
+  })
 
   it("enumerates all four from the real opencode.json", () => {
     const entries = parsePluginEntries(readFileSync(join(REPO, "opencode.json"), "utf8"), REPO)

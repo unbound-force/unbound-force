@@ -12,14 +12,14 @@
 
 ## 1. Foundations and Pin Verification
 
-- [ ] 1.1 Rebase the story branch onto `main` at work
+- [x] 1.1 Rebase the story branch onto `main` at work
   start per spec 039 D1 / epic #1854 before any
   edits, and record in the PR description that the
   branch was rebased (required for council review
   from a stable checkout). No file change yet.
   Ref: 039 FR-004.
 
-- [ ] 1.2 Re-resolve the v2 pin at work start: confirm
+- [x] 1.2 Re-resolve the v2 pin at work start: confirm
   `2.6.6` is still the latest verified pin or adopt
   its successor per 039 FR-012, capture `npm view
   @opencode/plugin@<ver> dist.integrity` /
@@ -31,7 +31,7 @@
 
 ## 2. Port uf-workflow to Dual Entry
 
-- [ ] 2.1 Port `.opencode/plugins/uf-workflow/index.ts`
+- [x] 2.1 Port `.opencode/plugins/uf-workflow/index.ts`
   to `{ ...Plugin.define({ id:"uf-workflow",
   setup }), server() }` with shared cores: extract
   one zod 4 schema per tool, one core function per
@@ -45,7 +45,7 @@
   Ref: UF-FR-007 / UF-FR-008 / D1 / D2. Depends on
   1.1.
 
-- [ ] 2.2 Ensure checkpoint/progress file
+- [x] 2.2 Ensure checkpoint/progress file
   compatibility: verify that checkpoint writes
   through the shared core produce identical JSON
   on both adapters (no format fork), covering
@@ -58,7 +58,7 @@
   (and `.opencode/lib/progress-state.ts` if
   needed). Ref: UF-FR-009 / D3. Depends on 2.1.
 
-- [ ] 2.3 Surface the todos dependency for v2:
+- [x] 2.3 Surface the todos dependency for v2:
   when the host's todo tool is absent (no
   `experimental.todo`), render the prescribed
   diagnostic naming the missing tool and the
@@ -70,7 +70,7 @@
   (and `internal/doctor/checks.go` if extended).
   Ref: UF-FR-010 / D4. Depends on 2.1.
 
-- [ ] 2.4 Mirror the ported plugin and package
+- [x] 2.4 Mirror the ported plugin and package
   pins: overwrite
   `internal/scaffold/assets/opencode/plugins/uf-
   workflow/index.ts` byte-identical to the live
@@ -88,7 +88,7 @@
 
 ## 3. Tests and Quality Gates
 
-- [ ] 3.1 Keep v1 tests green and add v2-path tests
+- [x] 3.1 Keep v1 tests green and add v2-path tests
   verifying the port's seams per DE-007 —
   registration surface (42 tools registered on
   both majors with input-schema parity: v1 zod
@@ -112,7 +112,7 @@
   (and per-tool-group helpers as needed). Ref:
   UF-FR-012 / D6 / DE-007. Depends on 2.1.
 
-- [ ] 3.2 Prove load on the pinned v2 binary and
+- [x] 3.2 Prove load on the pinned v2 binary and
   coverage floor: locally run `make plugin-test` on
   v1, run the same suite in the isolated v2 env,
   and exercise the CI load-check expectation that
@@ -124,7 +124,7 @@
 
 ## 4. Verification and Documentation
 
-- [ ] 4.1 Assess documentation impact per AGENTS.md
+- [x] 4.1 Assess documentation impact per AGENTS.md
   Behavioral Rules: update `CHANGELOG.md` if
   user-facing (port is infra-only, so likely no
   entry or a `ci:` note), assess whether
@@ -134,7 +134,7 @@
   `CHANGELOG.md`, `AGENTS.md`. Depends on 2.x,
   3.x.
 
-- [ ] 4.2 Verify constitution alignment from
+- [x] 4.2 Verify constitution alignment from
   proposal still holds after implementation: I.
   Autonomous Collaboration (same artifact contracts
   on both majors, checkpoint compat), II.

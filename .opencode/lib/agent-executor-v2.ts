@@ -54,6 +54,7 @@ import {
   type InvokeAgentResult,
   type ModelIdentity,
 } from "./agent-executor.js"
+import { MAX_RECOVERY_MESSAGES, summarizeTranscript, type TranscriptSummary } from "./report-recovery.js"
 
 // ── Types ───────────────────────────────────────────────────
 
@@ -210,6 +211,31 @@ export function createV2ProbeClient(session: V2SessionDomain): ProbeClient {
         }
       },
     },
+  }
+}
+
+/**
+ * v2 twin of readChildTranscript (report-recovery.ts): reads a child
+ * session's persisted transcript through the v2 context endpoint and
+ * maps each message through v2MessageToMessageLike so summarizeTranscript
+ * runs unchanged. The v2 context endpoint has no server-side window, so
+ * the v1 MAX_RECOVERY_MESSAGES cap is applied client-side to the mapped
+ * tail. Like the v1 original, everything fails open: an unreadable
+ * transcript yields null, never an error.
+ *
+ * @param session v2 session domain of the parent plugin context.
+ * @param childSessionID Child session whose transcript is read.
+ * @returns The transcript summary, or null when unavailable.
+ */
+export async function readChildTranscriptV2(
+  session: V2SessionDomain,
+  childSessionID: string,
+): Promise<TranscriptSummary | null> {
+  try {
+    const messages = await session.context({ sessionID: childSessionID })
+    return summarizeTranscript(messages.slice(-MAX_RECOVERY_MESSAGES).map(v2MessageToMessageLike))
+  } catch {
+    return null
   }
 }
 

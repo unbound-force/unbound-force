@@ -11,6 +11,7 @@ import {
   resolveInheritedBudget,
   type ActivitySample,
   type BudgetClamp,
+  type ProbeClient,
   type SyntheticTextKind,
 } from "./delegation-budget.js"
 import { createExecutorWatchdog, type TimeoutDetails, type TimeoutKind } from "./executor-watchdog.js"
@@ -265,6 +266,51 @@ export interface ExecutorDependencies {
   /** Clock seam for budget and idle arithmetic (default Date.now). */
   readonly now?: () => number
 }
+
+/**
+ * Attempt-scoped executor dependencies: every ExecutorDependencies field
+ * except the v1 client. The per-task wrapper derives these per attempt
+ * (timeout, idle window, checkpoint step, wall-clock deferral) and hands
+ * them to the attempt seam, so a client-major adapter (v2) can run the
+ * same per-task lifecycle through its own executor without this module
+ * importing it — agent-executor-v2.ts imports this one, and the reverse
+ * import would create a cycle.
+ */
+export type AttemptDeps = Omit<ExecutorDependencies, "client">
+
+/**
+ * One child-session attempt executed by the per-task wrapper: the tail
+ * of executeAgentSession. The v1 default runs the shared v1 executor; a
+ * v2 adapter binds the same contract through executeAgentSessionV2 via
+ * this seam.
+ */
+export type AttemptRunner = (
+  deps: AttemptDeps,
+  agent: string,
+  promptText: string,
+  model: ModelIdentity,
+  variant: string | undefined,
+  read_only: boolean,
+  provenance: InvocationProvenance,
+) => Promise<InvokeAgentResult>
+
+/**
+ * Dependencies for the per-task delegation wrapper. The v1 branch is the
+ * existing ExecutorDependencies (client required, attempt seam optional
+ * and unused); the v2 branch substitutes the structural probe client
+ * used for budget resolution plus an attempt seam bound to the v2
+ * executor. Narrowing on `runAttempt !== undefined` selects the branch.
+ */
+export type PerTaskDelegationDependencies =
+  | (ExecutorDependencies & {
+      readonly probeClient?: ProbeClient
+      readonly runAttempt?: undefined
+    })
+  | (Omit<ExecutorDependencies, "client"> & {
+      readonly client?: undefined
+      readonly probeClient: ProbeClient
+      readonly runAttempt: AttemptRunner
+    })
 
 /** Context required for host model resolution via parent session introspection. */
 export interface HostResolutionContext {
@@ -992,7 +1038,8 @@ async function renderResumePreamble(
  * "implement" plus a positive phase). Other callers of
  * executeAgentSession are untouched.
  *
- * @param deps Injected client, session context, and timeout boundary.
+ * @param deps Injected client (v1) or probe/attempt binding (v2),
+ *   session context, and timeout boundary.
  * @param agent Manifest-declared agent name the child runs as.
  * @param promptText Resolved prompt text to deliver to the child session.
  * @param model Resolved model identity for the child session.
@@ -1006,7 +1053,7 @@ async function renderResumePreamble(
  *   provenance, and the resume hint on timeout terminations.
  */
 export async function executePerTaskDelegation(
-  deps: ExecutorDependencies,
+  deps: PerTaskDelegationDependencies,
   agent: string,
   promptText: string,
   model: ModelIdentity,
@@ -1020,7 +1067,19 @@ export async function executePerTaskDelegation(
   // Hierarchical budget (D2): resolve the ancestor entry before any
   // child session exists, so the fail-fast below can refuse to spawn
   // and the idle applicability can inherit through the same entry.
-  const inherited = await resolveInheritedBudget(deps.client, deps.sessionID, deps.directory, deps.parentAbort)
+  // Budget resolution runs on the v1 client or the adapter's structural
+  // probe client (v2): both satisfy delegation-budget's ProbeClient
+  // contract, so the inherited-deadline walk is identical on either major.
+  const budgetClient = deps.probeClient ?? deps.client
+  if (budgetClient === undefined) {
+    return failedResult(
+      provenance,
+      "client_binding_missing",
+      "per-task delegation requires a v1 client or a v2 probe client binding",
+      false,
+    )
+  }
+  const inherited = await resolveInheritedBudget(budgetClient, deps.sessionID, deps.directory, deps.parentAbort)
   const requestedMs = perTask.derivation?.effectiveMs ?? deps.timeoutMilliseconds
   const budget = clampToBudget(requestedMs, inherited === null ? null : inherited.deadlineMs, startedAt)
   // Idle applicability (D2, PTB-FR-002): an explicit window wins,
@@ -1081,22 +1140,21 @@ export async function executePerTaskDelegation(
   // window — and unregisters it when the run ends. Both the first
   // attempt and the bounded retry run through this wiring, so they
   // share the inherited budget and idle semantics.
-  const runAttempt = (prompt: string): Promise<InvokeAgentResult> =>
-    executeAgentSession(
-      {
-        ...deps,
-        timeoutMilliseconds: requestedMs,
-        idleTimeoutMilliseconds: idleMilliseconds,
-        checkpointStep: deps.checkpointStep ?? perTask.checkpointStep,
-        deferWallClockWhileActive: inherited !== null && idleMilliseconds !== undefined,
-      },
-      agent,
-      prompt,
-      model,
-      variant,
-      read_only,
-      provenance,
-    )
+  const attemptOverrides = {
+    timeoutMilliseconds: requestedMs,
+    idleTimeoutMilliseconds: idleMilliseconds,
+    checkpointStep: deps.checkpointStep ?? perTask.checkpointStep,
+    deferWallClockWhileActive: inherited !== null && idleMilliseconds !== undefined,
+  }
+  const runAttempt = (prompt: string): Promise<InvokeAgentResult> => {
+    // v2 adapter path: the bound attempt seam receives the same
+    // attempt-scoped fields (client excluded) and runs its own executor.
+    if (deps.runAttempt !== undefined) {
+      return deps.runAttempt({ ...deps, ...attemptOverrides }, agent, prompt, model, variant, read_only, provenance)
+    }
+    // v1 default: the shared executor over the full dependencies.
+    return executeAgentSession({ ...deps, ...attemptOverrides }, agent, prompt, model, variant, read_only, provenance)
+  }
   // PTB-FR-004: every result under a budgeted ancestor carries the
   // remaining budget at result time; unbudgeted runs omit the field.
   // Recomputed at each attempt's result-assembly time.
