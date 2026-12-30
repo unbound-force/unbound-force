@@ -180,7 +180,7 @@
 
 ## 3. Tests and Quality Gates
 
-- [ ] 3.1 Keep v1 tests green and add v2-path tests
+- [x] 3.1 Keep v1 tests green and add v2-path tests
   verifying the port's seams per DE-007 — registration
   surface (26 tools registered on both majors with
   input-schema parity: v1 zod args vs v2
@@ -211,7 +211,7 @@
   Ref: UF-FR-020 / D5 D6 / DE-007. Depends on 2.3,
   2.4, 2.5.
 
-- [ ] 3.2 Prove load on the pinned v2 binary and
+- [x] 3.2 Prove load on the pinned v2 binary and
   coverage floor: locally run `make plugin-test` on
   v1, run the same suite in the isolated v2 env,
   and exercise the CI load-check expectation that
