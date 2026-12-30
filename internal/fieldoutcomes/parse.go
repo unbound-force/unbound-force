@@ -90,7 +90,7 @@ func LoadSchemas(dir string) (*Schemas, error) {
 		}
 		return nil
 	}
-	if err := load(s.Dispatch, "review-dispatch", "1.0.0", "1.1.0"); err != nil {
+	if err := load(s.Dispatch, "review-dispatch", "1.0.0", "1.1.0", "1.2.0"); err != nil {
 		return nil, err
 	}
 	if err := load(s.Triage, "feedback-triage", "1.0.0", "1.1.0", "1.2.0"); err != nil {

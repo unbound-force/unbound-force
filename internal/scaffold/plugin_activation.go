@@ -188,6 +188,7 @@ func stageReviewPluginSources(opts *Options, stageRoot string) error {
 		"opencode/lib/delegation-budget.ts",
 		"opencode/lib/feedback-replies.ts",
 		"opencode/lib/gh-error.ts",
+		"opencode/lib/gh-spawn.ts",
 		"opencode/lib/model-matrix.ts",
 		"opencode/lib/preflight-declared.ts",
 		"opencode/lib/progress-state.ts",

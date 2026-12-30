@@ -2757,7 +2757,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/uf-workflow-types.ts",
 	// UF finale plugin (1)
 	"opencode/plugins/uf-finale/index.ts",
-	// Shared lib modules (20)
+	// Shared lib modules (22)
 	"opencode/lib/agent-executor.ts",
 	"opencode/lib/agent-executor-v2.ts",
 	"opencode/lib/executor-watchdog.ts",
@@ -2765,6 +2765,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/delegation-budget.ts",
 	"opencode/lib/feedback-replies.ts",
 	"opencode/lib/gh-error.ts",
+	"opencode/lib/gh-spawn.ts",
 	"opencode/lib/model-matrix.ts",
 	"opencode/lib/preflight-declared.ts",
 	"opencode/lib/progress-state.ts",
@@ -2788,12 +2789,13 @@ var expectedAssetPaths = []string{
 	"uf/review-matrix.yaml",
 	"uf/reviewer-capabilities.yaml",
 	"uf/sibling-repos.yaml",
-	// Multi-model review schemas (9)
+	// Multi-model review schemas (10)
 	"uf/schemas/lesson-proposal/v1.0.0.schema.json",
 	"uf/schemas/model-matrix/v1.schema.json",
 	"uf/schemas/review-dispatch-failure/v1.0.0.schema.json",
 	"uf/schemas/review-dispatch/v1.0.0.schema.json",
 	"uf/schemas/review-dispatch/v1.1.0.schema.json",
+	"uf/schemas/review-dispatch/v1.2.0.schema.json",
 	"uf/schemas/review-matrix/v2.schema.json",
 	"uf/schemas/review-matrix/v3.schema.json",
 	"uf/schemas/review-verdict/v2.0.0.schema.json",
@@ -2827,6 +2829,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/lib/delegation-budget.ts", source: ".opencode/lib/delegation-budget.ts"},
 	{asset: "opencode/lib/feedback-replies.ts", source: ".opencode/lib/feedback-replies.ts"},
 	{asset: "opencode/lib/gh-error.ts", source: ".opencode/lib/gh-error.ts"},
+	{asset: "opencode/lib/gh-spawn.ts", source: ".opencode/lib/gh-spawn.ts"},
 	{asset: "opencode/lib/model-matrix.ts", source: ".opencode/lib/model-matrix.ts"},
 	{asset: "opencode/lib/preflight-declared.ts", source: ".opencode/lib/preflight-declared.ts"},
 	{asset: "opencode/lib/progress-state.ts", source: ".opencode/lib/progress-state.ts"},
@@ -2851,6 +2854,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "uf/schemas/review-dispatch-failure/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch-failure/v1.0.0.schema.json"},
 	{asset: "uf/schemas/review-dispatch/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch/v1.0.0.schema.json"},
 	{asset: "uf/schemas/review-dispatch/v1.1.0.schema.json", source: ".uf/schemas/review-dispatch/v1.1.0.schema.json"},
+	{asset: "uf/schemas/review-dispatch/v1.2.0.schema.json", source: ".uf/schemas/review-dispatch/v1.2.0.schema.json"},
 	{asset: "uf/schemas/review-matrix/v2.schema.json", source: ".uf/schemas/review-matrix/v2.schema.json"},
 	{asset: "uf/schemas/review-matrix/v3.schema.json", source: ".uf/schemas/review-matrix/v3.schema.json"},
 	{asset: "uf/schemas/review-verdict/v2.0.0.schema.json", source: ".uf/schemas/review-verdict/v2.0.0.schema.json"},
@@ -7249,6 +7253,7 @@ func TestIsToolOwned(t *testing.T) {
 		{"opencode/lib/report-recovery.ts", true},
 		{"opencode/lib/feedback-replies.ts", true},
 		{"opencode/lib/gh-error.ts", true},
+		{"opencode/lib/gh-spawn.ts", true},
 		{"opencode/lib/review-dispatch-artifact.ts", true},
 		// Tool-owned: review-dispatch acquisition module
 		{"opencode/lib/review-dispatch-lesson-proposal.ts", true},
@@ -7966,6 +7971,7 @@ func TestIsDivisorAsset(t *testing.T) {
 		{"opencode/lib/report-recovery.ts", true},
 		{"opencode/lib/feedback-replies.ts", true},
 		{"opencode/lib/gh-error.ts", true},
+		{"opencode/lib/gh-spawn.ts", true},
 		{"opencode/lib/review-dispatch-artifact.ts", true},
 		// Divisor acquisition implementation
 		{"opencode/lib/review-dispatch-lesson-proposal.ts", true},

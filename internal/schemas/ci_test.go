@@ -204,6 +204,11 @@ var handAuthoredSchemas = []handAuthoredSchema{
 		samplesDir: filepath.Join("review-dispatch", "samples", "v1.1.0"),
 	},
 	{
+		typeName:   "review-dispatch-v1.2.0",
+		schemaFile: filepath.Join("review-dispatch", "v1.2.0.schema.json"),
+		samplesDir: filepath.Join("review-dispatch", "samples", "v1.2.0"),
+	},
+	{
 		typeName:   "feedback-triage-v1.2.0",
 		schemaFile: filepath.Join("feedback-triage", "v1.2.0.schema.json"),
 		samplesDir: filepath.Join("feedback-triage", "samples", "v1.2.0"),
@@ -702,6 +707,89 @@ func TestReviewDispatchSchema_V110Compatibility(t *testing.T) {
 					t.Errorf("1.1.0 %s %q must stay optional (minor version)", def, field)
 				}
 			}
+		}
+	}
+}
+
+// TestReviewDispatchSchema_V120Compatibility verifies the
+// review-dispatch 1.2.0 schema is a strict superset of 1.1.0
+// (opencode_version, port-review-dispatch-v1-v2 UF-FR-017): every
+// 1.1.0 and 1.0.0 artifact still validates under 1.2.0, the field
+// stays optional with a leading-digit pattern, and 1.1.0 rejects it.
+func TestReviewDispatchSchema_V120Compatibility(t *testing.T) {
+	schemasDir := repoSchemasDir()
+	v100 := filepath.Join(schemasDir, "review-dispatch", "v1.0.0.schema.json")
+	v110 := filepath.Join(schemasDir, "review-dispatch", "v1.1.0.schema.json")
+	v120 := filepath.Join(schemasDir, "review-dispatch", "v1.2.0.schema.json")
+
+	dir := filepath.Join(schemasDir, "review-dispatch", "samples")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatalf("read 1.0.0 samples: %v", err)
+	}
+	var checked int
+	for _, entry := range entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), "invalid-") || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		checked++
+		if err := schemas.ValidateArtifact(v120, filepath.Join(dir, entry.Name())); err != nil {
+			t.Errorf("1.0.0 sample %s must validate under 1.2.0: %v", entry.Name(), err)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no 1.0.0 positive samples found")
+	}
+
+	v110Dir := filepath.Join(dir, "v1.1.0")
+	v110Entries, err := os.ReadDir(v110Dir)
+	if err != nil {
+		t.Fatalf("read 1.1.0 samples: %v", err)
+	}
+	for _, entry := range v110Entries {
+		if entry.IsDir() || strings.HasPrefix(entry.Name(), "invalid-") || filepath.Ext(entry.Name()) != ".json" {
+			continue
+		}
+		if err := schemas.ValidateArtifact(v120, filepath.Join(v110Dir, entry.Name())); err != nil {
+			t.Errorf("1.1.0 sample %s must validate under 1.2.0: %v", entry.Name(), err)
+		}
+	}
+
+	v120Sample := filepath.Join(dir, "v1.2.0", "sample-review-dispatch.json")
+	if err := schemas.ValidateArtifact(v110, v120Sample); err == nil {
+		t.Error("1.1.0 schema must reject the 1.2.0 opencode_version field")
+	}
+	if err := schemas.ValidateArtifact(v100, v120Sample); err == nil {
+		t.Error("1.0.0 schema must reject the 1.2.0 opencode_version field")
+	}
+
+	data, err := os.ReadFile(v120)
+	if err != nil {
+		t.Fatalf("read 1.2.0 schema: %v", err)
+	}
+	var doc struct {
+		Required   []string                   `json:"required"`
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse 1.2.0 schema: %v", err)
+	}
+	field, ok := doc.Properties["opencode_version"]
+	if !ok {
+		t.Fatal("1.2.0 payload missing opencode_version")
+	}
+	var spec struct {
+		Pattern string `json:"pattern"`
+	}
+	if err := json.Unmarshal(field, &spec); err != nil {
+		t.Fatalf("parse opencode_version property: %v", err)
+	}
+	if spec.Pattern != "^[0-9]" {
+		t.Errorf("opencode_version pattern = %q, want ^[0-9]", spec.Pattern)
+	}
+	for _, required := range doc.Required {
+		if required == "opencode_version" {
+			t.Error("opencode_version must stay optional (minor version)")
 		}
 	}
 }

@@ -762,6 +762,7 @@ var toolOwnedLibFiles = map[string]bool{
 	"opencode/lib/delegation-budget.ts":                true,
 	"opencode/lib/feedback-replies.ts":                 true,
 	"opencode/lib/gh-error.ts":                         true,
+	"opencode/lib/gh-spawn.ts":                         true,
 	"opencode/lib/model-matrix.ts":                     true,
 	"opencode/lib/preflight-declared.ts":               true,
 	"opencode/lib/progress-state.ts":                   true,
