@@ -149,12 +149,12 @@ Checkpoint: `go test -race -count=1
 
 ## 6. Verification
 
-- [ ] 6.1 Run full CI parity locally: `make check` (vet,
+- [x] 6.1 Run full CI parity locally: `make check` (vet,
   golangci-lint, `go test -race -count=1 ./...`,
   `coverage-gate`, `plugin-test` with 94% floor, `crap-
   gate`) — v1 suite green, no gate weakened, v2 pin named
   `2.6.6` in PR per Gatekeeping
-- [ ] 6.2 Verify constitution alignment: autonomous
+- [x] 6.2 Verify constitution alignment: autonomous
   collaboration (artifact-based, no coupling), composability
   (standalone `uf init` on either major), observable
   quality (doctor/provenance/post-install provenance with
