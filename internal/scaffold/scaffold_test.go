@@ -89,12 +89,11 @@ func assertStringMap(t *testing.T, label string, got, want map[string]string) {
 // internal/scaffold/assets/ is byte-identical to the canonical
 // source file at the repo root. This prevents drift between the
 // embedded copies and the files developers actually use.
-// mirrorOnlyRuntimePinKey is the JSON key, quotes included, of the runtime
-// dependency the embedded mirror carries beyond the canonical manifest
-// (SC-FR-026, design D4): the pinned v2 plugin SDK. Committed config in
-// this repository stays v1-shaped until cutover (epic #1854 rule,
-// FR-006), so the pin cannot live in the canonical manifest yet; the key
-// doubles as the presence guard for injectMirrorOnlyRuntimePin.
+// mirrorOnlyRuntimePinKey is the JSON key, quotes included, of the pinned
+// v2 plugin SDK (SC-FR-026, design D4). Both the canonical manifest and
+// the embedded mirror declare the pin — canonical placement by upstream
+// Phase 1 — so injectMirrorOnlyRuntimePin is a no-op on either; the key
+// doubles as its presence guard.
 const mirrorOnlyRuntimePinKey = `"@opencode/plugin"`
 
 // mirrorOnlyRuntimePinEntry is the exact manifest line
@@ -106,11 +105,13 @@ const mirrorOnlyRuntimePinEntry = `    "@opencode/plugin": "2.6.6",`
 
 // shippedPluginManifest derives the scaffolded .opencode/package.json from
 // this repository's manifest: the same bytes without the devDependencies
-// block, plus the mirror-only v2 plugin SDK pin. Generated projects never
-// run the plugin suite, and a lockless install still resolves
-// devDependencies even under --omit=dev, which crashes npm 10.9.9's
-// Arborist on the vitest 5 peer graph (design D2a); the mirror-only pin is
-// the SC-FR-026 divergence on top of it.
+// block. Both manifests declare the pinned v2 plugin SDK (canonical
+// placement by upstream Phase 1), so injectMirrorOnlyRuntimePin is a
+// no-op and the devDependencies strip is the mirror's only divergence
+// from canonical (design D2a). Generated projects never run the plugin
+// suite, and a lockless install still resolves devDependencies even
+// under --omit=dev, which crashes npm 10.9.9's Arborist on the vitest 5
+// peer graph.
 func shippedPluginManifest(source []byte) []byte {
 	return injectMirrorOnlyRuntimePin(stripManifestDevDependencies(source))
 }
@@ -138,12 +139,14 @@ func stripManifestDevDependencies(source []byte) []byte {
 	return []byte(out.String())
 }
 
-// injectMirrorOnlyRuntimePin inserts the mirror-only runtime pin
-// (SC-FR-026) into a manifest's dependencies block, in the sorted key
-// order preservePluginRuntimeDependencies renders. A manifest that already
-// declares the pin key — the canonical manifest once cutover moves the
-// pin into it — is returned unchanged, so the exemption collapses back to
-// byte parity and injecting the already-injected output is idempotent.
+// injectMirrorOnlyRuntimePin inserts the pinned v2 plugin SDK
+// (SC-FR-026) into a manifest's dependencies block when the manifest
+// lacks it, in the sorted key order preservePluginRuntimeDependencies
+// renders. A manifest that already declares the pin key is returned
+// unchanged — the canonical manifest does, by upstream Phase 1 — so
+// applying it to this repository's manifest is idempotent and the
+// mirror diverges from canonical only by its devDependencies block
+// (D2a).
 func injectMirrorOnlyRuntimePin(manifest []byte) []byte {
 	if bytes.Contains(manifest, []byte(mirrorOnlyRuntimePinKey)) {
 		return manifest
@@ -261,14 +264,14 @@ func TestEmbeddedAssets_MatchSource(t *testing.T) {
 			if relPath == "opencode/package.json" {
 				// The embedded manifest is the canonical manifest
 				// without its devDependencies block (D2a: the
-				// lockless scaffold ships runtime pins only)
-				// plus the mirror-only v2 plugin SDK pin
-				// (SC-FR-026: committed config stays v1-shaped
-				// until cutover). A plain cp would embed
-				// devDependencies and drop the pin, regressing
-				// both invariants.
-				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block plus the mirror-only @opencode/plugin pin\n"+
-					"Refresh the embedded copy by copying %s and applying the shippedPluginManifest transformation (remove the devDependencies block, add the mirror-only pin); a plain cp would regress the lockless scaffold and lose the v2 pin",
+				// lockless scaffold ships runtime pins only);
+				// both manifests declare the pinned v2 plugin SDK
+				// (SC-FR-026), so the pin injection is a no-op.
+				// A plain cp would embed the canonical
+				// devDependencies block into scaffolded targets,
+				// regressing the npm 10.9.9 crash avoidance.
+				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block (D2a; both manifests declare the pinned @opencode/plugin, SC-FR-026)\n"+
+					"Refresh the embedded copy by copying %s and applying the shippedPluginManifest transformation (remove the devDependencies block); a plain cp would ship devDependencies into scaffolded targets and regress the lockless vitest-peer-graph npm 10.9.9 crash avoidance",
 					relPath, srcRel, srcRel)
 				continue
 			}
@@ -1989,9 +1992,13 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 // TestSCFR026_MirrorCarriesBothPluginPins pins the SC-FR-026 scenario
 // "Embedded manifest carries both plugin pins": the embedded mirror
 // declares the v1 plugin SDK and the pinned v2 SDK alongside zod at exact
-// versions per the Gatekeeping rule, while the canonical manifest stays
-// v1-shaped until cutover (FR-006), so the v2 pin is the mirror's alone.
-// The engines and overrides blocks travel to the mirror intact.
+// versions per the Gatekeeping rule. Both manifests carry the pinned v2
+// SDK — canonical placement by upstream Phase 1 (d81bbd94) — so
+// injectMirrorOnlyRuntimePin is idempotent and the mirror diverges from
+// canonical only by its devDependencies block (D2a). FR-006's v1-shaped
+// criterion governs the opencode.json config shape (v2 normalizes in
+// memory); the dependency list does not alter it. The engines and
+// overrides blocks travel to the mirror intact.
 func TestSCFR026_MirrorCarriesBothPluginPins(t *testing.T) {
 	root := findProjectRoot(t)
 	if root == "" {
@@ -2006,14 +2013,13 @@ func TestSCFR026_MirrorCarriesBothPluginPins(t *testing.T) {
 	readJSONFile(t, filepath.Join(root, "internal", "scaffold", "assets", "opencode", "package.json"), &mirror)
 	readJSONFile(t, filepath.Join(root, ".opencode", "package.json"), &canonical)
 
-	assertStringMap(t, "mirror runtime dependencies", mirror.Dependencies, map[string]string{
+	expectedPins := map[string]string{
 		"@opencode-ai/plugin": "1.19.0",
 		"@opencode/plugin":    "2.6.6",
 		"zod":                 "4.6.6",
-	})
-	if _, ok := canonical.Dependencies["@opencode/plugin"]; ok {
-		t.Error("canonical runtime dependencies declare @opencode/plugin; during the dual period the pin must be mirror-only (FR-006)")
 	}
+	assertStringMap(t, "mirror runtime dependencies", mirror.Dependencies, expectedPins)
+	assertStringMap(t, "canonical runtime dependencies", canonical.Dependencies, expectedPins)
 	assertStringMap(t, "mirror node engines", mirror.Engines, canonical.Engines)
 	assertStringMap(t, "mirror security overrides", mirror.Overrides, canonical.Overrides)
 }
@@ -2471,7 +2477,7 @@ func TestPluginPackageInputs_MirrorsMatchCanonical(t *testing.T) {
 			t.Fatalf("read scaffold mirror %s: %v", name, err)
 		}
 		if !bytes.Equal(shippedPluginManifest(canonical), mirror) {
-			t.Errorf("scaffold mirror %s differs from canonical input minus devDependencies plus the mirror-only @opencode/plugin pin (SC-FR-026)", name)
+			t.Errorf("scaffold mirror %s differs from canonical input minus its devDependencies block (D2a; both manifests declare the pinned @opencode/plugin, SC-FR-026)", name)
 		}
 		if bytes.Contains(mirror, []byte("devDependencies")) {
 			t.Errorf("scaffold mirror %s must not ship devDependencies", name)
@@ -2482,8 +2488,9 @@ func TestPluginPackageInputs_MirrorsMatchCanonical(t *testing.T) {
 // TestInjectMirrorOnlyRuntimePin_Cases pins the injection helper's
 // contract: a manifest without the pin gains it in sorted position among
 // its dependencies, and a manifest that already declares the pin key —
-// the canonical manifest once cutover moves the pin into it — is returned
-// unchanged, collapsing the SC-FR-026 exemption back to byte parity.
+// the canonical manifest's current shape, by upstream Phase 1 — is
+// returned unchanged, so the helper stays idempotent and the mirror's
+// divergence from canonical remains devDependencies-only (D2a).
 func TestInjectMirrorOnlyRuntimePin_Cases(t *testing.T) {
 	withoutPin := `{
   "dependencies": {

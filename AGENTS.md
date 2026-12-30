@@ -200,11 +200,12 @@ imported externally.
   as user-owned initial deployment templates, and the embedded
   `opencode/package.json` mirror deliberately diverges from
   canonical by its `devDependencies` block (D2a: `uf init`
-  preserves a target's existing devDependencies) and by its
-  mirror-only `@opencode/plugin` pin (SC-FR-026: committed config
-  stays v1-shaped until cutover) — restoring byte parity by
-  copying the canonical manifest over the mirror would regress the
-  npm 10.9.9 crash avoidance and drop the v2 pin
+  preserves a target's existing devDependencies) — both manifests
+  carry the pinned `@opencode/plugin@2.6.6` (SC-FR-026; canonical
+  placement by upstream Phase 1), so restoring byte parity by
+  copying the canonical manifest over the mirror would ship its
+  `devDependencies` block into scaffolded targets and regress the
+  npm 10.9.9 crash avoidance
 - **Customization rules**: `customizationRules` in
   `internal/scaffold/customization.go` restates what `/uf.init` adds
   to the Speckit and OpenSpec files. Change both together; a test

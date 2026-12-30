@@ -246,6 +246,18 @@ func runReviewPluginProbe(
 	return nil
 }
 
+// reviewPluginProbeSource renders the provider-free probe module the
+// activation flow writes under pluginProbeDirectoryName and executes
+// through `opencode debug config` before the managed plugins become
+// auto-discoverable. The staged plugins export the dual-entry
+// PluginModule object ({ ...V2Plugin.define({id, setup}), server }) that
+// works on both opencode majors, so the tool-definition phase resolves
+// hooks through the version-independent `server` entry (the
+// @opencode-ai/plugin 1.x Plugin contract): V2Plugin.define is the
+// identity function at runtime, so the spread keys stay inert data and
+// the default export object is not callable — invoking the module
+// itself throws before any tool check runs (SC-FR-029; the probe stays
+// runtime-agnostic and adds no second version detector, SC-FR-025).
 func reviewPluginProbeSource(stageRoot string, toolDefinitions bool) string {
 	invokePath := filepath.ToSlash(filepath.Join(stageRoot, "plugins", "invoke-agent", "index.ts"))
 	reviewPath := filepath.ToSlash(filepath.Join(stageRoot, "plugins", "review-dispatch", "index.ts"))
@@ -261,10 +273,10 @@ import ufFinalePlugin from %q
 		return probe + "export default async () => ({})\n"
 	}
 	return probe + `export default async (input) => {
-  const invokeHooks = await invokeAgentPlugin(input)
-  const reviewHooks = await reviewDispatchPlugin(input)
-  const workflowHooks = await ufWorkflowPlugin(input)
-  const finaleHooks = await ufFinalePlugin(input)
+  const invokeHooks = await invokeAgentPlugin.server(input)
+  const reviewHooks = await reviewDispatchPlugin.server(input)
+  const workflowHooks = await ufWorkflowPlugin.server(input)
+  const finaleHooks = await ufFinalePlugin.server(input)
   if (typeof invokeHooks.tool?.invoke_agent !== "object") {
     throw new Error("invoke-agent did not define invoke_agent")
   }
