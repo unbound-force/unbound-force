@@ -19,7 +19,7 @@ import (
 const (
 	gazeGateWorkflow = "unbound-force/gaze/.github/workflows/reusable_gaze_gate.yml"
 	gazeAIWorkflow   = "unbound-force/gaze/.github/workflows/reusable_gaze_ai_report.yml"
-	gazeV2110SHA     = "9b13f896c81e2a1d0395a2b674d3edc3602c27ea"
+	gazeV2111SHA     = "5583b130748915abf92643a350690c33f2eb4e11"
 	coverageCommand  = "go test -race -count=1 -coverprofile=coverage.out ./..."
 )
 
@@ -111,7 +111,7 @@ func uploadedArtifact(t *testing.T, j workflowJob, jobID string) workflowStep {
 }
 
 // TestCIWorkflow_CRAPGateCallsGazeReusableGate checks that the CRAP Gate
-// is Gaze's change-based gate at v2.11.0, on code PRs only, fed by the
+// is Gaze's change-based gate at v2.11.1, on code PRs only, fed by the
 // two coverage jobs, keeping only the contract coverage minimum as a
 // whole-repo limit.
 func TestCIWorkflow_CRAPGateCallsGazeReusableGate(t *testing.T) {
@@ -119,11 +119,11 @@ func TestCIWorkflow_CRAPGateCallsGazeReusableGate(t *testing.T) {
 	jobs := localCIJobs(t)
 	gate := job(t, jobs, "crap-gate")
 
-	if want := gazeGateWorkflow + "@" + gazeV2110SHA; gate.Uses != want {
+	if want := gazeGateWorkflow + "@" + gazeV2111SHA; gate.Uses != want {
 		t.Errorf("crap-gate uses %q, want %q", gate.Uses, want)
 	}
-	if got := gate.With["gaze-version"]; got != "v2.11.0" {
-		t.Errorf("crap-gate gaze-version = %q, want v2.11.0 (the pinned release)", got)
+	if got := gate.With["gaze-version"]; got != "v2.11.1" {
+		t.Errorf("crap-gate gaze-version = %q, want v2.11.1 (the pinned release)", got)
 	}
 	if got := gate.With["min-contract-coverage"]; got != "55" {
 		t.Errorf("crap-gate min-contract-coverage = %q, want 55", got)
@@ -212,11 +212,11 @@ func TestGazeConfig_GateThresholdsKeepTheOldLimitsStrict(t *testing.T) {
 }
 
 // TestCIWorkflow_GazeAIReportOnV2110KeepsMainLimits checks that the
-// push-time AI report moved to v2.11.0 with its whole-repo limits intact.
+// push-time AI report moved to v2.11.1 with its whole-repo limits intact.
 func TestCIWorkflow_GazeAIReportOnV2110KeepsMainLimits(t *testing.T) {
 	t.Parallel()
 	report := job(t, localCIJobs(t), "gaze-ai-report")
-	if want := gazeAIWorkflow + "@" + gazeV2110SHA; report.Uses != want {
+	if want := gazeAIWorkflow + "@" + gazeV2111SHA; report.Uses != want {
 		t.Errorf("gaze-ai-report uses %q, want %q", report.Uses, want)
 	}
 	for input, want := range map[string]string{

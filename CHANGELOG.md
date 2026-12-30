@@ -2237,6 +2237,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- gaze-2.11.1: CI's CRAP gate and AI report move from Gaze v2.11.0 to
+  v2.11.1 (`5583b130`). v2.11.0 compared functions that share a name in
+  one file against the wrong baseline, so the gate could fail a PR for
+  code it did not change. Thresholds are unchanged. The two workflow
+  pins, `gaze-version` and the test that checks them move together,
+  which is why the separate Dependabot bumps (#1846, #1847) failed. To
+  roll back, restore the v2.11.0 pin
+  (`9b13f896c81e2a1d0395a2b674d3edc3602c27ea`).
 - npmcli-security-overrides: the `@opencode/plugin` 2.6.6 migration
   surfaced the npmcli transitives under `@opencode/util` in the
   plugin transitive OSV scan — 30 advisories across `glob` 13.0.5,
