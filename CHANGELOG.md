@@ -6,6 +6,55 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- opencode-v2-review-dispatch-port: the `review-dispatch`
+  plugin exports a dual v1+v2 entry
+  (`{ ...Plugin.define({ id, setup }), server() }`) so the same
+  source loads under OpenCode v1 and OpenCode v2 (#1853, Phase 1
+  fourth and final port after invoke-agent's proof-of-pattern #1702,
+  uf-finale #1851 and uf-workflow #1852 — all four plugins are now
+  ported). All 26 tools register on both majors from one shared
+  registry built data-driven — one zod 4 schema and one core per
+  tool: the v1 `server()` keeps the `{ tool: { ... } }` registry map
+  returning `{output}`, and the v2 path registers all 26 through one
+  `ctx.tool.transform` call with a JSON Schema input derived via
+  `z.toJSONSchema`, returning `{content}`; the JSON envelope inside
+  is unchanged and every v2 description equals its v1 descriptor's.
+  The gh subprocess surface is consolidated onto the new
+  runtime-agnostic `.opencode/lib/gh-spawn.ts` — the plugin itself
+  now has zero direct `Bun.spawn` sites, and every spawn in the seam
+  is an argument array (`["gh", ...args]`, no shell, no BunShell;
+  Bun 1.4.4 probe-verified on the pinned `@opencode/cli@2.6.6`).
+  The dispatch executor fan-out runs through the shared
+  `agent-executor-v2` + `executor-watchdog.ts` on v2 (non-blocking
+  `session.prompt`, `wait`+`context` reads, abort handling, usage
+  from the assistant message), and model-matrix temperature is
+  carried on v2 through the `context` session hook
+  (`SessionDomain.hook("context")` writing
+  `SessionRequestOptions.temperature`, scoped to the dispatched
+  agent's primary requests, advisory) — the first plugin to carry
+  temperature on v2. Dispatch artifacts record the running OpenCode
+  version in one additive payload field `opencode_version`
+  (schema 1.1.0 → 1.2.0: new `schemas/review-dispatch/v1.2.0.schema.json`
+  + `samples/v1.2.0/` + README version-table row; `v1.1.0`
+  untouched; old artifacts validate without the field and existing
+  consumers — `read_dispatch_artifact`, `consolidate_dispatch`,
+  field-outcomes, the feedback-triage join — parse new artifacts
+  unchanged). The scaffold mirrors (the plugin plus
+  `.opencode/lib/gh-spawn.ts` as a new tool-owned lib asset and the
+  extended `model-matrix.ts`) are overwritten byte-identical in the
+  same commit, so `uf init` emission stays in sync, and the v2
+  plugin load check now classifies `review-dispatch` as dual-entry,
+  asserting its 26-tool registration. v2-path seam tests
+  (`.opencode/test/review-dispatch-v2.test.ts`,
+  `dispatch-agent-run-v2.test.ts`,
+  `review-dispatch-opencode-version.test.ts`) drive the tool groups
+  through a fake v2 Context — registration parity, input-schema
+  parity, `{content}` output shapes, temperature carriage and
+  cross-major artifact round-trips; all v1 tests pass unchanged.
+  Package pins are unchanged — `@opencode/plugin` 2.6.6,
+  `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6 and `effect` 4.1.0 were
+  already exact-pinned by the earlier ports. (Spec:
+  openspec/changes/port-review-dispatch-v1-v2, #1853)
 - scaffold-v2-dual-emission: `uf init` now emits version-gated output,
   branching on the shared version probe relocated into the new
   `internal/runtimeversion` leaf package (SC-FR-025, strategic task
