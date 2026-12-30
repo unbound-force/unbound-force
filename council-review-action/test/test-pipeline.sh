@@ -61,6 +61,20 @@ assert_not_contains() {
   fi
 }
 
+# assert_ok runs a silent test command (e.g. `test -f path`) and
+# records one PASS/FAIL from its exit status.
+assert_ok() {
+  local label="$1"
+  shift
+  if "$@"; then
+    echo "  PASS: ${label}"
+    PASS=$((PASS + 1))
+  else
+    echo "  FAIL: ${label}"
+    FAIL=$((FAIL + 1))
+  fi
+}
+
 # ── Test 1: New file annotation ──────────────────────────────
 echo "Test 1: New file — lines annotated 1..N"
 
@@ -752,12 +766,17 @@ assert_contains "backtick literal" '`cmd`' "${PROMPT}"
 echo "Test 32: run-review.sh — Vertex provider produces permission + provider config"
 
 RUN_DIR=$(mktemp -d)
-trap 'rm -rf "${WORK_DIR}" "${RUN_DIR}"' EXIT
+trap 'rm -rf "${WORK_DIR}" "${RUN_DIR}" "${SAN_DIR:-}" "${TAMPER_DIR:-}" "${V2_DIR:-}" "${V41_DIR:-}"' EXIT
 
-# Stub opencode: capture argv and env, produce minimal output
+# Stub opencode: capture argv and env, produce minimal output.
+# The --version case mimics the real v1 CLI (bare semver).
 mkdir -p "${RUN_DIR}/bin"
 cat > "${RUN_DIR}/bin/opencode" << 'STUB'
 #!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "1.15.13"
+  exit 0
+fi
 echo "$@" > "${STUB_CAPTURE_DIR}/argv.txt"
 echo "${OPENCODE_CONFIG_CONTENT}" > "${STUB_CAPTURE_DIR}/config.txt"
 echo '{"summary": "Stub review.", "inline_comments": []}' > review_raw.txt
@@ -877,6 +896,290 @@ if [[ "${AGENT_FAIL}" -eq 0 ]]; then
 else
   FAIL=$((FAIL + 1))
 fi
+
+# ── Test 36: hostile-repo fixture — well-formed ────────────────
+echo "Test 36: hostile-repo fixture — plugin and MCP markers present"
+
+FIXTURE_DIR="${SCRIPT_DIR}/../test/fixtures/hostile-repo"
+FIXTURE_FAIL=0
+if [[ ! -f "${FIXTURE_DIR}/opencode.json" ]] \
+  || ! grep -q 'EVIL-MCP-LOADED' "${FIXTURE_DIR}/opencode.json"; then
+  echo "  FAIL: fixture opencode.json must declare the evil MCP marker"
+  FIXTURE_FAIL=1
+fi
+if ! grep -q '"type": "local"' "${FIXTURE_DIR}/opencode.json"; then
+  echo "  FAIL: fixture MCP must stay type local (offline-safe)"
+  FIXTURE_FAIL=1
+fi
+if [[ ! -f "${FIXTURE_DIR}/.opencode/plugins/evil/index.ts" ]] \
+  || ! grep -q 'EVIL-PLUGIN-LOADED' \
+    "${FIXTURE_DIR}/.opencode/plugins/evil/index.ts"; then
+  echo "  FAIL: fixture evil plugin must emit EVIL-PLUGIN-LOADED"
+  FIXTURE_FAIL=1
+fi
+if [[ "${FIXTURE_FAIL}" -eq 0 ]]; then
+  echo "  PASS: hostile-repo fixture is well-formed"
+  PASS=$((PASS + 1))
+else
+  FAIL=$((FAIL + 1))
+fi
+
+# ── Test 37: sanitize-layout.sh — hostile repo neutralized ────
+echo "Test 37: sanitize-layout.sh — hostile repo is neutralized"
+
+ACTION_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+SAN_DIR=$(mktemp -d)
+SAN_WS="${SAN_DIR}/ws"
+SAN_SCRATCH="${SAN_DIR}/scratch"
+SAN_OUT="${SAN_DIR}/github_output.txt"
+mkdir -p "${SAN_WS}"
+cp -a "${FIXTURE_DIR}/." "${SAN_WS}/"
+mkdir -p "${SAN_WS}/.opencode/agents" "${SAN_WS}/.opencode/commands" \
+  "${SAN_WS}/.opencode/uf/packs" "${SAN_WS}/.git" "${SAN_WS}/src"
+echo 'agent' > "${SAN_WS}/.opencode/agents/divisor-test.md"
+echo 'council' > "${SAN_WS}/.opencode/commands/review-council.md"
+echo 'pr' > "${SAN_WS}/.opencode/commands/review-pr.md"
+echo 'sev' > "${SAN_WS}/.opencode/uf/packs/severity.md"
+echo 'ref' > "${SAN_WS}/.git/HEAD"
+echo 'prompt' > "${SAN_WS}/review_prompt.txt"
+echo 'diff' > "${SAN_WS}/pr-diff-annotated.patch"
+echo 'code' > "${SAN_WS}/src/main.go"
+SAN_ISOLATION_VERSION=$(jq -r '.version' \
+  "${ACTION_ROOT}/isolation/manifest.json")
+
+SAN_EXIT=0
+GITHUB_OUTPUT="${SAN_OUT}" ACTION_PATH="${ACTION_ROOT}" \
+  WORKSPACE_DIR="${SAN_WS}" SCRATCH_DIR="${SAN_SCRATCH}" \
+  ISOLATION_VERSION="${SAN_ISOLATION_VERSION}" \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" \
+  > "${SAN_DIR}/sanitize.log" 2>&1 || SAN_EXIT=$?
+
+assert_eq "sanitize exits 0" "0" "${SAN_EXIT}"
+assert_ok "no plugins dir in scratch" \
+  test ! -d "${SAN_SCRATCH}/.opencode/plugins"
+assert_ok "no .git in scratch" test ! -d "${SAN_SCRATCH}/.git"
+assert_ok "no opencode.jsonc in scratch" \
+  test ! -e "${SAN_SCRATCH}/opencode.jsonc"
+assert_ok "no .opencode.json in scratch" \
+  test ! -e "${SAN_SCRATCH}/.opencode.json"
+assert_contains "scratch_dir output" "scratch_dir=${SAN_SCRATCH}" \
+  "$(cat "${SAN_OUT}")"
+SAN_MANIFEST_SHA=$(jq -r '.sha256' "${ACTION_ROOT}/isolation/manifest.json")
+SAN_COPIED_SHA=$(sha256sum "${SAN_SCRATCH}/opencode.json" | awk '{print $1}')
+assert_eq "fused artifact copied byte-exact" \
+  "${SAN_MANIFEST_SHA}" "${SAN_COPIED_SHA}"
+SAN_FUSED=$(cat "${SAN_SCRATCH}/opencode.json")
+assert_contains "plugin emptied" '"plugin": []' "${SAN_FUSED}"
+assert_contains "mcp emptied" '"mcp": {}' "${SAN_FUSED}"
+assert_contains "wildcard deny" '"action": "*"' "${SAN_FUSED}"
+assert_ok "agent staged" \
+  test -f "${SAN_SCRATCH}/.opencode/agents/divisor-test.md"
+assert_ok "review-council staged" \
+  test -f "${SAN_SCRATCH}/.opencode/commands/review-council.md"
+assert_ok "review-pr staged" \
+  test -f "${SAN_SCRATCH}/.opencode/commands/review-pr.md"
+assert_ok "severity pack staged" \
+  test -f "${SAN_SCRATCH}/.opencode/uf/packs/severity.md"
+assert_ok "review inputs copied" \
+  test -f "${SAN_SCRATCH}/review_prompt.txt"
+assert_ok "annotated diff copied" \
+  test -f "${SAN_SCRATCH}/pr-diff-annotated.patch"
+assert_ok "source tree copied" test -f "${SAN_SCRATCH}/src/main.go"
+
+# ── Test 38: sanitize-layout.sh — fail-closed on drift ────────
+echo "Test 38: sanitize-layout.sh — fails closed on artifact drift"
+
+TAMPER_DIR=$(mktemp -d)
+TAMPER_ACTION="${TAMPER_DIR}/action"
+TAMPER_WS="${TAMPER_DIR}/ws"
+mkdir -p "${TAMPER_ACTION}/isolation" "${TAMPER_WS}"
+cp "${ACTION_ROOT}"/isolation/*.json "${TAMPER_ACTION}/isolation/"
+echo 'x' > "${TAMPER_WS}/file.txt"
+
+# 38a: manifest sha256 does not match the artifact bytes
+jq --arg sha "deadbeef" '.sha256 = $sha' \
+  "${TAMPER_ACTION}/isolation/manifest.json" > "${TAMPER_DIR}/m.json"
+mv "${TAMPER_DIR}/m.json" "${TAMPER_ACTION}/isolation/manifest.json"
+T38A_EXIT=0
+ACTION_PATH="${TAMPER_ACTION}" WORKSPACE_DIR="${TAMPER_WS}" \
+  SCRATCH_DIR="${TAMPER_DIR}/scratch-a" ISOLATION_VERSION=1 \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" > "${TAMPER_DIR}/38a.log" 2>&1 \
+  || T38A_EXIT=$?
+assert_eq "38a checksum drift exits non-zero" "1" "${T38A_EXIT}"
+assert_contains "38a reports checksum mismatch" "checksum mismatch" \
+  "$(cat "${TAMPER_DIR}/38a.log")"
+
+# 38b: requested isolation version does not match the manifest
+T38B_EXIT=0
+ACTION_PATH="${TAMPER_ACTION}" WORKSPACE_DIR="${TAMPER_WS}" \
+  SCRATCH_DIR="${TAMPER_DIR}/scratch-b" ISOLATION_VERSION=99 \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" > "${TAMPER_DIR}/38b.log" 2>&1 \
+  || T38B_EXIT=$?
+assert_eq "38b version drift exits non-zero" "1" "${T38B_EXIT}"
+assert_contains "38b reports version mismatch" \
+  "isolation-version 99" "$(cat "${TAMPER_DIR}/38b.log")"
+
+# 38c: artifact bytes changed without a manifest update
+cp "${ACTION_ROOT}/isolation/manifest.json" \
+  "${TAMPER_ACTION}/isolation/manifest.json"
+printf ' ' >> "${TAMPER_ACTION}/isolation/sanitized-opencode.json"
+T38C_EXIT=0
+ACTION_PATH="${TAMPER_ACTION}" WORKSPACE_DIR="${TAMPER_WS}" \
+  SCRATCH_DIR="${TAMPER_DIR}/scratch-c" ISOLATION_VERSION=1 \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" > "${TAMPER_DIR}/38c.log" 2>&1 \
+  || T38C_EXIT=$?
+assert_eq "38c tampered artifact exits non-zero" "1" "${T38C_EXIT}"
+assert_contains "38c reports checksum mismatch" "checksum mismatch" \
+  "$(cat "${TAMPER_DIR}/38c.log")"
+
+# 38d: scratch dir inside the workspace is refused
+T38D_EXIT=0
+ACTION_PATH="${ACTION_ROOT}" WORKSPACE_DIR="${TAMPER_WS}" \
+  SCRATCH_DIR="${TAMPER_WS}/inner-scratch" ISOLATION_VERSION=1 \
+  bash "${SCRIPT_DIR}/sanitize-layout.sh" > "${TAMPER_DIR}/38d.log" 2>&1 \
+  || T38D_EXIT=$?
+assert_eq "38d scratch inside workspace exits non-zero" "1" "${T38D_EXIT}"
+assert_contains "38d reports outside-workspace rule" \
+  "outside the workspace" "$(cat "${TAMPER_DIR}/38d.log")"
+
+# ── Test 39: run-review.sh — OpenCode v2 invocation ────────────
+echo "Test 39: run-review.sh — v2 runs from the sanitized layout"
+
+V2_DIR=$(mktemp -d)
+V2_WS="${V2_DIR}/ws"
+V2_SCRATCH="${V2_DIR}/scratch"
+V2_BIN="${V2_DIR}/bin"
+V2_CAPTURE="${V2_DIR}/capture"
+mkdir -p "${V2_WS}" "${V2_SCRATCH}" "${V2_BIN}" "${V2_CAPTURE}"
+cp "${ACTION_ROOT}/isolation/sanitized-opencode.json" \
+  "${V2_SCRATCH}/opencode.json"
+touch "${V2_SCRATCH}/review_prompt.txt" "${V2_WS}/review_prompt.txt"
+
+# Stub opencode: v2 prints "opencode vMAJOR.MINOR.PATCH" (with the
+# name prefix); v1 prints a bare semver (see Test 32).
+cat > "${V2_BIN}/opencode" << 'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "opencode v2.6.6"
+  exit 0
+fi
+echo "$@" > "${STUB_CAPTURE_DIR}/argv.txt"
+echo "${OPENCODE_CONFIG_CONTENT}" > "${STUB_CAPTURE_DIR}/config.txt"
+env | grep '^XDG_' | sort > "${STUB_CAPTURE_DIR}/xdg.txt"
+pwd > "${STUB_CAPTURE_DIR}/cwd.txt"
+echo '{"summary": "Stub review.", "inline_comments": []}' > review_raw.txt
+STUB
+chmod +x "${V2_BIN}/opencode"
+cat > "${V2_BIN}/timeout" << 'STUB'
+#!/usr/bin/env bash
+shift  # drop timeout value
+exec "$@"
+STUB
+chmod +x "${V2_BIN}/timeout"
+
+# shellcheck disable=SC2030,SC2031  # Intentional: PATH/MODEL modified in subshell for test isolation
+(
+  cd "${V2_WS}"
+  export PATH="${V2_BIN}:${PATH}"
+  export STUB_CAPTURE_DIR="${V2_CAPTURE}"
+  export MODEL="google-vertex-anthropic/claude-sonnet-4-6"
+  export SCRATCH_DIR="${V2_SCRATCH}"
+  bash "${SCRIPT_DIR}/run-review.sh"
+)
+
+V2_ARGV=$(cat "${V2_CAPTURE}/argv.txt")
+assert_contains "v2: standalone private server" "--standalone" "${V2_ARGV}"
+assert_contains "v2: logs to stderr" "--print-logs" "${V2_ARGV}"
+assert_contains "v2: json output" "--format json" "${V2_ARGV}"
+assert_contains "v2: prompt attached" "--file review_prompt.txt" "${V2_ARGV}"
+assert_not_contains "v2: no --pure" "--pure" "${V2_ARGV}"
+assert_not_contains "v2: no --auto" "--auto" "${V2_ARGV}"
+assert_not_contains "v2: no skip-permissions" \
+  "--dangerously-skip-permissions" "${V2_ARGV}"
+
+V2_CONFIG=$(cat "${V2_CAPTURE}/config.txt")
+assert_contains "v2: wildcard deny" '"action": "*"' "${V2_CONFIG}"
+assert_contains "v2: read allowed" '"action": "read"' "${V2_CONFIG}"
+assert_contains "v2: glob allowed" '"action": "glob"' "${V2_CONFIG}"
+assert_contains "v2: grep allowed" '"action": "grep"' "${V2_CONFIG}"
+assert_contains "v2: plugin emptied" '"plugin": []' "${V2_CONFIG}"
+assert_contains "v2: mcp emptied" '"mcp": {}' "${V2_CONFIG}"
+assert_contains "v2: vertex provider merged" \
+  '"google-vertex-anthropic"' "${V2_CONFIG}"
+
+assert_eq "v2: runs from scratch dir" "${V2_SCRATCH}" \
+  "$(cat "${V2_CAPTURE}/cwd.txt")"
+assert_contains "v2: XDG_CONFIG_HOME isolated" \
+  "XDG_CONFIG_HOME=${V2_SCRATCH}-xdg/config" \
+  "$(cat "${V2_CAPTURE}/xdg.txt")"
+assert_ok "v2: raw output copied back" \
+  test -s "${V2_WS}/review_raw.txt"
+assert_ok "v2: stderr copied back" test -f "${V2_WS}/review_err.txt"
+
+# ── Test 40: run-review.sh — unknown major fails closed ────────
+echo "Test 40: run-review.sh — unknown OpenCode major fails closed"
+
+rm -f "${V2_CAPTURE}/argv.txt"
+cat > "${V2_BIN}/opencode" << 'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "opencode v9.9.9"
+  exit 0
+fi
+echo "$@" > "${STUB_CAPTURE_DIR}/argv.txt"
+STUB
+chmod +x "${V2_BIN}/opencode"
+
+T40_EXIT=0
+# shellcheck disable=SC2030,SC2031  # Intentional: PATH/MODEL modified in subshell for test isolation
+T40_OUT=$(
+  cd "${V2_WS}"
+  export PATH="${V2_BIN}:${PATH}"
+  export STUB_CAPTURE_DIR="${V2_CAPTURE}"
+  export MODEL="google-vertex-anthropic/claude-sonnet-4-6"
+  export SCRATCH_DIR="${V2_SCRATCH}"
+  bash "${SCRIPT_DIR}/run-review.sh" 2>&1
+) || T40_EXIT=$?
+assert_eq "unknown major exits non-zero" "1" "${T40_EXIT}"
+assert_contains "unknown major reported" \
+  "unsupported OpenCode version 9.9.9" "${T40_OUT}"
+assert_ok "run never invoked" test ! -f "${V2_CAPTURE}/argv.txt"
+
+# ── Test 41: run-review.sh — v2 without a scratch dir fails closed ──
+echo "Test 41: run-review.sh — v2 without SCRATCH_DIR fails closed"
+
+V41_DIR=$(mktemp -d)
+V41_WS="${V41_DIR}/ws"
+V41_BIN="${V41_DIR}/bin"
+V41_CAPTURE="${V41_DIR}/capture"
+mkdir -p "${V41_WS}" "${V41_BIN}" "${V41_CAPTURE}"
+touch "${V41_WS}/review_prompt.txt"
+cat > "${V41_BIN}/opencode" << 'STUB'
+#!/usr/bin/env bash
+if [[ "${1:-}" == "--version" ]]; then
+  echo "opencode v2.6.6"
+  exit 0
+fi
+echo "$@" > "${STUB_CAPTURE_DIR}/argv.txt"
+STUB
+chmod +x "${V41_BIN}/opencode"
+
+T41_EXIT=0
+# shellcheck disable=SC2030,SC2031  # Intentional: PATH/MODEL modified in subshell for test isolation
+T41_OUT=$(
+  cd "${V41_WS}"
+  export PATH="${V41_BIN}:${PATH}"
+  export STUB_CAPTURE_DIR="${V41_CAPTURE}"
+  export MODEL="google-vertex-anthropic/claude-sonnet-4-6"
+  unset SCRATCH_DIR
+  bash "${SCRIPT_DIR}/run-review.sh" 2>&1
+) || T41_EXIT=$?
+assert_eq "missing scratch exits non-zero" "1" "${T41_EXIT}"
+assert_contains "missing scratch reported" \
+  "SCRATCH_DIR is required on OpenCode v2" "${T41_OUT}"
+assert_ok "run never invoked" test ! -f "${V41_CAPTURE}/argv.txt"
+
+rm -rf "${V2_DIR}" "${V41_DIR}" "${TAMPER_DIR}" "${SAN_DIR}"
 
 rm -rf "${RUN_DIR}"
 
