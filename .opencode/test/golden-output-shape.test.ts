@@ -1,5 +1,5 @@
 import type { PluginInput, PluginModule, ToolContext } from "@opencode-ai/plugin"
-import { execFile, execFileSync, execSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
@@ -96,17 +96,17 @@ import { createMockSpawn, patchBunSpawn } from "./helpers/gh-spawn-mock.js"
 // Module-level child_process mock (hoisted by vitest)
 //
 // The registry wires defaultGitExec (execFileSync) into uf-workflow and
-// uf-finale tools and execSync (gh CLI) into uf-finale; the sibling
-// acquisition path imports execFile. All three named exports must exist
-// on the mock or plugin module loading fails. Tests configure responses
-// per case via mockGit/mockGh; the beforeEach default fails closed on
-// any unconfigured invocation so unexpected shell-outs surface as test
+// uf-finale tools; uf-finale's gh subprocesses route through the same
+// execFileSync mock as argument arrays, and the sibling acquisition
+// path imports execFile. All named exports must exist on the mock or
+// plugin module loading fails. Tests configure responses per case via
+// mockGit/mockGh; the beforeEach default fails closed on any
+// unconfigured invocation so unexpected shell-outs surface as test
 // failures instead of silent undefined-return errors.
 // ---------------------------------------------------------------------------
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
-  execSync: vi.fn(),
   execFile: vi.fn(),
 }))
 
@@ -138,12 +138,11 @@ afterEach(async () => {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(execFileSync).mockImplementation((() => {
-    throw new Error("unexpected execFileSync call -- configure mockGit first")
-  }) as unknown as typeof execFileSync)
-  vi.mocked(execSync).mockImplementation((() => {
-    throw new Error("unexpected execSync call -- configure mockGh first")
-  }) as unknown as typeof execSync)
+  // Fail closed: any unconfigured subprocess invocation surfaces as a
+  // loud test failure instead of returning undefined.
+  gitResponses = {}
+  ghResponses = []
+  installSubprocessRouter()
 })
 
 /** Create an empty scratch directory tracked for afterEach cleanup. */
@@ -299,6 +298,40 @@ function expectOk<T>(envelope: ToolResult<T>): T {
   return envelope.data as T
 }
 
+/** Responses the shared subprocess router serves for git invocations. */
+let gitResponses: Readonly<Record<string, string>> = {}
+
+/** Responses the shared subprocess router serves for gh invocations. */
+let ghResponses: ReadonlyArray<readonly [RegExp, string]> = []
+
+/**
+ * Install the one execFileSync mock both fixture helpers route through.
+ * git invocations look up the exact `git <args joined by spaces>` key in
+ * `gitResponses`; gh invocations match ordered regexes over the joined
+ * argv against `ghResponses`. Unconfigured invocations throw -- tools
+ * that probe candidates (resolve_base_ref) treat the throw as a failed
+ * candidate and continue.
+ */
+function installSubprocessRouter(): void {
+  vi.mocked(execFileSync).mockImplementation(((command: string, args: readonly string[]) => {
+    const key = `${command} ${args.join(" ")}`
+    if (command === "git") {
+      const output = gitResponses[key]
+      if (output === undefined) {
+        throw new Error(`unexpected git invocation: ${key}`)
+      }
+      return output
+    }
+    if (command === "gh") {
+      for (const [pattern, output] of ghResponses) {
+        if (pattern.test(key)) return output
+      }
+      throw new Error(`unexpected gh invocation: ${key}`)
+    }
+    throw new Error(`unexpected subprocess invocation: ${key}`)
+  }) as unknown as typeof execFileSync)
+}
+
 /**
  * Configure execFileSync responses keyed by the exact
  * `git <args joined by spaces>` invocation. Keys absent from the map
@@ -306,28 +339,18 @@ function expectOk<T>(envelope: ToolResult<T>): T {
  * throw as a failed candidate and continue.
  */
 function mockGit(responses: Readonly<Record<string, string>>): void {
-  vi.mocked(execFileSync).mockImplementation(((command: string, args: readonly string[]) => {
-    const key = `${command} ${args.join(" ")}`
-    const output = responses[key]
-    if (output === undefined) {
-      throw new Error(`unexpected git invocation: ${key}`)
-    }
-    return output
-  }) as unknown as typeof execFileSync)
+  gitResponses = responses
+  installSubprocessRouter()
 }
 
 /**
- * Configure execSync (gh / shell) responses as ordered regex-to-output
- * pairs. gh command strings embed unpredictable temp paths (PR body
- * files), so prefix regexes key the responses.
+ * Configure execFileSync responses for gh invocations as ordered
+ * regex-to-output pairs. gh command strings embed unpredictable temp
+ * paths (PR body files), so prefix regexes key the responses.
  */
 function mockGh(responses: ReadonlyArray<readonly [RegExp, string]>): void {
-  vi.mocked(execSync).mockImplementation(((command: string) => {
-    for (const [pattern, output] of responses) {
-      if (pattern.test(command)) return output
-    }
-    throw new Error(`unexpected shell invocation: ${command}`)
-  }) as unknown as typeof execSync)
+  ghResponses = responses
+  installSubprocessRouter()
 }
 
 // Shared fake git outputs.
@@ -1633,7 +1656,7 @@ describe("golden output shapes -- uf-finale registry (9 documented sites)", () =
     const registry = await loadRegistry(UfFinalePlugin, directory)
     mockGh([
       [
-        /^gh pr create --title "Add golden tests" --body-file "/,
+        /^gh pr create --title Add golden tests --body-file /,
         "https://github.com/unbound-force/unbound-force/pull/43\n",
       ],
     ])

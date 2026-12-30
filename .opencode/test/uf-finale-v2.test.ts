@@ -1,5 +1,5 @@
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest"
-import { execFileSync, execSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import {
   existsSync,
   mkdtempSync,
@@ -45,11 +45,12 @@ import {
 //
 // The v2 path closes over `defaultGitExec` (execFileSync) and the
 // setup-captured `location.directory` (design D1), so this suite mocks
-// `execFileSync` as a git router — unlike the v1 suite, which only mocks
-// `execSync` — and records every invocation's `cwd` to pin the
-// directory-capture seam. gh subprocesses fake through execSync regexes,
-// the shared Bun.spawn harness (gh-spawn-mock), and `vi.mock("node:fs")`;
-// no real binary runs. The v1 comparison leg loads the registry through
+// `execFileSync` as one subprocess router — git responses key on the
+// exact argument-array invocation, gh responses on ordered regexes over
+// the joined argv — and records every invocation's `cwd` to pin the
+// directory-capture seam. gh poll subprocesses fake through the shared
+// Bun.spawn harness (gh-spawn-mock), and `vi.mock("node:fs")`; no real
+// binary runs. The v1 comparison leg loads the registry through
 // `UfFinalePlugin.server()` — the same registration path a v1 host uses —
 // so both majors run against the same mocked subprocess surface.
 // ---------------------------------------------------------------------------
@@ -60,7 +61,6 @@ import {
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
-  execSync: vi.fn(),
 }))
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -211,6 +211,46 @@ interface RecordedInvocation {
 const gitInvocations: RecordedInvocation[] = []
 const ghInvocations: RecordedInvocation[] = []
 
+/** Responses the shared subprocess router serves for git invocations. */
+let gitResponses: Readonly<Record<string, string>> = {}
+
+/** Responses the shared subprocess router serves for gh invocations. */
+let ghResponses: ReadonlyArray<readonly [RegExp, string]> = []
+
+/**
+ * Install the one execFileSync mock both fixture helpers route through.
+ * git invocations look up the exact `git <args joined by spaces>` key in
+ * `gitResponses`; gh invocations match ordered regexes over the joined
+ * argv against `ghResponses`. Unconfigured invocations throw, and every
+ * call records its cwd so the round-trips can pin the setup-captured
+ * directory (design D1).
+ */
+function installSubprocessRouter(): void {
+  vi.mocked(execFileSync).mockImplementation(((
+    command: string,
+    args: readonly string[],
+    options?: { cwd?: string },
+  ) => {
+    const key = `${command} ${args.join(" ")}`
+    if (command === "git") {
+      gitInvocations.push({ command: key, cwd: options?.cwd })
+      const output = gitResponses[key]
+      if (output === undefined) {
+        throw new Error(`unexpected git invocation: ${key}`)
+      }
+      return output
+    }
+    if (command === "gh") {
+      ghInvocations.push({ command: key, cwd: options?.cwd })
+      for (const [pattern, output] of ghResponses) {
+        if (pattern.test(key)) return output
+      }
+      throw new Error(`unexpected gh invocation: ${key}`)
+    }
+    throw new Error(`unexpected subprocess invocation: ${key}`)
+  }) as unknown as typeof execFileSync)
+}
+
 /**
  * Configure execFileSync responses keyed by the exact
  * `git <args joined by spaces>` invocation (the surface defaultGitExec
@@ -219,35 +259,20 @@ const ghInvocations: RecordedInvocation[] = []
  */
 function mockGit(responses: Readonly<Record<string, string>>): void {
   gitInvocations.length = 0
-  vi.mocked(execFileSync).mockImplementation(((
-    command: string,
-    args: readonly string[],
-    options?: { cwd?: string },
-  ) => {
-    const key = `${command} ${args.join(" ")}`
-    gitInvocations.push({ command: key, cwd: options?.cwd })
-    const output = responses[key]
-    if (output === undefined) {
-      throw new Error(`unexpected git invocation: ${key}`)
-    }
-    return output
-  }) as unknown as typeof execFileSync)
+  gitResponses = responses
+  installSubprocessRouter()
 }
 
 /**
- * Configure execSync (gh) responses as ordered regex-to-output pairs. gh
- * command strings embed unpredictable temp paths (PR body files), so
- * prefix regexes key the responses. Every call records its cwd.
+ * Configure execFileSync responses for gh invocations as ordered
+ * regex-to-output pairs. gh command strings embed unpredictable temp
+ * paths (PR body files), so prefix regexes key the responses. Every call
+ * records its cwd.
  */
 function mockGh(responses: ReadonlyArray<readonly [RegExp, string]>): void {
   ghInvocations.length = 0
-  vi.mocked(execSync).mockImplementation(((command: string, options?: { cwd?: string }) => {
-    ghInvocations.push({ command: String(command), cwd: options?.cwd })
-    for (const [pattern, output] of responses) {
-      if (pattern.test(String(command))) return output
-    }
-    throw new Error(`unexpected shell invocation: ${command}`)
-  }) as unknown as typeof execSync)
+  ghResponses = responses
+  installSubprocessRouter()
 }
 
 /**
@@ -309,14 +334,11 @@ beforeEach(() => {
   vi.resetAllMocks()
   gitInvocations.length = 0
   ghInvocations.length = 0
-  // Fail closed: any subprocess or file read a fixture did not configure
+  // Fail closed: any subprocess or file read a fixture does not configure
   // surfaces as a loud test failure instead of returning undefined.
-  vi.mocked(execFileSync).mockImplementation((() => {
-    throw new Error("unexpected execFileSync call -- configure mockGit first")
-  }) as unknown as typeof execFileSync)
-  vi.mocked(execSync).mockImplementation((() => {
-    throw new Error("unexpected execSync call -- configure mockGh first")
-  }) as unknown as typeof execSync)
+  gitResponses = {}
+  ghResponses = []
+  installSubprocessRouter()
   vi.mocked(readFileSync).mockImplementation((() => {
     throw new Error("unexpected readFileSync call -- configure mockReadFiles first")
   }) as unknown as typeof readFileSync)
@@ -659,7 +681,7 @@ describe("v2 round-trip: uf_finale_create_pr", () => {
     vi.mocked(rmSync).mockImplementation(() => {})
     mockGh([
       [
-        /^gh pr create --title "Add golden tests" --body-file "/,
+        /^gh pr create --title Add golden tests --body-file /,
         "https://github.com/unbound-force/unbound-force/pull/43\n",
       ],
     ])
@@ -697,7 +719,7 @@ describe("v2 round-trip: uf_finale_create_pr", () => {
     expect(failure.retryable).toBe(false)
     // Step 0 validates before any side effects: no temp dir, no gh call.
     expect(mkdtempSync).not.toHaveBeenCalled()
-    expect(execSync).not.toHaveBeenCalled()
+    expect(execFileSync).not.toHaveBeenCalled()
   })
 })
 
@@ -752,7 +774,7 @@ describe("v2 round-trip: uf_finale_ci_poll", () => {
     expect(failure.code).toBe("INVALID_PR_NUMBER")
     expect(failure.retryable).toBe(false)
     // Validation precedes every subprocess: no merge pre-check, no poll.
-    expect(execSync).not.toHaveBeenCalled()
+    expect(execFileSync).not.toHaveBeenCalled()
   })
 })
 
