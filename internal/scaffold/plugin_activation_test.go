@@ -1591,7 +1591,7 @@ func TestSCFR029_RunProbesBothPhasesUnderV2Emission(t *testing.T) {
 	if importAt == -1 || toolDefAt == -1 || activateAt == -1 {
 		t.Fatalf("probe phases missing from activation order: %v", events)
 	}
-	if !(importAt < toolDefAt && toolDefAt < activateAt) {
+	if importAt >= toolDefAt || toolDefAt >= activateAt {
 		t.Errorf("activation order = %v, want import probe < tool-definition probe < activation", events)
 	}
 
