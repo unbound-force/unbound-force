@@ -41,7 +41,8 @@ func TestPreservePluginRuntimeDependencies_Cases(t *testing.T) {
 
 	// shippedPlusUser expands the shipped runtime pins with a target's
 	// user-added packages: the merge always restores every shipped pin —
-	// the mirror-only v2 SDK pin included (SC-FR-026) — beside them.
+	// the pinned v2 SDK included (SC-FR-026; declared in both
+	// manifests) — beside them.
 	shippedPlusUser := func(user map[string]string) map[string]string {
 		want := make(map[string]string, len(pins.Dependencies)+len(user))
 		for name, version := range pins.Dependencies {
@@ -137,13 +138,12 @@ func TestPreservePluginRuntimeDependencies_AnchorMiss(t *testing.T) {
 
 // assertRepositoryManifestFixedPoint asserts that a manifest merge applied
 // to this repository's committed .opencode/package.json reproduces it
-// byte-for-byte, modulo the mirror-only v2 plugin SDK pin (SC-FR-026):
-// committed config stays v1-shaped until cutover (FR-006) while the
-// shipped manifest already carries the pin, so the dual-period fixed point
-// is the repository manifest plus that pin; once cutover declares the pin
-// in the canonical manifest, injectMirrorOnlyRuntimePin stands down and
-// the expectation collapses back to the repository manifest itself. The
-// byte comparison also contains the silent overrides-anchor passthrough in
+// byte-for-byte: both manifests declare the pinned v2 plugin SDK
+// (SC-FR-026; canonical placement by upstream Phase 1), so
+// injectMirrorOnlyRuntimePin is a no-op on the repository manifest and the
+// fixed point is the repository manifest itself — the mirror diverges
+// from canonical only by its devDependencies block (D2a). The byte
+// comparison also contains the silent overrides-anchor passthrough in
 // preservePluginDevDependencies: an anchor-shape change returns the
 // shipped manifest without the repository's devDependencies and fails
 // here.
@@ -160,7 +160,7 @@ func assertRepositoryManifestFixedPoint(t *testing.T, merge func(shipped, existi
 	shipped, _ := loadShippedPluginManifest(t)
 	want := injectMirrorOnlyRuntimePin(repo)
 	if got := merge(shipped, repo); !bytes.Equal(got, want) {
-		t.Errorf("merged manifest differs from the repository manifest plus the mirror-only pin:\n%s", got)
+		t.Errorf("merged manifest differs from the repository manifest itself (the pinned v2 SDK is declared in both manifests):\n%s", got)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"testing"
 )
@@ -1273,5 +1274,389 @@ func TestNormalizePluginActivationOptions(t *testing.T) {
 	}
 	if got := missing(&custom); len(got) != 0 {
 		t.Errorf("still unset next to a custom ReadFile: %v", got)
+	}
+}
+
+// probeModuleVars names the probe source's imported module bindings in
+// evaluation order.
+var probeModuleVars = []string{"invokeAgentPlugin", "reviewDispatchPlugin", "ufWorkflowPlugin", "ufFinalePlugin"}
+
+// probeStagedPluginNames names the staged dual-entry review plugins the
+// probe imports through directory-form file URLs.
+var probeStagedPluginNames = []string{"invoke-agent", "review-dispatch", "uf-workflow", "uf-finale"}
+
+// TestSCFR029_ProbeResolvesToolDefinitionsUnderV2 exercises both probe
+// phases under a v2-pinned runtime per SC-FR-029: runReviewPluginProbe
+// writes its probe module under the isolated pluginProbeDirectoryName,
+// imports the staged dual-entry plugins through directory-form file
+// URLs, and — for the tool-definition phase — resolves each plugin's
+// tool map through the PluginModule `server` entry so the probe works
+// unchanged on a v2 binary. The probe itself is runtime-agnostic
+// (SC-FR-025: a single version decision point, no second detector), so
+// the v2 stub pins the scenario's runtime rather than probe branching.
+func TestSCFR029_ProbeResolvesToolDefinitionsUnderV2(t *testing.T) {
+	tests := []struct {
+		name            string
+		toolDefinitions bool
+	}{
+		{name: "import phase", toolDefinitions: false},
+		{name: "tool-definition phase", toolDefinitions: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			targetDir := t.TempDir()
+			opencodeDir := filepath.Join(targetDir, ".opencode")
+			if err := os.MkdirAll(opencodeDir, 0o755); err != nil {
+				t.Fatalf("create .opencode dir: %v", err)
+			}
+			stageRoot := filepath.Join(opencodeDir, ".uf-review-plugins-stage")
+			probeDirectory := filepath.Join(opencodeDir, "plugins", pluginProbeDirectoryName)
+
+			debugConfigCalls := 0
+			opts := &Options{
+				TargetDir:    targetDir,
+				RuntimeProbe: stubRuntimeProbeV2,
+				MkdirAll:     os.MkdirAll,
+				WriteFile:    os.WriteFile,
+				ExecCmdInDir: func(dir, name string, args ...string) ([]byte, error) {
+					if dir != opencodeDir {
+						t.Errorf("command directory = %q, want the .opencode dir %q", dir, opencodeDir)
+					}
+					if command := filepath.Base(name) + " " + strings.Join(args, " "); command != "opencode debug config" {
+						t.Errorf("command = %q, want %q", command, "opencode debug config")
+					}
+					debugConfigCalls++
+					return []byte("{}\n"), nil
+				},
+			}
+
+			// Stage the real embedded dual-entry plugin sources so the
+			// probe's file:// imports point at the modules uf init stages.
+			if err := stageReviewPluginSources(opts, stageRoot); err != nil {
+				t.Fatalf("stageReviewPluginSources() error: %v", err)
+			}
+
+			if err := runReviewPluginProbe(opts, opencodeDir, filepath.Join("/tools", "opencode"), probeDirectory, stageRoot, tt.toolDefinitions); err != nil {
+				t.Fatalf("runReviewPluginProbe() error: %v, want nil (SC-FR-029 probe resolves on v2)", err)
+			}
+			if debugConfigCalls != 1 {
+				t.Errorf("opencode debug config ran %d times, want 1", debugConfigCalls)
+			}
+
+			// Isolation (SC-FR-029): the probe lives only under
+			// pluginProbeDirectoryName inside .opencode/plugins/, beside
+			// no managed plugin (those activate only after both probes).
+			entries, err := os.ReadDir(filepath.Join(opencodeDir, "plugins"))
+			if err != nil {
+				t.Fatalf("read plugins dir: %v", err)
+			}
+			if len(entries) != 1 || entries[0].Name() != pluginProbeDirectoryName {
+				t.Fatalf("plugins dir entries = %v, want exactly [%s]", entries, pluginProbeDirectoryName)
+			}
+			probeBytes, err := os.ReadFile(filepath.Join(probeDirectory, "index.ts"))
+			if err != nil {
+				t.Fatalf("read generated probe: %v", err)
+			}
+			probe := string(probeBytes)
+
+			// Directory-form plugin paths: each import is a file URL
+			// naming a staged plugin directory's index.ts, and the
+			// staged file must exist at that path.
+			for _, name := range probeStagedPluginNames {
+				stagedPath := filepath.Join(stageRoot, "plugins", name, "index.ts")
+				if _, statErr := os.Stat(stagedPath); statErr != nil {
+					t.Errorf("staged plugin %s missing: %v", name, statErr)
+				}
+				if wantImport := fmt.Sprintf("import %s from %q", probeModuleVarFor(name), pluginFileURL(filepath.ToSlash(stagedPath))); !strings.Contains(probe, wantImport) {
+					t.Errorf("probe does not import staged %s via its directory-form file URL %q", name, pluginFileURL(filepath.ToSlash(stagedPath)))
+				}
+			}
+
+			// Call-shape contract: the dual-entry default export is a
+			// PluginModule object whose `server` entry is the callable —
+			// calling the module itself throws before any tool check
+			// runs, on either major.
+			for _, module := range probeModuleVars {
+				if strings.Contains(probe, fmt.Sprintf("await %s(input)", module)) {
+					t.Errorf("probe calls %s directly; the dual-entry default export is a PluginModule object, not a callable", module)
+				}
+				serverCall := fmt.Sprintf("await %s.server(input)", module)
+				if tt.toolDefinitions && !strings.Contains(probe, serverCall) {
+					t.Errorf("tool-definition probe does not resolve %s through its server entry", module)
+				}
+				if !tt.toolDefinitions && strings.Contains(probe, serverCall) {
+					t.Errorf("import-phase probe must not invoke %s.server; it only imports the staged modules", module)
+				}
+			}
+
+			if tt.toolDefinitions {
+				// The missing-tool failure paths must name the missing
+				// tool (SC-FR-029 "Probe fails when tool missing on v2").
+				for _, want := range []string{
+					`invoke-agent did not define invoke_agent`,
+					`review-dispatch did not define `,
+					`uf-workflow did not define resolve_base_ref`,
+					`uf-finale did not define uf_finale_startup`,
+					`"plan_review_dispatch"`,
+					`"finalize_review_dispatch"`,
+					`"acquire_sibling_evidence"`,
+					`"prepare_lesson_learning"`,
+				} {
+					if !strings.Contains(probe, want) {
+						t.Errorf("tool-definition probe does not name tool check %q", want)
+					}
+				}
+			} else if !strings.Contains(probe, "export default async () => ({})") {
+				t.Error("import-phase probe must export a provider-free no-op default")
+			}
+		})
+	}
+}
+
+// probeModuleVarFor maps a staged plugin directory name to the probe
+// source's module binding for it.
+func probeModuleVarFor(name string) string {
+	switch name {
+	case "invoke-agent":
+		return "invokeAgentPlugin"
+	case "review-dispatch":
+		return "reviewDispatchPlugin"
+	case "uf-workflow":
+		return "ufWorkflowPlugin"
+	case "uf-finale":
+		return "ufFinalePlugin"
+	}
+	return ""
+}
+
+// TestSCFR029_ProbeMissingToolErrorNamesToolUnderV2 composes SC-FR-029's
+// failure scenario at the Go boundary: a v2 binary whose plugin fails to
+// define invoke_agent makes the executed probe throw, and `opencode
+// debug config` fails with that error in its output. The staged
+// invoke-agent source below genuinely omits the tool, matching what the
+// probe asserts; the run must surface an error naming the missing tool.
+func TestSCFR029_ProbeMissingToolErrorNamesToolUnderV2(t *testing.T) {
+	targetDir := t.TempDir()
+	opencodeDir := filepath.Join(targetDir, ".opencode")
+	if err := os.MkdirAll(opencodeDir, 0o755); err != nil {
+		t.Fatalf("create .opencode dir: %v", err)
+	}
+	stageRoot := filepath.Join(opencodeDir, ".uf-review-plugins-stage")
+	probeDirectory := filepath.Join(opencodeDir, "plugins", pluginProbeDirectoryName)
+
+	opts := &Options{
+		TargetDir:    targetDir,
+		RuntimeProbe: stubRuntimeProbeV2,
+		MkdirAll:     os.MkdirAll,
+		WriteFile:    os.WriteFile,
+		ExecCmdInDir: func(dir, name string, args ...string) ([]byte, error) {
+			// The v2 binary executed the tool-definition probe and the
+			// probe threw naming the missing tool; the command exits
+			// non-zero carrying that error in its output.
+			return []byte("error: invoke-agent did not define invoke_agent\n"), fmt.Errorf("exit status 1")
+		},
+	}
+	if err := stageReviewPluginSources(opts, stageRoot); err != nil {
+		t.Fatalf("stageReviewPluginSources() error: %v", err)
+	}
+	// A staged plugin whose server entry defines no tools — the "plugin
+	// fails to define invoke_agent" the scenario names.
+	noTools := "export const InvokeAgentPlugin = {\n  id: \"invoke-agent\",\n  server: async () => ({ tool: {} }),\n}\nexport default InvokeAgentPlugin\n"
+	if err := os.WriteFile(filepath.Join(stageRoot, "plugins", "invoke-agent", "index.ts"), []byte(noTools), 0o644); err != nil {
+		t.Fatalf("stage no-tool invoke-agent: %v", err)
+	}
+
+	err := runReviewPluginProbe(opts, opencodeDir, filepath.Join("/tools", "opencode"), probeDirectory, stageRoot, true)
+	if err == nil {
+		t.Fatal("runReviewPluginProbe() = nil, want an error naming the missing tool")
+	}
+	for _, want := range []string{"opencode debug config", "invoke-agent did not define invoke_agent"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("runReviewPluginProbe() error %q does not name %q", err, want)
+		}
+	}
+}
+
+// TestSCFR029_RunProbesBothPhasesUnderV2Emission drives the full Run()
+// flow with the runtime probe pinned to v2 (SC-FR-029's "GIVEN a v2
+// binary on PATH"): the opencode.json emission is v2-native with
+// directory-form plugins entries, both probe phases run before atomic
+// activation while the probe stays isolated under
+// pluginProbeDirectoryName, and the run completes without error.
+func TestSCFR029_RunProbesBothPhasesUnderV2Emission(t *testing.T) {
+	targetDir := t.TempDir()
+	opencodeDir := filepath.Join(targetDir, ".opencode")
+	configPath := filepath.Join(targetDir, "opencode.json")
+	// A pre-existing v2-shaped user config: the user's own plugin entry
+	// must survive alongside the managed directory-form entries.
+	config := []byte("{\n  \"plugins\": [\"user-owned-plugin\"]\n}\n")
+	if err := os.WriteFile(configPath, config, 0o644); err != nil {
+		t.Fatalf("write opencode.json: %v", err)
+	}
+
+	var events []string
+	managedDestinations := map[string]string{
+		"invoke-agent":    filepath.Join(opencodeDir, "plugins", "invoke-agent", "index.ts"),
+		"review-dispatch": filepath.Join(opencodeDir, "plugins", "review-dispatch", "index.ts"),
+		"uf-workflow":     filepath.Join(opencodeDir, "plugins", "uf-workflow", "index.ts"),
+		"uf-finale":       filepath.Join(opencodeDir, "plugins", "uf-finale", "index.ts"),
+	}
+	probeDir := filepath.Join(opencodeDir, "plugins", pluginProbeDirectoryName)
+
+	// reviewPluginRunOpts supplies the activation-flow plumbing
+	// (LookPath, ExecCmd, MkdirTemp, Rename); the v2 specifics — the
+	// stubbed runtime probe, the probe-aware command mock, and the
+	// activation recorder — are layered on top.
+	opts := reviewPluginRunOpts(t, targetDir, io.Discard, false)
+	opts.RuntimeProbe = stubRuntimeProbeV2
+	opts.ExecCmdInDir = func(dir, name string, args ...string) ([]byte, error) {
+		if dir != opencodeDir {
+			t.Fatalf("command directory = %q, want %q", dir, opencodeDir)
+		}
+		command := filepath.Base(name) + " " + strings.Join(args, " ")
+		switch command {
+		case "node --version":
+			return []byte("v22.15.0\r\n"), nil
+		case "npm --version":
+			return []byte("10.9.2\n"), nil
+		case "npm install --ignore-scripts --omit=dev --no-package-lock --no-audit --no-fund":
+			return nil, nil
+		case "opencode debug config":
+			// Isolation: while the probes run, the only UF entry
+			// under .opencode/plugins/ is the probe directory; the
+			// managed plugins must not be auto-discoverable yet.
+			pluginsEntries, readErr := os.ReadDir(filepath.Join(opencodeDir, "plugins"))
+			if readErr != nil {
+				t.Fatalf("read plugins dir during probe: %v", readErr)
+			}
+			for _, entry := range pluginsEntries {
+				if entry.Name() != pluginProbeDirectoryName {
+					t.Fatalf("probe isolation broken: %s became auto-discoverable before activation", entry.Name())
+				}
+			}
+			if _, statErr := os.Stat(filepath.Join(probeDir, "index.ts")); statErr != nil {
+				t.Fatalf("probe source missing from %s: %v", probeDir, statErr)
+			}
+			probe, readErr := os.ReadFile(filepath.Join(probeDir, "index.ts"))
+			if readErr != nil {
+				t.Fatalf("read generated probe: %v", readErr)
+			}
+			if strings.Contains(string(probe), "plan_review_dispatch") {
+				events = append(events, "tool-definition probe")
+			} else {
+				events = append(events, "import probe")
+			}
+			return []byte("{}\n"), nil
+		default:
+			t.Fatalf("unexpected command %q", command)
+			return nil, nil
+		}
+	}
+	// The external staging directory must sit inside the target's
+	// .opencode with the fixed activation prefix, never in the
+	// auto-discovered plugins directory.
+	opts.MkdirTemp = func(dir, pattern string) (string, error) {
+		if dir != opencodeDir || pattern != ".uf-review-plugins-" {
+			t.Fatalf("MkdirTemp(%q, %q), want target .opencode external stage", dir, pattern)
+		}
+		return os.MkdirTemp(dir, pattern)
+	}
+	opts.WriteFile = func(path string, data []byte, perm os.FileMode) error {
+		for pluginName, destination := range managedDestinations {
+			if path == destination {
+				events = append(events, "activate "+pluginName)
+			}
+		}
+		return os.WriteFile(path, data, perm)
+	}
+
+	result, err := Run(opts)
+	if err != nil {
+		t.Fatalf("Run() error: %v, want nil (both probe phases succeed on v2)", err)
+	}
+
+	// Both probe phases ran, in order, before any managed plugin was
+	// activated.
+	importAt, toolDefAt, activateAt := -1, -1, -1
+	for i, event := range events {
+		switch {
+		case event == "import probe" && importAt == -1:
+			importAt = i
+		case event == "tool-definition probe" && toolDefAt == -1:
+			toolDefAt = i
+		case strings.HasPrefix(event, "activate ") && activateAt == -1:
+			activateAt = i
+		}
+	}
+	if importAt == -1 || toolDefAt == -1 || activateAt == -1 {
+		t.Fatalf("probe phases missing from activation order: %v", events)
+	}
+	if !(importAt < toolDefAt && toolDefAt < activateAt) {
+		t.Errorf("activation order = %v, want import probe < tool-definition probe < activation", events)
+	}
+
+	// The emitted opencode.json is v2-native: managed plugins are
+	// registered as directory-form entries under "plugins" (never the
+	// v1 "plugin" key), preserving the user-owned entry.
+	gotConfig, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatalf("read opencode.json: %v", err)
+	}
+	var gotOC map[string]json.RawMessage
+	if err := json.Unmarshal(gotConfig, &gotOC); err != nil {
+		t.Fatalf("parse opencode.json: %v", err)
+	}
+	if _, hasLegacy := gotOC["plugin"]; hasLegacy {
+		t.Error("opencode.json carries the v1 plugin key on a v2 runtime; want v2-native plugins key only")
+	}
+	pluginsRaw, hasPlugins := gotOC["plugins"]
+	if !hasPlugins {
+		t.Fatal("opencode.json has no plugins key; want v2-native directory-form entries")
+	}
+	var gotPlugins []string
+	if err := json.Unmarshal(pluginsRaw, &gotPlugins); err != nil {
+		t.Fatalf("parse plugins: %v", err)
+	}
+	wantPlugins := []string{
+		"user-owned-plugin",
+		"./.opencode/plugins/invoke-agent",
+		"./.opencode/plugins/review-dispatch",
+		"./.opencode/plugins/uf-workflow",
+		"./.opencode/plugins/uf-finale",
+	}
+	assertStringSlicesEqual(t, "plugins", gotPlugins, wantPlugins)
+	for _, entry := range gotPlugins[1:] {
+		if strings.HasSuffix(entry, "index.ts") {
+			t.Errorf("plugins entry %q is file form; v2 registers directory-form entries", entry)
+		}
+	}
+
+	// The probe directory is cleaned up and the managed plugins are
+	// active with their embedded bytes.
+	pluginsEntries, err := os.ReadDir(filepath.Join(opencodeDir, "plugins"))
+	if err != nil {
+		t.Fatalf("read plugins dir after Run(): %v", err)
+	}
+	gotNames := make([]string, 0, len(pluginsEntries))
+	for _, entry := range pluginsEntries {
+		gotNames = append(gotNames, entry.Name())
+	}
+	sort.Strings(gotNames)
+	assertStringSlicesEqual(t, "post-activation plugins dir", gotNames, []string{"invoke-agent", "review-dispatch", "uf-finale", "uf-workflow"})
+	for _, assetPath := range []string{invokeAgentPluginAsset, reviewDispatchPluginAsset, ufWorkflowPluginAsset, ufFinalePluginAsset} {
+		got, readErr := os.ReadFile(filepath.Join(targetDir, mapAssetPath(assetPath)))
+		if readErr != nil {
+			t.Fatalf("read activated plugin %s: %v", assetPath, readErr)
+		}
+		want, assetErr := assetContent(assetPath)
+		if assetErr != nil {
+			t.Fatalf("read embedded plugin %s: %v", assetPath, assetErr)
+		}
+		if !bytes.Equal(got, want) {
+			t.Errorf("activated plugin %s differs from embedded source", assetPath)
+		}
+		if !containsPath(result.Created, mapAssetPath(assetPath)) {
+			t.Errorf("activated plugin %s missing from result.Created", assetPath)
+		}
 	}
 }

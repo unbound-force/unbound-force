@@ -139,7 +139,7 @@ and `./internal/doctor/...` pass
   `internal/scaffold/assets/devcontainer/devcontainer.json`
   remain valid on v2 CLI per SC-FR-028; add check against
   `opencode serve --help` for both majors
-- [ ] 5.2 Verify `plugin_activation.go`
+- [x] 5.2 Verify `plugin_activation.go`
   `runReviewPluginProbe` resolves tool definitions under
   v2 per SC-FR-029 (directory-form plugin paths,
   `pluginProbeDirectoryName` isolation, both probe phases)
