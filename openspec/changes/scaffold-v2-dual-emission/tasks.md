@@ -163,7 +163,7 @@ Checkpoint: `go test -race -count=1
   ask rule, pin-honoring, fail-closed probe and integrity),
   determinism (single shared version gate, no
   prose-mediated branching)
-- [ ] 6.3 Obtain council review approval on v1 before merge
+- [x] 6.3 Obtain council review approval on v1 before merge
   per epic #1854 rule; rebase onto `main` before start,
   committed config stays v1-shaped until cutover (FR-006)
 - [x] 6.4 Documentation: add a CHANGELOG entry; update
