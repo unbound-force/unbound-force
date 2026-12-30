@@ -26,7 +26,10 @@
 #      dedicated XDG dirs — the same FR-015 isolation posture as the
 #      plugin-tests-v2 CI job: never on PATH as opencode, never in a
 #      user's default XDG dirs, every invocation through the isolated
-#      binary path.
+#      binary path. The install is pinned by content hash (Scorecard
+#      Pinned-Dependencies): the exact version written into a manifest
+#      resolves into a lockfile that records the tarball's sha512
+#      integrity, and npm ci installs strictly from that lockfile.
 #   3. Write a scratch project inside the prefix: an opencode.json
 #      registering one temporary plugin whose setup() records
 #      typeof Bun, Bun.version and the result of
@@ -114,8 +117,17 @@ cleanup() {
 trap cleanup EXIT
 
 echo "bun-probe: installing @opencode/cli@$version into isolated prefix $prefix" >&2
-npm --prefix "$prefix" install "@opencode/cli@$version" >/dev/null ||
-	fail 2 "npm install of @opencode/cli@$version failed"
+# Pin by content hash, not name and version alone (the Scorecard
+# Pinned-Dependencies remediation for npm commands): the exact version
+# written into the manifest resolves into a lockfile that records the
+# registry's sha512 integrity for the tarball, and npm ci installs
+# strictly from that lockfile, verifying the download against the
+# recorded hash.
+printf '{"private":true,"dependencies":{"@opencode/cli":"%s"}}\n' "$version" >"$prefix/package.json"
+npm --prefix "$prefix" install --package-lock-only >/dev/null ||
+	fail 2 "npm could not resolve @opencode/cli@$version into a lockfile"
+npm --prefix "$prefix" ci >/dev/null ||
+	fail 2 "npm ci of the hash-pinned @opencode/cli@$version lockfile failed"
 
 # npm's allowScripts can block the CLI postinstall while the platform
 # binary still links into the prefix: prove the binary runs instead of
