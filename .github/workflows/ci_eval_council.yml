@@ -392,13 +392,28 @@ jobs:
   # under v2. The action invokes opencode run ... --pure, which v2
   # does not have, and its v2 isolation is not ready; keep the
   # exclusion job-level, never a runtime branch.
+  #
+  # Post-run scoring, assertions and artifacts (CI-FR-009): after the
+  # scenario run the job scores it (as the v1 score job does) and asserts
+  # a finalized verdict plus intact provenance (head_sha, correlation_id,
+  # run_id), usage (cost, tokens) and model reporting (model.{id,
+  # providerID}; expected vs actual) from the stored run tree — the
+  # dispatch artifact lives in the run's ephemeral workdir, which the
+  # driver deletes before writing run.json, so the trajectory's depth-0
+  # dispatch/consolidation calls are the durable export the assertions
+  # read. Any missing field exits 1, failing the job (FR-017). The
+  # artifacts are named council-v2-run and council-v2-scores, not run-*
+  # and scores: names are unique per workflow run — the v1 matrix job
+  # already uploads run-<scenario>-<profile>-<rep> — and the v1 score job
+  # downloads the run-* pattern and pools `scores` into the v1 baseline,
+  # so the v2 tree must stay out of both to keep the signals separate.
   council-v2:
     name: Full Council (opencode v2.6.6)
     if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
     runs-on: ubuntu-latest
     # The scenario's task.yaml caps the council run at 9000 s (150 min);
-    # 30 more cover install, eval-deps and teardown, mirroring the v1
-    # run job (openspec/specs/ci/spec.md, "Council eval time limits").
+    # 30 more cover install, eval-deps, scoring, the CI-FR-009 assertions
+    # and teardown (openspec/specs/ci/spec.md, "Council eval time limits").
     timeout-minutes: 180
     defaults:
       run:
@@ -562,6 +577,62 @@ jobs:
           .eval/run.sh --fixtures .eval/council --only "^defective-seeded$" \
             --profile baseline --reps 1 --rep-index 1 \
             --output "$EVAL_OUT" 2>&1 | tee "$EVAL_OUT/run.log"
+
+      - name: Score the run
+        # CI-FR-009: score whatever the run wrote, exactly as the v1
+        # score job scores its downloaded run-* artifacts, but locally:
+        # this job keeps its tree in EVAL_OUT. No baseline is
+        # downloaded — the v1 `scores` baseline measures the v1 council,
+        # and pooling v2 rounds into it would corrupt both signals. A
+        # tree with no run records fails the job: the council never
+        # produced a scored round.
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          EVAL_OUT="${EVAL_OUT:-$RUNNER_TEMP/eval-out}"
+          mkdir -p "$EVAL_OUT"
+          if ! find "$EVAL_OUT" -name run.json -print -quit | grep -q .; then
+            echo "No run records: the run stopped before writing run.json. See the council-v2-run artifact's run.log." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          .eval/score.sh --in "$EVAL_OUT" --out "$RUNNER_TEMP/scores"
+          cat "$RUNNER_TEMP/scores/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit under test: $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assert verdict, provenance, usage and model mismatch
+        # CI-FR-009: assert a finalized verdict plus intact provenance,
+        # usage and model reporting on the stored run tree; any missing
+        # field exits 1 and fails the job (FR-017). The cost/tokens
+        # check accepts a run whose only turns ended finish:"error"
+        # (CI-FR-010), and a model mismatch is reported, not failed —
+        # the v2 executor fails a mis-answered child itself, surfacing
+        # here as a non-finalized verdict. See the job comment above for
+        # why the assertions read the stored tree.
+        if: always()
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          EVAL_OUT="${EVAL_OUT:-$RUNNER_TEMP/eval-out}"
+          .eval/lib/assert-council-v2.sh "$EVAL_OUT" "$EXPECTED_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: council-v2-run
+          path: ${{ env.EVAL_OUT }}
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload scores
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: council-v2-scores
+          path: ${{ runner.temp }}/scores
+          retention-days: 90
+          if-no-files-found: warn
 
       # serve --service persists across CLI invocations and binds the
       # fixed port 4096 shared with v1 (spike R3), so a leftover

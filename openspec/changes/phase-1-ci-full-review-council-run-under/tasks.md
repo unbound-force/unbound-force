@@ -110,7 +110,7 @@
   `ci_eval_council.yml` `run` job pattern,
   `.eval/lib/key-from-opencode-config.sh`.
 
-- [ ] 2.4 Add finalized-verdict + provenance/usage/
+- [x] 2.4 Add finalized-verdict + provenance/usage/
   model-mismatch assertions to the v2 council job:
   after `.eval/run.sh` / `.eval/score.sh`, assert a
   finalized `verdict`, intact `head_sha` +

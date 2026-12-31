@@ -244,7 +244,8 @@ imported externally.
   (`.eval/check-scenarios.sh --catalog` lists it); it also tests
   the CI key extractor
   `.eval/lib/key-from-opencode-config.sh`, which reads the
-  secret as JSON or JSONC. Run it after changing
+  secret as JSON or JSONC, and the council-v2 field assertions
+  `.eval/lib/assert-council-v2.sh`. Run it after changing
   `.eval/lib/mini-repo/`: every scenario's variant must keep
   satisfying this repo's rules too, or the council flags the
   rule break instead of the planted defect.
