@@ -1,6 +1,7 @@
 import type { PluginInput, ToolContext } from "@opencode-ai/plugin"
 import { readFile, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { tmpdir } from "node:os"
 import { describe, expect, it, vi, afterEach } from "vitest"
 
 import type { InvokeAgentResult } from "../lib/agent-executor.js"
@@ -1598,7 +1599,88 @@ describe("dispatch_agent_run", () => {
     })
   })
 
-  describe("createDispatchAgentRunTool factory", () => {
+  
+describe("dispatch cycle isolation (fix-dispatch-cycle-isolation, #760 and #746)", () => {
+  it("creates disjoint dispatch directories for explicit cycle discriminators in one parent session", async () => {
+    const deps = makeDeps()
+
+    const spec = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "Review the spec.", correlation_id: "spec-review" },
+      toolContext(),
+      deps,
+    )
+    const code = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "Review the code.", correlation_id: "code-review" },
+      toolContext(),
+      deps,
+    )
+
+    expect(code.correlation_id).toBe("code-review")
+    expect(spec.correlation_id).toBe("spec-review")
+    expect(code.correlation_id).not.toBe(spec.correlation_id)
+
+    // Each cycle persists its own run files in its own directory.
+    const specDir = join(tmpdir(), "opencode", "dispatch-spec-review")
+    const codeDir = join(tmpdir(), "opencode", "dispatch-code-review")
+    const specRuns = await readdir(specDir)
+    const codeRuns = await readdir(codeDir)
+    expect(specRuns.some((name) => name.startsWith("run-divisor-guard"))).toBe(true)
+    expect(codeRuns.some((name) => name.startsWith("run-divisor-guard"))).toBe(true)
+
+    // Session-scoped dispatch stays isolated from both named cycles.
+    const plain = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "plain" },
+      toolContext(),
+      deps,
+    )
+    expect(plain.correlation_id).not.toBe("spec-review")
+    expect(plain.correlation_id).not.toBe("code-review")
+  })
+
+  it("omitted discriminator preserves the session-scoped contract", async () => {
+    const deps = makeDeps()
+    const first = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "one" },
+      toolContext(),
+      deps,
+    )
+    const second = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "two" },
+      toolContext(),
+      deps,
+    )
+    expect(second.correlation_id).toBe(first.correlation_id)
+  })
+
+  it("rejects invalid discriminators without creating a dispatch directory", async () => {
+    const deps = makeDeps()
+    for (const bad of ["../escape", "a/b", "ab", "-leading", "x".repeat(200), "semi;colon"]) {
+      const result = await dispatchAgentRun(
+        { agent: "divisor-guard", prompt: "bad discriminator", correlation_id: bad },
+        toolContext(),
+        deps,
+      )
+      expect(result.error?.code).toBe("invalid_input")
+    }
+    const dir = join(tmpdir(), "opencode", "dispatch-../escape")
+    await expect(readdir(dir)).rejects.toThrow()
+  })
+
+  it("records the caller discriminator in the run file's correlation_id", async () => {
+    const deps = makeDeps()
+    const result = await dispatchAgentRun(
+      { agent: "divisor-guard", prompt: "provenance check", correlation_id: "cycle-1234" },
+      toolContext(),
+      deps,
+    )
+    expect(result.correlation_id).toBe("cycle-1234")
+    const runFile = join(tmpdir(), "opencode", "dispatch-cycle-1234", "run-divisor-guard.json")
+    const run = JSON.parse(await readFile(runFile, "utf8")) as Record<string, unknown>
+    expect(run.correlation_id).toBe("cycle-1234")
+  })
+})
+
+describe("createDispatchAgentRunTool factory", () => {
     it("creates a tool with description and expected args", () => {
       const deps = makeDeps()
       const dispatchTool = createDispatchAgentRunTool(deps)
@@ -1606,6 +1688,7 @@ describe("dispatch_agent_run", () => {
       expect(dispatchTool.description).toContain("Divisor review-agent run")
       expect(Object.keys(dispatchTool.args).sort()).toEqual([
         "agent",
+        "correlation_id",
         "model",
         "prompt",
         "promptFile",
