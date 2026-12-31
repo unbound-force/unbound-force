@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 )
 
 const (
@@ -84,6 +86,24 @@ func ParseOpencodeMajor(versionOutput string) (int, error) {
 	return major, nil
 }
 
+// hostVersionProbeDesc names the host opencode version probe in
+// bounded-execution timeout errors. It describes the probe without
+// embedding the command itself: the command is owned by
+// internal/runtimeversion (SC-FR-025, design D1).
+const hostVersionProbeDesc = "the host opencode version probe"
+
+// readHostVersionOutput runs the bounded host opencode version probe
+// (SBX-FR-045: opencodeVersionTimeout) through the given exec seam.
+// The probe command is sourced from runtimeversion.ProbeCommand —
+// the single version decision point (SC-FR-025, design D1) — so this
+// package never constructs a second detector; the spec-mandated
+// grammar, output cap, and error phrasing stay with the callers that
+// pin them.
+func readHostVersionOutput(execCmd func(name string, args ...string) ([]byte, error)) ([]byte, error) {
+	binary, args := runtimeversion.ProbeCommand()
+	return runExecWithTimeout(execCmd, opencodeVersionTimeout, hostVersionProbeDesc, binary, args...)
+}
+
 // resolveSandboxImage selects the container image for the
 // sandbox based on the host's opencode major version.
 //
@@ -91,8 +111,9 @@ func ParseOpencodeMajor(versionOutput string) (int, error) {
 //  1. When opts.Image is already set (explicit --image /
 //     UF_SANDBOX_IMAGE / config sandbox.image) returns it
 //     unchanged and does not invoke opencode.
-//  2. Otherwise runs `opencode --version` via opts.ExecCmd
-//     with a timeout and a 4 KiB output cap. Timeout or
+//  2. Otherwise runs the host opencode version probe (command
+//     sourced from internal/runtimeversion, SC-FR-025) via
+//     opts.ExecCmd with a timeout and a 4 KiB output cap. Timeout or
 //     oversized output takes the unparseable fail-clearly
 //     path (SBX-FR-045).
 //  3. Parses the major via ParseOpencodeMajor, maps 1 to
@@ -112,7 +133,7 @@ func resolveSandboxImage(opts Options) (string, error) {
 		execCmd = defaultExecCmd
 	}
 
-	out, err := runExecWithTimeout(execCmd, opencodeVersionTimeout, "opencode --version", "opencode", "--version")
+	out, err := readHostVersionOutput(execCmd)
 	if err != nil {
 		// Distinguish "binary not found" (fallback) from
 		// timeout / execution failures (fail clearly).
@@ -245,8 +266,9 @@ func resolveImageDigest(opts Options, tag string) (string, error) {
 
 // getHostMajor obtains the host's opencode major version for the
 // pre-attach mismatch guard (SBX-FR-047, design.md D1/D3). It runs
-// `opencode --version` through the opts.ExecCmd seam with the same
-// bounded-execution machinery as resolveSandboxImage
+// the host opencode version probe (command sourced from
+// internal/runtimeversion, SC-FR-025) through the opts.ExecCmd seam
+// with the same bounded-execution machinery as resolveSandboxImage
 // (opencodeVersionTimeout, opencodeOutputCap) and parses the major
 // with ParseOpencodeMajor.
 //
@@ -263,7 +285,7 @@ func getHostMajor(opts Options) (int, error) {
 		execCmd = defaultExecCmd
 	}
 
-	out, err := runExecWithTimeout(execCmd, opencodeVersionTimeout, "opencode --version", "opencode", "--version")
+	out, err := readHostVersionOutput(execCmd)
 	if err != nil {
 		return 0, fmt.Errorf("unable to determine host opencode major: %w", err)
 	}

@@ -1956,7 +1956,10 @@ const sandboxVersionName = "sandbox version"
 // first through the LookPath seam (mirroring checkOneTool) so
 // the absent case reports "not found" rather than inferring
 // absence from an exec error; the version read then runs through
-// the ExecCmd seam like every other doctor version command.
+// the ExecCmd seam like every other doctor version command, with
+// the probe command sourced from runtimeversion.ProbeCommand —
+// the single version decision point (SC-FR-025, design D1) — so
+// doctor never constructs a second detector.
 //
 // Provenance: openspec/changes/sandbox-opencode-major-matching/
 // (design D6, SBX-FR-050).
@@ -1972,7 +1975,8 @@ func checkSandboxVersion(opts *Options) CheckResult {
 		}
 	}
 
-	out, err := opts.ExecCmd("opencode", "--version")
+	probeBinary, probeArgs := runtimeversion.ProbeCommand()
+	out, err := opts.ExecCmd(probeBinary, probeArgs...)
 	if err != nil {
 		return CheckResult{
 			Name:     sandboxVersionName,
