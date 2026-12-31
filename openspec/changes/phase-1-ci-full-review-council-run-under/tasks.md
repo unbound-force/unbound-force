@@ -26,7 +26,7 @@
   `.github/workflows/ci_eval_council.yml`. Ref: 039
   FR-012/FR-014, T044 prerequisite.
 
-- [ ] 1.2 Complete the FR-013 11-item bump re-check
+- [x] 1.2 Complete the FR-013 11-item bump re-check
   checklist before the pin lands (plugin API
   stability, Bun in plugin runtime, CLI surface
   `session export` / `--server` / missing `attach`,
@@ -38,7 +38,7 @@
   body. No file change, but blocks 2.x. Ref: 039
   FR-013, D2.
 
-- [ ] 1.3 Verify isolation, scope and non-required
+- [x] 1.3 Verify isolation, scope and non-required
   contracts: confirm `ci_eval_council.yml` has no
   `paths-ignore`, confirm the new job gates with
   `if:` (schedule/dispatch only, not `pull_request`),
