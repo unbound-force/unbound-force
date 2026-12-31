@@ -154,7 +154,7 @@
 
 ## 3. Verification and Documentation
 
-- [ ] 3.1 Run local verification replicating CI:
+- [x] 3.1 Run local verification replicating CI:
   `make check` + `make plugin-test` + `make
   eval-scenarios`, run the isolated v2 install
   (`npm --prefix` + XDG + `npm view … dist.integrity`
@@ -171,7 +171,7 @@
   "job passes on main, breaking makes it fail",
   T044–T046.
 
-- [ ] 3.2 Assess documentation impact per AGENTS.md
+- [x] 3.2 Assess documentation impact per AGENTS.md
   Behavioral Rules: update `CHANGELOG.md` if
   user-facing (likely `ci:` entry noting the v2
   weekly council), assess whether `AGENTS.md` CI

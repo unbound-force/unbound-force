@@ -6,6 +6,30 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- phase-1-ci-full-review-council-run-under: CI now runs the full
+  review council under OpenCode v2 weekly. The new `council-v2`
+  job in `ci_eval_council.yml` installs the pinned
+  `@opencode/cli@2.6.6` into an isolated prefix behind a
+  `dist.integrity` provenance witness (fails before install if the
+  registry artifact changed under the pin), runs the canned
+  `defective-seeded` scenario with a planted deterministic child
+  interrupt — the variant's `0-base` hook, gated on a job-local
+  env var, remaps `divisor-determinism` to the lightweight
+  profile and the 30 s tier window in the mini repo's
+  base-commit review matrix, so one advisor-planned reviewer is
+  wall-clock-interrupted every run without touching the reviewed
+  diff or the answer key — and fail-closed asserts the finalized
+  verdict, provenance, usage and model reporting plus the two v2
+  execution semantics (CI-FR-010: the synthetic parent-message
+  guard, one answer per child, and the `finish:"error"` path with
+  absent cost/tokens). The v1 weekly legs and the nightly fixture
+  sharing the variant build it unchanged, and `make
+  eval-scenarios` checks the plant offline (inert without the
+  env, anchor-named failure, invisible to the diff). No existing
+  job, threshold or pin changed, and the v2 binary never feeds
+  `council-review-action/`. (Spec:
+  openspec/changes/phase-1-ci-full-review-council-run-under,
+  #1858)
 - opencode-v2-review-dispatch-port: the `review-dispatch`
   plugin exports a dual v1+v2 entry
   (`{ ...Plugin.define({ id, setup }), server() }`) so the same
