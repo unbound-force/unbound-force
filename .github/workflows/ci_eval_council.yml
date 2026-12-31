@@ -539,7 +539,19 @@ jobs:
         # weakening went 0 of 8 runs. The same mini-repo branch is also
         # exercised nightly on v1 by the review-council-catches-planted-
         # defects fixture, so the v2 signal has a fresh v1 baseline.
+        env:
+          OPENCODE_CONFIG_CONTENT: ${{ secrets.OPENCODE_CONFIG_CONTENT }}
         run: |
+          # Take only the EnMaaS key from the org's opencode config; the
+          # config itself must not reach the opencode runtime (as the v1
+          # run job; CI-FR-008). Step-scoped env, never workflow env:
+          # the approved human decision on the spec review's secrets
+          # advisory overrode design.md D3's workflow-scope wording —
+          # least privilege, no other job inherits the org config.
+          ENMAAS_KEY="$(.eval/lib/key-from-opencode-config.sh)"
+          echo "::add-mask::$ENMAAS_KEY"
+          export ENMAAS_KEY
+          unset OPENCODE_CONFIG_CONTENT
           export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
           export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
           export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"

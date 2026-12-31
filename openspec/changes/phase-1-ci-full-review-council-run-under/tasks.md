@@ -94,7 +94,7 @@
   2.1. Ref: 039 FR-017, contract `ci-duall-legs` §
   #1858, D1/D4/D6, research.md RQ-07.
 
-- [ ] 2.3 Add key extraction and env scoping to the v2
+- [x] 2.3 Add key extraction and env scoping to the v2
   council job: `OPENCODE_CONFIG_CONTENT:
   ${{ secrets.OPENCODE_CONFIG_CONTENT }}` at workflow
   scope, then in the job
