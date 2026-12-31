@@ -346,3 +346,46 @@ jobs:
           path: ${{ runner.temp }}/scores
           retention-days: 90
           if-no-files-found: warn
+
+  # Full review council on the pinned OpenCode v2 (spec 039 FR-017,
+  # #1858, CI-FR-008): the council-v2 job below runs a full
+  # uf.review-council under the pinned @opencode/cli named in the env
+  # above, against a small canned .eval/council scenario with a
+  # deterministic answer key. Contracts the job enforces:
+  #
+  # Isolation (spec 039 FR-015, mirroring ci_local.yml's
+  # plugin-tests-v2 leg): npm --prefix installs the pinned
+  # @opencode/cli into a job-scoped prefix ($RUNNER_TEMP/opencode-v2),
+  # never a global install; the job exports dedicated XDG_CONFIG_HOME,
+  # XDG_DATA_HOME, XDG_CACHE_HOME and XDG_STATE_HOME under
+  # $RUNNER_TEMP/opencode-v2/xdg/{config,data,cache,state} and creates
+  # them, so the v2 binary never reads or writes a v1 user's default
+  # XDG directories; every invocation goes through the isolated binary
+  # path $RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode, never a
+  # PATH lookup, so v2 is never on PATH as opencode; the
+  # OPENCODE_V2_DIST_INTEGRITY witness is verified before npm install
+  # (see env above); a $bin --version guard proves the binary runs;
+  # any background serve --service is killed explicitly under
+  # if: always(), because it persists across CLI invocations and must
+  # never outlive the job.
+  #
+  # Trigger gating (CI-FR-008, scenario "Not per-PR, manual allowed"):
+  # the plan job's exact condition, so the job runs on schedule and
+  # workflow_dispatch only, never on the pull_request dry-run path:
+  #
+  #   if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
+  #
+  # With pull_request excluded, the workflow-level concurrency group
+  # resolves to github.run_id for this job, as for plan and score, so
+  # a pending manual run never replaces the pending scheduled
+  # baseline; no job-level concurrency block is needed.
+  #
+  # Report-only (CI-FR-008): the job is not a required check and joins
+  # no CI OK needs; per-PR v2 coverage comes from ci_local.yml's
+  # plugin-tests-v2 load probe (#800).
+  #
+  # Action exclusion (spec 039 FR-022, until #1707): the job must not
+  # feed the v2 binary to council-review-action/ nor run that action
+  # under v2. The action invokes opencode run ... --pure, which v2
+  # does not have, and its v2 isolation is not ready; keep the
+  # exclusion job-level, never a runtime branch.
