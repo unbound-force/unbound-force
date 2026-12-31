@@ -87,7 +87,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 | CRAP Load | `ci_crapload.yml` | CRAP regression analysis |
 | Release | `release.yml` | workflow_dispatch, jflowers/ship go-release.yml: GoReleaser + Cosign + Syft + signing + Homebrew tap |
 | Command Evals | `ci_eval.yml` | Nightly + workflow_dispatch: one job per `.eval/fixtures/` fixture, report-only (summary + artifacts); takes the EnMaaS key from the `OPENCODE_CONFIG_CONTENT` org secret |
-| Council Evals | `ci_eval_council.yml` | Weekly (full set, `baseline`, 3 reps on `main`; its `scores` artifact is the baseline) + workflow_dispatch (`ref`, `set`, `profiles`, `reps`, `compare`): one job per scenario x profile x rep, then a `score` job that writes the report to the summary; report-only. PRs touching it or the scenarios get a planning-only dry run (no model calls) |
+| Council Evals | `ci_eval_council.yml` | Weekly (full set, `baseline`, 3 reps on `main`; its `scores` artifact is the baseline) + workflow_dispatch (`ref`, `set`, `profiles`, `reps`, `compare`): one job per scenario x profile x rep, then a `score` job that writes the report to the summary; report-only. Weekly `council-v2` canary runs `defective-seeded` under the pinned opencode v2 (provenance witness, isolated prefix) with a planted deterministic child interrupt, fail-closed asserting verdict, provenance, usage and the CI-FR-010 guards. PRs touching it or the scenarios get a planning-only dry run (no model calls) |
 | Scheduled | `ci_scheduled.yml` | Daily OSV-Scanner + Scorecards, plus the daily plugin transitive OSV scan (throwaway lock; steps kept identical to `ci_security.yml`) |
 
 Local CI, CI Checks and CRAP Load call jflowers/ship's `pr-scope.yml` as
@@ -250,7 +250,10 @@ imported externally.
   satisfying this repo's rules too, or the council flags the
   rule break instead of the planted defect.
   `ci_eval_council.yml` runs them by hand and weekly on `main`
-  (the comparison baseline); `.eval/lib/plan-council-test.sh`
+  (the comparison baseline), and its `council-v2` job runs
+  `defective-seeded` weekly under the pinned opencode v2 with the
+  deterministic interrupt plant, asserting the v2 execution
+  semantics (CI-FR-010); `.eval/lib/plan-council-test.sh`
   tests its input validation offline
 - **Field outcomes**: `make eval-field` reads the council dispatch
   and feedback-triage artifacts under `FIELD_DIRS`, labels each
