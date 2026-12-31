@@ -17,6 +17,18 @@
 #     and carry APPROVE, APPROVE WITH ADVISORIES or REQUEST CHANGES —
 #     never INCONCLUSIVE or UNAVAILABLE; review_verdict, when present,
 #     must likewise be finalized;
+#   - the CI-FR-010 interrupt coverage: at least one session whose
+#     turns ended finish:"error" (the planted lightweight window), at
+#     least one failed run on an ok dispatch round (the executor
+#     settled the interrupt instead of throwing), and no cost/tokens
+#     on any finish:"error" session (the CI-FR-009 caveat accepted
+#     positively);
+#   - the CI-FR-010 synthetic-parent guard: one answer per child, not
+#     two — every ok dispatch round's own ledger
+#     (runs_completed+runs_failed+runs_skipped) equals its input's
+#     plan_entries length, and the finalized consolidation's
+#     run_counts.total equals that same round's plan size; a synthetic
+#     parent echo read as a second answer would double-count;
 #   - usage and model from the trajectory, the R7 assistant-message sums
 #     the pinned driver records: cost_usd and input+output tokens above
 #     zero and a "providerID/modelID" model on every session with turns
@@ -75,7 +87,8 @@ verdicts_jq='[(.toolCalls // [])[]
       and ((.operation_verdict // null) | type) == "string")]
   | last // {}
   | [(.correlation_id // ""), (.operation_verdict // ""),
-     (if (.review_verdict | type) == "null" then "" else (.review_verdict | tostring) end)]
+     (if (.review_verdict | type) == "null" then "" else (.review_verdict | tostring) end),
+     (if ((.run_counts.total // null) | type) == "number" then (.run_counts.total | tostring) else "" end)]
   | @tsv'
 
 for run in "${records[@]}"; do
@@ -111,7 +124,7 @@ for run in "${records[@]}"; do
   [ -n "$correlations" ] \
     || fail "$label: correlation_id is missing: no depth-0 dispatch_review_runs metadata carries status \"ok\""
 
-  IFS=$'\t' read -r verdict_correlation operation_verdict review_verdict \
+  IFS=$'\t' read -r verdict_correlation operation_verdict review_verdict final_total \
     <<<"$(jq -r "$verdicts_jq" "$traj")"
   [ -n "$verdict_correlation" ] \
     || fail "$label: no finalized verdict: no depth-0 consolidate_dispatch output parses with a correlation_id and operation_verdict"
@@ -126,10 +139,70 @@ for run in "${records[@]}"; do
     *) fail "$label: review_verdict '$review_verdict' is not finalized" ;;
   esac
 
-  # Usage and model: the trajectory's per-session assistant-message sums.
+  # Trajectory prerequisite: at least one session recorded an
+  # assistant message (R7) — the session-level checks below need one.
   turned="$(jq -r '[(.sessions // [])[] | select((.turns // 0) > 0)] | length' "$traj")"
   [ "$turned" -gt 0 ] \
     || fail "$label: the trajectory records no session with turns (no assistant message per R7)"
+
+  # CI-FR-010: the scenario must drive at least one child interrupt — a
+  # session whose turns ended finish:"error" (the planted lightweight
+  # window). A run that finished every reviewer means the plant went
+  # inert. Reaching here at all exercises wait-not-throwing: a wait that
+  # threw on the interrupt would have failed the run before this point.
+  interrupted="$(jq -r '[(.sessions // [])[]
+    | select((.turns // 0) > 0 and .last_finish == "error")] | length' "$traj")"
+  [ "$interrupted" -gt 0 ] \
+    || fail "$label: no interrupted child session (finish:\"error\", CI-FR-010): the planted lightweight window never fired"
+  jq -e '[(.toolCalls // [])[]
+    | select(.depth == 0 and .tool == "dispatch_review_runs")
+    | select(((.metadata // {}).status) == "ok")
+    | ((.metadata // {}).runs_failed // 0)]
+    | (add // 0) >= 1' "$traj" >/dev/null 2>&1 \
+    || fail "$label: no dispatch round records a failed run: the interrupted child never reached the ledger (CI-FR-010)"
+  # CI-FR-010 caveat: an interrupted child carries no cost/tokens; a
+  # finish:"error" session with usage contradicts the recorded shape.
+  jq -e '[(.sessions // [])[]
+    | select((.turns // 0) > 0 and .last_finish == "error")
+    | select(((.input_tokens // 0) + (.output_tokens // 0)) != 0)] | length == 0' "$traj" >/dev/null 2>&1 \
+    || fail "$label: a finish:\"error\" session carries tokens (CI-FR-010 expects cost/tokens absent)"
+
+  # CI-FR-010 synthetic-parent guard: one answer per child, not two.
+  # Every ok dispatch round's own ledger must equal its input's plan
+  # size, and the finalized consolidation's run_counts.total must match
+  # that same round — a synthetic parent echo read as a second answer
+  # would double-count somewhere in the chain. A round whose input
+  # records no plan_entries fails: the guard cannot be verified
+  # against an unrecorded plan.
+  ledger="$(jq -r '[(.toolCalls // [])[]
+    | select(.depth == 0 and .tool == "dispatch_review_runs")
+    | select(((.metadata // {}).status) == "ok")
+    | {corr: ((.metadata // {}).correlation_id // ""),
+       planned: ((.input // {}).plan_entries? // null),
+       counted: (((.metadata // {}).runs_completed // 0)
+               + ((.metadata // {}).runs_failed // 0)
+               + ((.metadata // {}).runs_skipped // 0))}
+    | if (.planned | type) != "array"
+      then "round \(.corr): dispatch input records no plan_entries"
+      elif .counted != (.planned | length)
+      then "round \(.corr): \(.counted) terminal runs for \(.planned | length) planned children"
+      else empty end] | join("\n")' "$traj")"
+  [ -z "$ledger" ] \
+    || fail "$label: dispatch ledger breaks one-answer-per-child (CI-FR-010): ${ledger%%$'\n'*}"
+  planned="$(jq -r --arg corr "$verdict_correlation" '[(.toolCalls // [])[]
+    | select(.depth == 0 and .tool == "dispatch_review_runs")
+    | select(((.metadata // {}).status) == "ok")
+    | select(((.metadata // {}).correlation_id) == $corr)
+    | ((.input // {}).plan_entries? // null)
+    | select((. | type) == "array") | length] | last // ""' "$traj")"
+  [ -n "$planned" ] \
+    || fail "$label: round $verdict_correlation: dispatch input records no plan_entries (synthetic-parent guard, CI-FR-010)"
+  [ -n "$final_total" ] \
+    || fail "$label: the final consolidation reports no run_counts.total (synthetic-parent guard, CI-FR-010)"
+  [ "$final_total" = "$planned" ] \
+    || fail "$label: round $verdict_correlation: run_counts.total $final_total for $planned planned children (CI-FR-010)"
+
+  # Usage and model: the trajectory's per-session assistant-message sums.
   turned_ok="$(jq -r '[(.sessions // [])[]
     | select((.turns // 0) > 0 and .last_finish != "error")] | length' "$traj")"
   if [ "$turned_ok" -gt 0 ]; then
@@ -165,5 +238,5 @@ for run in "${records[@]}"; do
   fi
   cost="$(jq -r '.usage.cost_usd' "$traj")"
   tokens="$(jq -r '(.usage.input_tokens // 0) + (.usage.output_tokens // 0)' "$traj")"
-  echo "ok $label: run_id=$run_id verdict=$operation_verdict review=$review_verdict correlation=$verdict_correlation cost=\$$cost tokens=$tokens model expected=$expected_model actual=$actual_model ($match)"
+  echo "ok $label: run_id=$run_id verdict=$operation_verdict review=$review_verdict correlation=$verdict_correlation interrupted=$interrupted cost=\$$cost tokens=$tokens model expected=$expected_model actual=$actual_model ($match)"
 done

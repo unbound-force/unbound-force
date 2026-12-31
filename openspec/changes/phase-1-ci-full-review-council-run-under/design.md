@@ -257,8 +257,21 @@ with the executor); (4) model-mismatch reporting
 path covered in the scenario (the scenario must drive
 at least one interrupt so `wait` is exercised without
 throwing, cost/tokens absent, executor check path —
-T046). On any assertion failure, `exit 1` failing the
-job (FR-017 "job MUST fail when council breaks on v2").
+T046). The interrupt is planted deterministically: the
+council-v2 job exports `EVAL_COUNCIL_V2_INTERRUPT=1`,
+which activates `defective-seeded`'s `0-base` hook —
+it remaps `divisor-determinism` to the lightweight
+profile and sets the 30 s lightweight window in the
+mini repo's `.uf/review-matrix.yaml`, base commit
+only, so the reviewed diff never shows the plant and
+the interrupted reviewer is otherwise outside the
+answer key's patterns; the v1 legs and the nightly
+fixture that share the variant build it unchanged, and
+`make eval-scenarios` checks the plant offline
+(inert without the env, anchor-named failure,
+diff-invisible). On any assertion failure, `exit 1`
+failing the job (FR-017 "job MUST fail when council
+breaks on v2").
 Upload `run-*` and `scores` artifacts (30/90-day
 retention mirroring existing jobs).
 

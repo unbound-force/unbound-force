@@ -29,14 +29,19 @@ base_run='{
 
 # The consolidation output as the trajectory stores it: a JSON string,
 # exactly the shape the plugin's compact finalization prints at depth 0.
-consolidation='{\"status\":\"ok\",\"operation_verdict\":\"REQUEST CHANGES\",\"correlation_id\":\"corr-1\",\"review_verdict\":\"CHANGES_REQUESTED\",\"run_counts\":{\"total\":5,\"success\":5,\"failed\":0,\"skipped\":0,\"budget_skipped\":0,\"limit_skipped\":0,\"cancelled\":0}}'
+# The round's ledger carries the planted interrupt: 4 completed, 1
+# failed (the determinism child the CI-FR-010 plant interrupts), 5
+# planned children.
+consolidation='{\"status\":\"ok\",\"operation_verdict\":\"REQUEST CHANGES\",\"correlation_id\":\"corr-1\",\"review_verdict\":\"CHANGES_REQUESTED\",\"run_counts\":{\"total\":5,\"success\":4,\"failed\":1,\"skipped\":0,\"budget_skipped\":0,\"limit_skipped\":0,\"cancelled\":0}}'
+
+plan='{"plan_entries": [{"agent": "divisor-adversary", "decision": "include"}, {"agent": "divisor-architect", "decision": "include"}, {"agent": "divisor-guard", "decision": "include"}, {"agent": "divisor-determinism", "decision": "include"}, {"agent": "divisor-testing", "decision": "include"}]}'
 
 base_traj='{
   "toolCalls": [
     {"sessionID": "ses-parent", "depth": 0, "tool": "dispatch_review_runs",
-     "status": "ok", "input": "", "output": "",
+     "status": "ok", "input": @PLAN@, "output": "",
      "metadata": {"status": "ok", "correlation_id": "corr-1",
-                  "runs_completed": 5, "runs_failed": 0, "runs_skipped": 0,
+                  "runs_completed": 4, "runs_failed": 1, "runs_skipped": 0,
                   "findings": [], "proposals": [], "warnings": []}},
     {"sessionID": "ses-parent", "depth": 0, "tool": "consolidate_dispatch",
      "status": "ok", "input": "",
@@ -51,9 +56,14 @@ base_traj='{
      "model": "enmaas/rits/zai-org/glm-5-3", "turns": 6,
      "input_tokens": 900, "output_tokens": 120, "reasoning_tokens": 0,
      "cache_read_tokens": 0, "last_finish": "stop", "text_chars": 900,
+     "started": null, "finished": null},
+    {"sessionID": "ses-det", "depth": 1, "agent": "divisor-determinism",
+     "model": "enmaas/rits/zai-org/glm-5-3", "turns": 1,
+     "input_tokens": 0, "output_tokens": 0, "reasoning_tokens": 0,
+     "cache_read_tokens": 0, "last_finish": "error", "text_chars": 0,
      "started": null, "finished": null}
   ],
-  "sessionCount": 1,
+  "sessionCount": 2,
   "text": "review text"
 }'
 
@@ -67,6 +77,7 @@ tree() {
   mkdir -p "$t/baseline/defective-seeded/rep1" "$t/trajectories"
   run_json="${base_run//@SHA@/$sha}"
   traj_json="${base_traj//@CONSOLIDATION@/$consolidation}"
+  traj_json="${traj_json//@PLAN@/$plan}"
   [ -z "$run_edit" ] || run_json="$(jq "$run_edit" <<<"$run_json")"
   [ -z "$traj_edit" ] || traj_json="$(jq "$traj_edit" <<<"$traj_json")"
   printf '%s\n' "$run_json" > "$t/baseline/defective-seeded/rep1/run.json"
@@ -93,12 +104,12 @@ expect() {
 }
 
 # A second dispatch round appended to the trajectory: the last
-# consolidation is the verdict the assertions must read.
+# consolidation is the verdict the assertions must read. Derived from
+# round 1's calls so the round carries the same recorded plan input;
+# its reviewer completed this time (no failed run, all five succeeded).
 round2='.toolCalls += [
-  {"sessionID": "ses-parent", "depth": 0, "tool": "dispatch_review_runs", "status": "ok", "input": "", "output": "",
-   "metadata": {"status": "ok", "correlation_id": "corr-2", "runs_completed": 5, "runs_failed": 0, "runs_skipped": 0, "findings": [], "proposals": [], "warnings": []}},
-  {"sessionID": "ses-parent", "depth": 0, "tool": "consolidate_dispatch", "status": "ok", "input": "",
-   "output": "{\"status\":\"ok\",\"operation_verdict\":\"APPROVE\",\"correlation_id\":\"corr-2\",\"review_verdict\":\"APPROVED\"}", "metadata": null}
+  (.toolCalls[0] | .metadata.correlation_id = "corr-2" | .metadata.runs_failed = 0 | .metadata.runs_completed = 5),
+  (.toolCalls[1] | .output = "{\"status\":\"ok\",\"operation_verdict\":\"APPROVE\",\"correlation_id\":\"corr-2\",\"review_verdict\":\"APPROVED\",\"run_counts\":{\"total\":5,\"success\":5,\"failed\":0,\"skipped\":0,\"budget_skipped\":0,\"limit_skipped\":0,\"cancelled\":0}}")
 ]'
 
 # Passing shapes.
@@ -111,7 +122,7 @@ expect "reported model mismatch passes" 0 \
   "$(tree mismatch "" '.sessions[0].model = "enmaas/other-model-1"')" \
   "" "(MISMATCH)"
 expect "finish:error cost-free run passes" 0 \
-  "$(tree errored '.cost_usd = 0' '.sessions[0].last_finish = "error" | .usage.cost_usd = 0 | .usage.input_tokens = 0 | .usage.output_tokens = 0')" \
+  "$(tree errored '.cost_usd = 0' '.sessions[0].last_finish = "error" | .sessions[0].input_tokens = 0 | .sessions[0].output_tokens = 0 | .usage.cost_usd = 0 | .usage.input_tokens = 0 | .usage.output_tokens = 0')" \
   "" 'finish:"error"'
 
 # Provenance and record shape.
@@ -172,6 +183,31 @@ expect "session without model fails" 1 \
   "$(tree no-sess-model "" '.sessions[0].model = ""')" "reports no model"
 expect "model without provider fails" 1 \
   "$(tree bare-model "" '.sessions[0].model = "glm-5-3"')" "does not carry providerID/modelID"
+
+# CI-FR-010: the interrupted child and the one-answer-per-child ledger.
+expect "no interrupted child fails" 1 \
+  "$(tree no-interrupt "" '.sessions[1].last_finish = "stop"
+     | .toolCalls[0].metadata.runs_failed = 0 | .toolCalls[0].metadata.runs_completed = 5
+     | .toolCalls[1].output |= (fromjson | .run_counts.failed = 0 | .run_counts.success = 5 | tojson)')" \
+  "no interrupted child session"
+expect "interrupted child with tokens fails" 1 \
+  "$(tree err-tokens "" '.sessions[1].input_tokens = 100')" \
+  'finish:"error" session carries tokens'
+expect "interrupt without a failed ledger run fails" 1 \
+  "$(tree no-failed-run "" '.toolCalls[0].metadata.runs_failed = 0 | .toolCalls[0].metadata.runs_completed = 5')" \
+  "never reached the ledger"
+expect "dispatch ledger double-count fails" 1 \
+  "$(tree double-count "" '.toolCalls[0].metadata.runs_completed = 6')" \
+  "one-answer-per-child"
+expect "final run_counts total mismatch fails" 1 \
+  "$(tree total-mismatch "" '.toolCalls[1].output |= (fromjson | .run_counts.total = 6 | tojson)')" \
+  "run_counts.total"
+expect "dispatch input without plan_entries fails" 1 \
+  "$(tree no-plan "" '.toolCalls[0].input = ""')" \
+  "records no plan_entries"
+expect "consolidation without run_counts fails" 1 \
+  "$(tree no-run-counts "" '.toolCalls[1].output |= (fromjson | del(.run_counts) | tojson)')" \
+  "no run_counts.total"
 
 [ "$failed" -eq 0 ] && echo "ok assert-council-v2"
 exit "$failed"

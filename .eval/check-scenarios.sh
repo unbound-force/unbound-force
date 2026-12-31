@@ -156,6 +156,69 @@ anchor_case fix-induced-seeded feature-fix-induced/3-fix/.hook.sh F1
 anchor_case stale-instruction-seeded feature-stale-instruction/0-base/.hook.sh T2
 anchor_case uncovered-seeded feature-uncovered/2-impl/.hook.sh U1
 
+# CI-FR-010 (spec 039, change phase-1-ci-full-review-council-run-under):
+# the council-v2 interrupt plant in feature-defective's 0-base hook.
+# Without EVAL_COUNCIL_V2_INTERRUPT the hook is inert — the v1 weekly
+# reps and the nightly fixture that share the variant build it
+# unchanged. With it, the mini repo's review matrix carries the
+# lightweight remap and the 30 s tier window in the base commit only,
+# a missing anchor fails the plant naming it, and the 0-base step
+# directory never leaks into the work tree.
+if [ -z "$only" ] || [[ "defective-seeded" =~ $only ]]; then
+  plant_hook="$root/.eval/lib/mini-repo/feature-defective/0-base/.hook.sh"
+
+  # Inert without the env: a pristine copy passes through untouched.
+  inert="$tmp/plant-inert"
+  mkdir -p "$inert/.uf"
+  cp "$root/.uf/review-matrix.yaml" "$inert/.uf/review-matrix.yaml"
+  if (cd "$inert" && bash "$plant_hook") \
+     && cmp -s "$inert/.uf/review-matrix.yaml" "$root/.uf/review-matrix.yaml"; then
+    echo "ok   interrupt-plant: inert without EVAL_COUNCIL_V2_INTERRUPT"
+  else
+    fail "interrupt-plant: hook is not inert without EVAL_COUNCIL_V2_INTERRUPT"
+  fi
+
+  # A missing anchor fails the plant, naming it (the FR-019 idiom).
+  anchor_dir="$tmp/plant-anchor"
+  mkdir -p "$anchor_dir/.uf"
+  grep -v '  divisor-sre: lightweight$' "$root/.uf/review-matrix.yaml" \
+    > "$anchor_dir/.uf/review-matrix.yaml"
+  if (cd "$anchor_dir" && EVAL_COUNCIL_V2_INTERRUPT=1 bash "$plant_hook") \
+     > "$tmp/plant-anchor.log" 2>&1; then
+    fail "interrupt-plant: hook succeeded without the always-map anchor"
+  elif grep -q "interrupt plant" "$tmp/plant-anchor.log"; then
+    echo "ok   interrupt-plant: a missing anchor fails the plant"
+  else
+    fail "interrupt-plant: hook failed without naming the plant"
+    sed 's/^/    /' "$tmp/plant-anchor.log" >&2
+  fi
+
+  # Full build with the env: the plant lands in the base commit and
+  # nowhere else.
+  planted="$tmp/plant-build"
+  mkdir -p "$planted"
+  if (export EVAL_COUNCIL_V2_INTERRUPT=1; \
+       build "$council/defective-seeded" "$planted"); then
+    base_matrix="$(git -C "$planted" show main:.uf/review-matrix.yaml)"
+    if grep -q '  divisor-determinism: lightweight$' <<<"$base_matrix" \
+       && grep -q '    lightweight: 30$' <<<"$base_matrix"; then
+      echo "ok   interrupt-plant: matrix planted in the base commit"
+    else
+      fail "interrupt-plant: the built base matrix lacks the plant"
+    fi
+    if [ -n "$(git -C "$planted" diff main feat/ref-lookup -- .uf/review-matrix.yaml)" ]; then
+      fail "interrupt-plant: the planted matrix leaks into the reviewed diff"
+    else
+      echo "ok   interrupt-plant: invisible to the reviewed diff"
+    fi
+    [ -e "$planted/0-base" ] \
+      && fail "interrupt-plant: the 0-base step directory leaked into the work tree"
+  else
+    fail "interrupt-plant: defective-seeded setup failed with the plant"
+    sed 's/^/    /' "$tmp/build.log" >&2
+  fi
+fi
+
 # Variant profiles (.eval/profiles plus the generated weakened one): each
 # override names exactly the Divisor reviewers that exist, so a reviewer
 # added or renamed later is not silently left at its defaults.

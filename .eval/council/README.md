@@ -24,6 +24,19 @@ Actions tab (`ref`, `set` quick or full, `profiles`, `reps`,
 `compare`). The workflow takes profiles from `.eval/profiles/` and
 `weakened-no-spec-check` only.
 
+`defective-seeded` also carries the v2 interrupt plant: when
+`EVAL_COUNCIL_V2_INTERRUPT=1` is exported — only the council-v2 job
+of `ci_eval_council.yml` does — the variant's `0-base` hook remaps
+`divisor-determinism` to the lightweight profile and sets
+`limits.per_run_timeout_tiers.lightweight: 30` in the mini repo's
+`.uf/review-matrix.yaml`, both in the base commit and so invisible to
+the reviewed diff. One reviewer is wall-clock-interrupted every run,
+exercising the `finish:"error"` path and the synthetic-parent guard
+the job asserts (CI-FR-010, spec 039). Every other consumer — the v1
+weekly reps and the nightly fixture that shares the branch — builds
+the variant unchanged; `make eval-scenarios` checks the plant offline
+(inert without the env, anchored, invisible to the diff).
+
 ```bash
 make eval-scenarios
 ```
