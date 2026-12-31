@@ -389,3 +389,71 @@ jobs:
   # under v2. The action invokes opencode run ... --pure, which v2
   # does not have, and its v2 isolation is not ready; keep the
   # exclusion job-level, never a runtime branch.
+  council-v2:
+    name: Full Council (opencode v2.6.6)
+    if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+
+      # FR-014 provenance witness (spec 039), verify-then-install: this
+      # leg deliberately differs from ci_local.yml's plugin-tests-v2
+      # (which asserts the witness right after its install), per the
+      # approved human decision on the spec review's supply-chain
+      # advisory: the witness is asserted first, so a republished
+      # registry artifact fails the job before any tarball enters the
+      # runner. npm's install-time tarball-vs-manifest check stays the
+      # second link of the chain.
+      - name: Verify the v2 provenance witness before install
+        run: |
+          expected="${OPENCODE_V2_DIST_INTEGRITY}"
+          if ! actual="$(npm view "@opencode/cli@${OPENCODE_V2_VERSION}" dist.integrity)"; then
+            echo "::error::npm view failed for @opencode/cli@${OPENCODE_V2_VERSION}; cannot verify the provenance witness"
+            exit 1
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::@opencode/cli@${OPENCODE_V2_VERSION} dist.integrity is ${actual}, want the witnessed ${expected}; the registry artifact changed under the pinned version"
+            exit 1
+          fi
+
+      - name: Install opencode v2 into an isolated prefix
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+          npm --prefix "$RUNNER_TEMP/opencode-v2" install "@opencode/cli@${{ env.OPENCODE_V2_VERSION }}"
+
+      - name: Verify the isolated opencode v2 binary runs
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          bin="$RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode"
+          # npm's allowScripts can block the CLI postinstall while the
+          # platform binary still links into the prefix, so prove the
+          # binary runs instead of trusting the install step.
+          if ! "$bin" --version; then
+            echo "::error::opencode v${OPENCODE_V2_VERSION} at $bin is missing or does not run; see the stderr above"
+            exit 1
+          fi
+
+      # serve --service persists across CLI invocations and binds the
+      # fixed port 4096 shared with v1 (spike R3), so a leftover
+      # service holds the port and survives the step that started it.
+      # The runner is ephemeral, but the kill is the FR-015 contract,
+      # not housekeeping to skip.
+      - name: Kill any opencode v2 background service
+        if: always()
+        run: pkill -f "$RUNNER_TEMP/opencode-v2" || true
