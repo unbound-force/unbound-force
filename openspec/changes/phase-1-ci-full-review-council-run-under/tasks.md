@@ -181,7 +181,7 @@
   the PR. Files (if needed): `CHANGELOG.md`,
   `AGENTS.md`. Depends on 2.x. Ref: 039 FR-028.
 
-- [ ] 3.3 Verify constitution alignment (proposal
+- [x] 3.3 Verify constitution alignment (proposal
   section) still holds after implementation: I.
   Autonomous Collaboration (independent v2-council
   artifact), II. Composability First (v2 additive, v1
