@@ -6,8 +6,12 @@
 # a full SHA. Changing a pin is a reviewed change: it changes what the
 # evals test.
 
-# opencode itself. run.sh refuses to run any other version.
-EVAL_OPENCODE_VERSION=1.19.0
+# opencode itself. run.sh refuses to run any other version. Export
+# EVAL_OPENCODE_VERSION to pin a different runtime for one run: the
+# council-v2 leg of ci_eval_council.yml (spec 039 FR-017) exports the
+# pinned @opencode/cli v2 version, so the same gate pins that leg to v2
+# exactly as it pins every other run to the v1 default below.
+EVAL_OPENCODE_VERSION="${EVAL_OPENCODE_VERSION:-1.19.0}"
 
 # Plugins, built once per commit into $EVAL_CACHE/plugins.
 EVAL_DCP_URL=https://github.com/jflowers/opencode-dynamic-context-pruning.git

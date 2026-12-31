@@ -69,7 +69,7 @@
   1.1. Ref: 039 FR-012/FR-015, D2, `ci_local.yml`
   `plugin-tests-v2` pattern.
 
-- [ ] 2.2 Add the v2 council job to
+- [x] 2.2 Add the v2 council job to
   `.github/workflows/ci_eval_council.yml` that runs a
   full `uf.review-council` under the pinned v2 against
   a small canned `.eval/council` scenario with a

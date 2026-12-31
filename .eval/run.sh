@@ -26,6 +26,10 @@ fi
 unset OPENCODE_CONFIG_CONTENT OPENCODE_CONFIG
 
 version="$(opencode --version)"
+# v2 prefixes its version banner ("opencode v2.6.6"); v1 prints the bare
+# version ("1.19.0"). Strip the prefix so one comparison covers both
+# runtimes (the council-v2 leg, spec 039 FR-017, runs v2 through here).
+version="${version#opencode v}"
 if [ "$version" != "$EVAL_OPENCODE_VERSION" ]; then
   echo "opencode $version at $(command -v opencode); evals are pinned to $EVAL_OPENCODE_VERSION" >&2
   exit 1
