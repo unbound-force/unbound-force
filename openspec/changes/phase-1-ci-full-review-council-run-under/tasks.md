@@ -12,7 +12,7 @@
 
 ## 1. Foundations and Pin Verification
 
-- [ ] 1.1 Re-resolve the pinned v2 version at work
+- [x] 1.1 Re-resolve the pinned v2 version at work
   start and record verification evidence: confirm
   `2.6.6` (or its verified successor) via
   `npm view @opencode/cli@<ver> dist.integrity` /
