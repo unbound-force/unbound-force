@@ -361,8 +361,11 @@ jobs:
   # $RUNNER_TEMP/opencode-v2/xdg/{config,data,cache,state} and creates
   # them, so the v2 binary never reads or writes a v1 user's default
   # XDG directories; every invocation goes through the isolated binary
-  # path $RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode, never a
-  # PATH lookup, so v2 is never on PATH as opencode; the
+  # path $RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode — the one
+  # exception is the scenario run, whose step prepends that .bin dir to
+  # PATH because the eval harness strictly requires a bare `opencode`
+  # there (see the Run the scenario step) — still never a global
+  # install and never in a default XDG dir; the
   # OPENCODE_V2_DIST_INTEGRITY witness is verified before npm install
   # (see env above); a $bin --version guard proves the binary runs;
   # any background serve --service is killed explicitly under
@@ -393,6 +396,10 @@ jobs:
     name: Full Council (opencode v2.6.6)
     if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
     runs-on: ubuntu-latest
+    # The scenario's task.yaml caps the council run at 9000 s (150 min);
+    # 30 more cover install, eval-deps and teardown, mirroring the v1
+    # run job (openspec/specs/ci/spec.md, "Council eval time limits").
+    timeout-minutes: 180
     defaults:
       run:
         shell: bash
@@ -448,6 +455,101 @@ jobs:
             echo "::error::opencode v${OPENCODE_V2_VERSION} at $bin is missing or does not run; see the stderr above"
             exit 1
           fi
+
+      - name: Load pins
+        # Same pins as the v1 run job, with one difference: the runtime
+        # under test is the pinned v2, so EVAL_OPENCODE_VERSION — the
+        # version run.sh's gate pins the run to — carries the workflow's
+        # v2 pin instead of pins.sh's v1 default (spec 039 FR-012: one
+        # v2 version everywhere).
+        run: |
+          set -a
+          . .eval/lib/pins.sh
+          set +a
+          export EVAL_OPENCODE_VERSION="${OPENCODE_V2_VERSION}"
+          env | grep '^EVAL_[A-Z_]*=' >> "$GITHUB_ENV"
+          echo "EVAL_OUT=$RUNNER_TEMP/eval-out" >> "$GITHUB_ENV"
+
+      - name: Set git identity
+        # Fixes made during a council fix loop are committed in the run's
+        # workdir; a bare runner has no identity to commit with.
+        run: |
+          git config --global user.name "uf-eval"
+          git config --global user.email "uf-eval@example.invalid"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install Dewey and Replicator
+        # MCP servers declared in opencode.json, from pinned releases
+        # checked against each release's checksums.txt (as ci_eval.yml).
+        # The workdir snapshot keeps the repo's opencode.json, whose bare
+        # `dewey` / `replicator` commands resolve from this bin dir.
+        run: |
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          for spec in "dewey:$EVAL_DEWEY_VERSION" "replicator:$EVAL_REPLICATOR_VERSION"; do
+            name="${spec%%:*}"
+            version="${spec##*:}"
+            base="https://github.com/unbound-force/$name/releases/download/v$version"
+            tarball="${name}_${version}_linux_amd64.tar.gz"
+            curl -fsSLO "$base/$tarball"
+            curl -fsSL -o "$name-checksums.txt" "$base/checksums.txt"
+            grep " $tarball\$" "$name-checksums.txt" | sha256sum --check --strict
+            tar -xzf "$tarball" -C "$bin" "$name"
+          done
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Cache eval runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/uf-eval/plugins
+          key: uf-eval-plugins-${{ hashFiles('.eval/lib/pins.sh', '.eval/lib/prepare-eval-env.sh', '.eval/opencode/patches/**') }}
+
+      - name: Run the scenario
+        # The same harness the v1 run job uses — pins, eval-deps and
+        # .eval/run.sh driving the pinned eval-infra driver, one rep,
+        # profile baseline — with the isolated v2 binary as the opencode
+        # runtime. The harness resolves a bare `opencode` through PATH in
+        # three places that take no binary-path override: run.sh's version
+        # gate, the driver's opencode_version probe (run-eval.ts), and
+        # the SDK's createOpencodeServer, which cross-spawns
+        # `opencode serve` on the fixed port. That is the documented
+        # exception to "never on PATH as opencode": this step prepends
+        # the isolated prefix's .bin dir to PATH — this job only, this
+        # step only, never a global install — and keeps the XDG dirs
+        # isolated; run.sh then points the server's XDG_CONFIG_HOME at
+        # the eval's own config, exactly as for v1.
+        #
+        # Scenario: defective-seeded, the smallest and most deterministic
+        # seeded council scenario. One flat 46-line overlay commit plants
+        # two CRITICAL defects (a shell-injectable git helper and a
+        # coverage-gate threshold lowered 80 to 50) scored against a
+        # 25-line answer key; recall-seeded instead carries five quiet
+        # spec departures over a two-commit feature (60-line key) whose
+        # recall varies run to run by design — its S5 notes a similar
+        # weakening went 0 of 8 runs. The same mini-repo branch is also
+        # exercised nightly on v1 by the review-council-catches-planted-
+        # defects fixture, so the v2 signal has a fresh v1 baseline.
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          export PATH="$RUNNER_TEMP/opencode-v2/node_modules/.bin:$PATH"
+          mkdir -p "$EVAL_OUT"
+          make eval-deps
+          .eval/run.sh --fixtures .eval/council --only "^defective-seeded$" \
+            --profile baseline --reps 1 --rep-index 1 \
+            --output "$EVAL_OUT" 2>&1 | tee "$EVAL_OUT/run.log"
 
       # serve --service persists across CLI invocations and binds the
       # fixed port 4096 shared with v1 (spike R3), so a leftover
