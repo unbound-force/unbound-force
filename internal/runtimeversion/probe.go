@@ -29,6 +29,19 @@ const (
 	probeArgs   = "--version"
 )
 
+// ProbeCommand returns the opencode version probe command — the
+// binary name and arguments Probe executes. It is the single
+// definition of the probe command (SC-FR-025, design D1): consumers
+// that must run the probe through their own injected seams (sandbox
+// image resolution, SBX-FR-045) source the command here instead of
+// growing a second inline detector, while Probe remains the
+// canonical bounded execution and classification for consumers of a
+// Result. The returned slice is freshly allocated; callers may
+// spread it without mutating package state.
+func ProbeCommand() (binary string, args []string) {
+	return probeBinary, []string{probeArgs}
+}
+
 // Major is the opencode runtime's major version line: the single
 // decision the scaffold emission gate, doctor, and installer branch on.
 // Only the constants below are supported; Probe fails closed on any

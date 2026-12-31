@@ -59,6 +59,28 @@ func TestProbe_ReportsSupportedMajors(t *testing.T) {
 	}
 }
 
+// TestProbeCommand_SourcesTheCanonicalProbeCommand pins the single
+// definition of the probe command (SC-FR-025, design D1): consumers
+// that execute the probe through their own seams (sandbox image
+// resolution, SBX-FR-045) source the command from ProbeCommand, so
+// it MUST report exactly the binary and arguments Probe itself
+// executes, and the returned slice MUST be safe to hold.
+func TestProbeCommand_SourcesTheCanonicalProbeCommand(t *testing.T) {
+	binary, args := ProbeCommand()
+	if binary != "opencode" {
+		t.Errorf("ProbeCommand() binary = %q, want %q", binary, "opencode")
+	}
+	if len(args) != 1 || args[0] != "--version" {
+		t.Errorf("ProbeCommand() args = %v, want [--version]", args)
+	}
+	// A mutated returned slice MUST NOT leak into later calls: the
+	// command definition stays the package's, never the caller's.
+	args[0] = "--mutated"
+	if _, args = ProbeCommand(); len(args) != 1 || args[0] != "--version" {
+		t.Errorf("ProbeCommand() args after caller mutation = %v, want [--version] (fresh slice per call)", args)
+	}
+}
+
 // TestProbe_FailsClosed pins the probe's fail-closed contract
 // (SC-FR-025 "Probe failure fails closed" and "Unknown major fails
 // closed"): every indeterminate outcome returns an error naming the
