@@ -141,7 +141,7 @@
   — one scenario, one key). Depends on 2.2. Ref: spec
   CI-FR-010, 039 FR-011/R7, T046.
 
-- [ ] 2.6 Confirm `council-review-action` exclusion and
+- [x] 2.6 Confirm `council-review-action` exclusion and
   gatekeeping-only delta: inspect
   `.github/workflows/ci_eval_council.yml` diff to
   verify no job feeds the v2 binary into
