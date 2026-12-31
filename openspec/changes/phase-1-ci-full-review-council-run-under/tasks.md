@@ -127,7 +127,7 @@
   2.2. Ref: spec CI-FR-009, 039 FR-017/FR-011,
   T045, research.md RQ-05/RQ-07.
 
-- [ ] 2.5 Add synthetic-parent-message and
+- [x] 2.5 Add synthetic-parent-message and
   `finish:"error"` coverage to the v2 scenario/job:
   ensure the canned scenario drives a child interrupt
   (verifying `finish:"error"` with absent

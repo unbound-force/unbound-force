@@ -572,6 +572,18 @@ jobs:
           export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
           export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
           export PATH="$RUNNER_TEMP/opencode-v2/node_modules/.bin:$PATH"
+          # CI-FR-010: plant one deterministic child interrupt. The env
+          # var gates defective-seeded's 0-base hook
+          # (.eval/lib/mini-repo/feature-defective/0-base/.hook.sh):
+          # the mini repo's review matrix — base commit only, never the
+          # reviewed diff — remaps divisor-determinism to the
+          # lightweight profile and sets the 30 s lightweight window,
+          # so that one reviewer is wall-clock-interrupted every run.
+          # The stored tree then carries the finish:"error" path and
+          # the one-answer-per-child ledger the assert step verifies.
+          # Only this job sets the var: the v1 legs sharing the variant
+          # build it unchanged.
+          export EVAL_COUNCIL_V2_INTERRUPT=1
           mkdir -p "$EVAL_OUT"
           make eval-deps
           .eval/run.sh --fixtures .eval/council --only "^defective-seeded$" \
@@ -607,8 +619,13 @@ jobs:
         # check accepts a run whose only turns ended finish:"error"
         # (CI-FR-010), and a model mismatch is reported, not failed —
         # the v2 executor fails a mis-answered child itself, surfacing
-        # here as a non-finalized verdict. See the job comment above for
-        # why the assertions read the stored tree.
+        # here as a non-finalized verdict. CI-FR-010: the script also
+        # asserts the interrupt coverage (a finish:"error" session, a
+        # failed run on an ok round's ledger, no tokens on error
+        # sessions) and the synthetic-parent guard (one terminal record
+        # per planned child: the dispatch ledger and the final
+        # run_counts.total against the round's plan size). See the job
+        # comment above for why the assertions read the stored tree.
         if: always()
         env:
           EXPECTED_SHA: ${{ github.sha }}
