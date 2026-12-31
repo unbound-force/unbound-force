@@ -51,7 +51,7 @@
 
 ## 2. Implement the Weekly Full Council on v2
 
-- [ ] 2.1 Add the isolated v2 install to
+- [x] 2.1 Add the isolated v2 install to
   `.github/workflows/ci_eval_council.yml`: install
   `@opencode/cli` at the exact pinned version under
   an isolated prefix (`npm --prefix` into
