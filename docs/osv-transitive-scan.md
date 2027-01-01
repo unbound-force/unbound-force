@@ -192,14 +192,19 @@ transitives under `@opencode/util`: it pins `glob` 13.0.5 and
 `minimatch` 10.2.5 exactly, and `tar` resolves through pacote's
 and node-gyp's `^7.x` ranges — none of which reach the fixed
 versions (glob 14.0.6 for GHSA-3g3m-2fjr-6pw4 and
-GHSA-qxr8-q827-836c, minimatch 11.0.8 for GHSA-c859-jr93-m5j4
+GHSA-qxr8-q827-836c, glob 15.0.14 for GHSA-w4g8-mp59-hhc3 and
+GHSA-ph72-6qx5-m2gq, minimatch 11.0.8 for GHSA-c859-jr93-m5j4
 and GHSA-g3hv-75wg-m249, tar 8.1.6 for the GHSA-2h56-6pjq-xv8m
 cluster among twenty advisories). The `overrides` block forces
-`glob` 14.0.9, `minimatch` 11.0.31 and `tar` 8.2.3 — the latest
-patch of each fixing major — over every copy, the same mechanism
+`glob` 15.0.20, `minimatch` 11.0.31 and `tar` 8.2.3 — a patched
+release of each fixing major — over every copy, the same mechanism
 the pins above use; the throwaway-lock scan is red with the
 upstream pins and green with these overrides. Drop each override
 once its declaring package carries a fixed version in range.
+
+Move `glob` and `minimatch` together: `glob` 15.0.20 is the newest
+release that accepts `minimatch` 11.0.31 (15.0.21 needs 11.0.33 or
+later).
 
 **Picking up the fix in a hero repository.** Re-running `uf init`
 merges the new pins into `.opencode/package.json`: it adds missing
@@ -221,7 +226,7 @@ with:
 
 Every `zod` entry should read 4.6.6, every `toml` entry 5.0.1,
 every `effect` entry 4.1.0, every `@opencode/plugin` entry 2.6.6,
-every `cross-spawn` entry 7.1.2, every `glob` entry 14.0.9, every
+every `cross-spawn` entry 7.1.2, every `glob` entry 15.0.20, every
 `minimatch` entry 11.0.31, and every `tar` entry 8.2.3.
 
 **Provenance.** This repository records the verification trail in
@@ -241,4 +246,5 @@ applies); reverting the cross-spawn
 override restores cross-spawn 7.0.6; reverting the `glob`,
 `minimatch` or `tar` override restores the npmcli tree's
 vulnerable resolution (glob 13.0.5, minimatch 10.2.5,
-tar 7.5.24).
+tar 7.5.24). Reverting only the move to `glob` 15.0.20 restores
+14.0.9, which GHSA-ph72-6qx5-m2gq and GHSA-w4g8-mp59-hhc3 affect.

@@ -2429,6 +2429,14 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- glob-security-pin: the plugin suite manifest and its scaffold
+  mirror now override `glob` to 15.0.20 (was 14.0.9), which clears
+  GHSA-ph72-6qx5-m2gq (medium) and GHSA-w4g8-mp59-hhc3 (low) from the
+  plugin transitive OSV scan. 14.x has no fixed release. Version 15
+  removes glob's stream functions; no package in the plugin tree
+  calls them. `minimatch` stays at 11.0.31, so `glob` stops at
+  15.0.20: 15.0.21 needs a newer `minimatch`. To roll back, restore
+  the 14.0.9 override, which brings both advisories back.
 - gaze-2.11.1: CI's CRAP gate and AI report move from Gaze v2.11.0 to
   v2.11.1 (`5583b130`). v2.11.0 compared functions that share a name in
   one file against the wrong baseline, so the gate could fail a PR for

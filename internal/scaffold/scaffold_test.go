@@ -1949,7 +1949,7 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	expectedOverrides := map[string]string{
 		"cross-spawn": "7.1.2",
 		"effect":      "4.1.0",
-		"glob":        "14.0.9",
+		"glob":        "15.0.20",
 		"minimatch":   "11.0.31",
 		"tar":         "8.2.3",
 		"toml":        "5.0.1",
@@ -2076,8 +2076,8 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 		"@vitest/coverage-v8": {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"yaml":                {version: "2.9.1", project: "yaml", license: "ISC"},
 	}
-	if provenance.VerifiedAt != "2026-12-29" {
-		t.Errorf("provenance verification date = %q, want 2026-12-29", provenance.VerifiedAt)
+	if provenance.VerifiedAt != "2027-01-01" {
+		t.Errorf("provenance verification date = %q, want 2027-01-01", provenance.VerifiedAt)
 	}
 	if len(provenance.Packages) != len(expectedPackages) {
 		t.Errorf("provenance has %d packages, want %d", len(provenance.Packages), len(expectedPackages))
@@ -2133,10 +2133,10 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 			ProjectURL:   "https://github.com/Effect-TS/effect",
 		},
 		"glob": {
-			Version:      "14.0.9",
+			Version:      "15.0.20",
 			License:      "BlueOak-1.0.0",
-			GitHead:      "8936a8bcb713b474d2d38907bddc4e985a078241",
-			Integrity:    "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+			GitHead:      "de42ebb42cbbca30ec8b8a8c6aa64b4f98995b76",
+			Integrity:    "sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==",
 			MaintainedBy: "isaacs",
 			ProjectURL:   "https://github.com/isaacs/node-glob",
 		},
