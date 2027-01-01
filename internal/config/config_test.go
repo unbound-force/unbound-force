@@ -33,8 +33,13 @@ func TestDefaults_ReturnsPopulatedConfig(t *testing.T) {
 	if cfg.Embedding.Host != "http://localhost:11434" {
 		t.Errorf("Embedding.Host = %q, want %q", cfg.Embedding.Host, "http://localhost:11434")
 	}
-	if cfg.Sandbox.Image != "quay.io/unbound-force/opencode-dev:latest" {
-		t.Errorf("Sandbox.Image = %q, want %q", cfg.Sandbox.Image, "quay.io/unbound-force/opencode-dev:latest")
+	// SBX-FR-045: the config default for sandbox.image MUST be
+	// empty. The cmd layer copies a non-empty value into sandbox
+	// Options before DefaultConfig runs, so a compiled-in default
+	// would masquerade as explicit user config and bypass
+	// host-major auto-selection.
+	if cfg.Sandbox.Image != "" {
+		t.Errorf("Sandbox.Image = %q, want empty (auto-selected from the host opencode major per SBX-FR-045)", cfg.Sandbox.Image)
 	}
 	if cfg.Sandbox.Resources.Memory != "8g" {
 		t.Errorf("Sandbox.Resources.Memory = %q, want %q", cfg.Sandbox.Resources.Memory, "8g")
@@ -79,6 +84,50 @@ func TestMerge_ZeroOverlayPreservesBase(t *testing.T) {
 	}
 	if result.Gateway.Port != 53147 {
 		t.Errorf("Gateway.Port = %d, want %d", result.Gateway.Port, 53147)
+	}
+}
+
+// TestMerge_ScaffoldProbeTimeout verifies the raw probe bound travels
+// through the overlay merge (SC-FR-025): a set overlay value wins, and an
+// unset overlay preserves the base value.
+func TestMerge_ScaffoldProbeTimeout(t *testing.T) {
+	base := Defaults()
+	overlay := Config{Scaffold: ScaffoldConfig{ProbeTimeoutSeconds: "10"}}
+	if got := merge(base, overlay).Scaffold.ProbeTimeoutSeconds; got != "10" {
+		t.Errorf("ProbeTimeoutSeconds = %q, want overlay value %q", got, "10")
+	}
+
+	baseWithBound := Defaults()
+	baseWithBound.Scaffold.ProbeTimeoutSeconds = "7.5"
+	if got := merge(baseWithBound, Config{}).Scaffold.ProbeTimeoutSeconds; got != "7.5" {
+		t.Errorf("ProbeTimeoutSeconds = %q, want base value %q preserved", got, "7.5")
+	}
+}
+
+// TestMerge_SetupNpmTimeout verifies the raw npm step bound travels
+// through the overlay merge (SETUP-FR-002, change
+// scaffold-v2-dual-emission): a set overlay value wins — including
+// values the v2 install path will later reject, so its fail-fast
+// error can name the operator's own value — and an unset overlay
+// preserves the base value.
+func TestMerge_SetupNpmTimeout(t *testing.T) {
+	base := Defaults()
+	overlay := Config{Setup: SetupConfig{NpmTimeoutSeconds: "150"}}
+	if got := merge(base, overlay).Setup.NpmTimeoutSeconds; got != "150" {
+		t.Errorf("NpmTimeoutSeconds = %q, want overlay value %q", got, "150")
+	}
+
+	// An out-of-range value still merges: validation fails fast at
+	// the v2 install path, not at config load.
+	overlayInvalid := Config{Setup: SetupConfig{NpmTimeoutSeconds: "1200"}}
+	if got := merge(base, overlayInvalid).Setup.NpmTimeoutSeconds; got != "1200" {
+		t.Errorf("NpmTimeoutSeconds = %q, want out-of-range value preserved for fail-fast", got)
+	}
+
+	baseWithBound := Defaults()
+	baseWithBound.Setup.NpmTimeoutSeconds = "90"
+	if got := merge(baseWithBound, Config{}).Setup.NpmTimeoutSeconds; got != "90" {
+		t.Errorf("NpmTimeoutSeconds = %q, want base value %q preserved", got, "90")
 	}
 }
 
@@ -179,8 +228,8 @@ func TestApplyEnvOverrides_StringFields(t *testing.T) {
 func TestApplyEnvOverrides_IntFields(t *testing.T) {
 	cfg := Defaults()
 	env := map[string]string{
-		"OLLAMA_EMBED_DIM":  "1024",
-		"UF_GATEWAY_PORT":   "9999",
+		"OLLAMA_EMBED_DIM": "1024",
+		"UF_GATEWAY_PORT":  "9999",
 	}
 	result := applyEnvOverrides(cfg, func(k string) string { return env[k] })
 

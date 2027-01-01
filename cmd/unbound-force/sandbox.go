@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,6 +92,29 @@ func applySandboxConfig(opts *sandbox.Options, stderr io.Writer) {
 	}
 }
 
+// validateSandboxImage validates explicitly sourced sandbox image
+// values at the command layer, where the source of each value is
+// still distinguishable (SBX-FR-046). The check order mirrors the
+// precedence chain: the --image flag first — including an
+// explicitly empty value, which fails rather than falling through —
+// then UF_SANDBOX_IMAGE, which config.Load applies over the config
+// file's sandbox.image before applySandboxConfig copies the result
+// into opts.Image, then the sandbox.image config key itself.
+// Values that pass here are re-validated by DefaultConfig, which
+// also covers direct API callers.
+func validateSandboxImage(flagImage string, flagSet bool, envImage, appliedImage string) error {
+	if flagSet {
+		return sandbox.ValidateExplicitImage(flagImage, sandbox.ImageSourceFlag)
+	}
+	if envImage != "" {
+		return sandbox.ValidateExplicitImage(envImage, sandbox.ImageSourceEnv)
+	}
+	if appliedImage != "" {
+		return sandbox.ValidateExplicitImage(appliedImage, sandbox.ImageSourceConfig)
+	}
+	return nil
+}
+
 // --- init ---
 
 type sandboxInitParams struct {
@@ -99,6 +123,11 @@ type sandboxInitParams struct {
 	demoPorts  []int
 	force      bool
 	stdout     io.Writer
+	stderr     io.Writer
+	// execCmd, left nil, uses the production exec wrapper; tests
+	// inject a fake so the SBX-FR-051 template-image resolution
+	// (host-major detection + digest pin) runs without network.
+	execCmd func(string, ...string) ([]byte, error)
 }
 
 func runSandboxInit(p sandboxInitParams) error {
@@ -113,6 +142,8 @@ func runSandboxInit(p sandboxInitParams) error {
 		DemoPorts:       p.demoPorts,
 		Force:           p.force,
 		Stdout:          p.stdout,
+		Stderr:          p.stderr,
+		ExecCmd:         p.execCmd,
 		TemplateContent: tmpl,
 	})
 }
@@ -147,12 +178,13 @@ Use --force to overwrite an existing devcontainer.json.`,
 				demoPorts:  demoPorts,
 				force:      force,
 				stdout:     cmd.OutOrStdout(),
+				stderr:     cmd.ErrOrStderr(),
 			})
 		},
 	}
 
 	cmd.Flags().String("image", "",
-		"Container image (default \"quay.io/unbound-force/opencode-dev:latest\")")
+		"Container image (default: auto-selected from your opencode major, :v1 or :v2; :latest when opencode is missing)")
 	cmd.Flags().IntSlice("demo-ports", nil,
 		"Additional ports to forward (comma-separated, e.g., 3000,8080)")
 	cmd.Flags().Bool("force", false,
@@ -164,18 +196,19 @@ Use --force to overwrite an existing devcontainer.json.`,
 // --- create ---
 
 type sandboxCreateParams struct {
-	projectDir string
-	backend    string
-	image      string
-	memory     string
-	cpus       string
-	name       string
-	ide        string
-	detach     bool
-	uidmap     bool
-	demoPorts  []int
-	stdout     io.Writer
-	stderr     io.Writer
+	projectDir   string
+	backend      string
+	image        string
+	imageChanged bool
+	memory       string
+	cpus         string
+	name         string
+	ide          string
+	detach       bool
+	uidmap       bool
+	demoPorts    []int
+	stdout       io.Writer
+	stderr       io.Writer
 }
 
 func runSandboxCreate(p sandboxCreateParams) error {
@@ -194,6 +227,14 @@ func runSandboxCreate(p sandboxCreateParams) error {
 		Stderr:        p.stderr,
 	}
 	applySandboxConfig(&opts, p.stderr)
+	// Validate explicit image sources before any container work
+	// (SBX-FR-046). Applied here, after applySandboxConfig, because
+	// only this layer can tell whether opts.Image came from the
+	// config key rather than the flag.
+	if err := validateSandboxImage(p.image, p.imageChanged,
+		os.Getenv("UF_SANDBOX_IMAGE"), opts.Image); err != nil {
+		return err
+	}
 	return sandbox.Create(opts)
 }
 
@@ -223,18 +264,19 @@ The workspace persists across stop/start cycles. Use
 			}
 
 			return runSandboxCreate(sandboxCreateParams{
-				projectDir: cwd,
-				backend:    backend,
-				image:      image,
-				memory:     memory,
-				cpus:       cpus,
-				name:       name,
-				ide:        ide,
-				detach:     detach,
-				uidmap:     uidmap,
-				demoPorts:  demoPorts,
-				stdout:     cmd.OutOrStdout(),
-				stderr:     cmd.ErrOrStderr(),
+				projectDir:   cwd,
+				backend:      backend,
+				image:        image,
+				imageChanged: cmd.Flags().Changed("image"),
+				memory:       memory,
+				cpus:         cpus,
+				name:         name,
+				ide:          ide,
+				detach:       detach,
+				uidmap:       uidmap,
+				demoPorts:    demoPorts,
+				stdout:       cmd.OutOrStdout(),
+				stderr:       cmd.ErrOrStderr(),
 			})
 		},
 	}
@@ -242,7 +284,7 @@ The workspace persists across stop/start cycles. Use
 	cmd.Flags().String("backend", "auto",
 		"Backend: auto, podman, or devpod")
 	cmd.Flags().String("image", "",
-		"Container image (default from UF_SANDBOX_IMAGE or quay.io/unbound-force/opencode-dev:latest)")
+		"Container image (default: UF_SANDBOX_IMAGE env, sandbox.image config key, or auto-selected from your opencode major, :v1 or :v2; :latest when opencode is missing)")
 	cmd.Flags().String("memory", "",
 		"Memory limit (default \"8g\")")
 	cmd.Flags().String("cpus", "",
@@ -340,18 +382,19 @@ Use --force to destroy even if the workspace is running.`,
 // --- start ---
 
 type sandboxStartParams struct {
-	projectDir string
-	mode       string
-	ide        string
-	detach     bool
-	noParent   bool
-	uidmap     bool
-	image      string
-	memory     string
-	cpus       string
-	backend    string
-	stdout     io.Writer
-	stderr     io.Writer
+	projectDir   string
+	mode         string
+	ide          string
+	detach       bool
+	noParent     bool
+	uidmap       bool
+	image        string
+	imageChanged bool
+	memory       string
+	cpus         string
+	backend      string
+	stdout       io.Writer
+	stderr       io.Writer
 }
 
 func runSandboxStart(p sandboxStartParams) error {
@@ -370,6 +413,14 @@ func runSandboxStart(p sandboxStartParams) error {
 		Stderr:      p.stderr,
 	}
 	applySandboxConfig(&opts, p.stderr)
+	// Validate explicit image sources before any container work
+	// (SBX-FR-046). Applied here, after applySandboxConfig, because
+	// only this layer can tell whether opts.Image came from the
+	// config key rather than the flag.
+	if err := validateSandboxImage(p.image, p.imageChanged,
+		os.Getenv("UF_SANDBOX_IMAGE"), opts.Image); err != nil {
+		return err
+	}
 	return sandbox.Start(opts)
 }
 
@@ -402,18 +453,19 @@ directly to the host filesystem).`,
 			}
 
 			return runSandboxStart(sandboxStartParams{
-				projectDir: cwd,
-				mode:       mode,
-				ide:        ide,
-				detach:     detach,
-				noParent:   noParent,
-				uidmap:     uidmap,
-				image:      image,
-				memory:     memory,
-				cpus:       cpus,
-				backend:    backend,
-				stdout:     cmd.OutOrStdout(),
-				stderr:     cmd.ErrOrStderr(),
+				projectDir:   cwd,
+				mode:         mode,
+				ide:          ide,
+				detach:       detach,
+				noParent:     noParent,
+				uidmap:       uidmap,
+				image:        image,
+				imageChanged: cmd.Flags().Changed("image"),
+				memory:       memory,
+				cpus:         cpus,
+				backend:      backend,
+				stdout:       cmd.OutOrStdout(),
+				stderr:       cmd.ErrOrStderr(),
 			})
 		},
 	}
@@ -425,7 +477,7 @@ directly to the host filesystem).`,
 	cmd.Flags().Bool("detach", false,
 		"Start container without attaching TUI")
 	cmd.Flags().String("image", "",
-		"Container image (default from UF_SANDBOX_IMAGE or quay.io/unbound-force/opencode-dev:latest)")
+		"Container image (default: UF_SANDBOX_IMAGE env, sandbox.image config key, or auto-selected from your opencode major, :v1 or :v2; :latest when opencode is missing)")
 	cmd.Flags().String("memory", "",
 		"Container memory limit (default \"8g\")")
 	cmd.Flags().String("cpus", "",
@@ -477,13 +529,32 @@ is removed.`,
 
 // --- attach ---
 
+// sandboxAttachParams carries attach inputs. projectDir and the
+// lookPath/execCmd/execInteractive/httpDo hooks are optional: left
+// zero, sandbox.Options defaults them to the working directory and
+// the real PATH lookup, process execution, and HTTP client. Tests
+// set them so attach never spawns a real opencode client or
+// health request — the pre-attach version mismatch guard
+// (SBX-FR-047) reads the host major via execCmd and the container
+// major via httpDo, and the matched major selects the per-major
+// attach invocation (SBX-FR-048).
 type sandboxAttachParams struct {
-	stdout io.Writer
+	projectDir      string
+	stdout          io.Writer
+	lookPath        func(string) (string, error)
+	execCmd         func(name string, args ...string) ([]byte, error)
+	execInteractive func(name string, args ...string) error
+	httpDo          func(*http.Request) (*http.Response, error)
 }
 
 func runSandboxAttach(p sandboxAttachParams) error {
 	return sandbox.Attach(sandbox.Options{
-		Stdout: p.stdout,
+		ProjectDir:      p.projectDir,
+		Stdout:          p.stdout,
+		LookPath:        p.lookPath,
+		ExecCmd:         p.execCmd,
+		ExecInteractive: p.execInteractive,
+		HTTPDo:          p.httpDo,
 	})
 }
 
@@ -492,7 +563,8 @@ func newSandboxAttachCmd() *cobra.Command {
 		Use:   "attach",
 		Short: "Connect to a running sandbox's TUI",
 		Long: `Attach the terminal to the running sandbox's OpenCode
-server via 'opencode attach'. Requires the sandbox to be
+server through the host's opencode client ('opencode attach' on
+v1, 'opencode --server' on v2). Requires the sandbox to be
 running and OpenCode to be installed.`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runSandboxAttach(sandboxAttachParams{

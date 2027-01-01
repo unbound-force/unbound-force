@@ -122,6 +122,47 @@ describe("renderReviewFindings", () => {
   })
 })
 
+// finding-action-verdict D6 (FAV-FR-007): the Action bullet follows
+// Change and Check, the marker line is unchanged, and the result carries
+// the three fields.
+describe("renderReviewFindings action verdict", () => {
+  it("renders an Action bullet after Change and Check and keeps prior-finding parsing intact", () => {
+    const rendered = renderReviewFindings({
+      findings: [
+        finding({ action: "act-now", value_reason: "Every caller\npasses nil here.", effort: "S" }),
+        finding({ severity: "LOW", file: "b.go", line: 9, title: "Naming", action: "dont-act", value_reason: "Test-only", effort: "S" }),
+        finding({ severity: "MEDIUM", file: "c.go", line: 3, title: "No verdict" }),
+      ],
+      prior_ids: [],
+      finding_id_floor: 0,
+    })
+    expect(rendered.body).toBe(
+      [
+        "1. **HIGH** `internal/a.go:42` \u2014 Missing nil check <!-- uf-finding:UF-1 -->",
+        "   - **Change:** Return an error when cfg is nil.",
+        "   - **Check:** go test ./internal/... covers a nil cfg.",
+        "   - **Action:** act-now (S): Every caller passes nil here.",
+        "",
+        "2. **MEDIUM** `c.go:3` \u2014 No verdict <!-- uf-finding:UF-2 -->",
+        "   - **Change:** Return an error when cfg is nil.",
+        "   - **Check:** go test ./internal/... covers a nil cfg.",
+        "",
+        "3. **LOW** `b.go:9` \u2014 Naming <!-- uf-finding:UF-3 -->",
+        "   - **Change:** Return an error when cfg is nil.",
+        "   - **Check:** go test ./internal/... covers a nil cfg.",
+        "   - **Action:** dont-act (S): Test-only",
+      ].join("\n"),
+    )
+    expect(rendered.findings[0]).toMatchObject({ action: "act-now", value_reason: "Every caller passes nil here.", effort: "S" })
+    expect(rendered.findings[1]!.action).toBeUndefined()
+    expect(extractBodyFindings(rendered.body).map((f) => [f.id, f.severity, f.path, f.line])).toEqual([
+      ["UF-1", "HIGH", "internal/a.go", 42],
+      ["UF-2", "MEDIUM", "c.go", 3],
+      ["UF-3", "LOW", "b.go", 9],
+    ])
+  })
+})
+
 // ── extractBodyFindings (round trip) ─────────────────────────
 
 describe("extractBodyFindings", () => {

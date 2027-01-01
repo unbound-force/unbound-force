@@ -17,9 +17,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
+	"github.com/unbound-force/unbound-force/internal/schemas"
 	"github.com/unbound-force/unbound-force/internal/textutil"
 )
 
@@ -86,12 +89,38 @@ func assertStringMap(t *testing.T, label string, got, want map[string]string) {
 // internal/scaffold/assets/ is byte-identical to the canonical
 // source file at the repo root. This prevents drift between the
 // embedded copies and the files developers actually use.
+// mirrorOnlyRuntimePinKey is the JSON key, quotes included, of the pinned
+// v2 plugin SDK (SC-FR-026, design D4). Both the canonical manifest and
+// the embedded mirror declare the pin — canonical placement by upstream
+// Phase 1 — so injectMirrorOnlyRuntimePin is a no-op on either; the key
+// doubles as its presence guard.
+const mirrorOnlyRuntimePinKey = `"@opencode/plugin"`
+
+// mirrorOnlyRuntimePinEntry is the exact manifest line
+// injectMirrorOnlyRuntimePin inserts, in the two-space layout with a
+// trailing comma: the pin sorts between "@opencode-ai/plugin" and "zod",
+// so a follower entry always follows it while
+// TestPluginPackageInputs_ExactVersions pins the canonical dependency set.
+const mirrorOnlyRuntimePinEntry = `    "@opencode/plugin": "2.6.6",`
+
 // shippedPluginManifest derives the scaffolded .opencode/package.json from
 // this repository's manifest: the same bytes without the devDependencies
-// block. Generated projects never run the plugin suite, and a lockless
-// install still resolves devDependencies even under --omit=dev, which
-// crashes npm 10.9.9's Arborist on the vitest 5 peer graph.
+// block. Both manifests declare the pinned v2 plugin SDK (canonical
+// placement by upstream Phase 1), so injectMirrorOnlyRuntimePin is a
+// no-op and the devDependencies strip is the mirror's only divergence
+// from canonical (design D2a). Generated projects never run the plugin
+// suite, and a lockless install still resolves devDependencies even
+// under --omit=dev, which crashes npm 10.9.9's Arborist on the vitest 5
+// peer graph.
 func shippedPluginManifest(source []byte) []byte {
+	return injectMirrorOnlyRuntimePin(stripManifestDevDependencies(source))
+}
+
+// stripManifestDevDependencies removes a manifest's devDependencies block
+// byte-for-byte: the shipped manifest carries runtime pins only (design
+// D2a), so a lockless activation install cannot resolve the vitest 5 peer
+// graph that crashes npm 10.9.9's Arborist.
+func stripManifestDevDependencies(source []byte) []byte {
 	lines := strings.SplitAfter(string(source), "\n")
 	var out strings.Builder
 	skipping := false
@@ -106,6 +135,39 @@ func shippedPluginManifest(source []byte) []byte {
 		default:
 			out.WriteString(line)
 		}
+	}
+	return []byte(out.String())
+}
+
+// injectMirrorOnlyRuntimePin inserts the pinned v2 plugin SDK
+// (SC-FR-026) into a manifest's dependencies block when the manifest
+// lacks it, in the sorted key order preservePluginRuntimeDependencies
+// renders. A manifest that already declares the pin key is returned
+// unchanged — the canonical manifest does, by upstream Phase 1 — so
+// applying it to this repository's manifest is idempotent and the
+// mirror diverges from canonical only by its devDependencies block
+// (D2a).
+func injectMirrorOnlyRuntimePin(manifest []byte) []byte {
+	if bytes.Contains(manifest, []byte(mirrorOnlyRuntimePinKey)) {
+		return manifest
+	}
+	pinLine := mirrorOnlyRuntimePinEntry + "\n"
+	lines := strings.SplitAfter(string(manifest), "\n")
+	var out strings.Builder
+	inDependencies := false
+	inserted := false
+	for _, line := range lines {
+		if !inserted && inDependencies && line > pinLine {
+			out.WriteString(pinLine)
+			inserted = true
+		}
+		switch {
+		case line == "  \"dependencies\": {\n":
+			inDependencies = true
+		case inDependencies && (line == "  },\n" || line == "  }\n"):
+			inDependencies = false
+		}
+		out.WriteString(line)
 	}
 	return []byte(out.String())
 }
@@ -201,12 +263,15 @@ func TestEmbeddedAssets_MatchSource(t *testing.T) {
 		if !bytes.Equal(embedded, expectedEmbedded(relPath, source)) {
 			if relPath == "opencode/package.json" {
 				// The embedded manifest is the canonical manifest
-				// WITHOUT its devDependencies block (D2a: the
-				// lockless scaffold ships runtime pins only). A
-				// plain cp would embed devDependencies and
-				// regress the shipped manifest.
-				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block\n"+
-					"Refresh the embedded copy by copying %s and removing the devDependencies block (the shippedPluginManifest transformation); a plain cp would regress the lockless scaffold",
+				// without its devDependencies block (D2a: the
+				// lockless scaffold ships runtime pins only);
+				// both manifests declare the pinned v2 plugin SDK
+				// (SC-FR-026), so the pin injection is a no-op.
+				// A plain cp would embed the canonical
+				// devDependencies block into scaffolded targets,
+				// regressing the npm 10.9.9 crash avoidance.
+				t.Errorf("drift detected: internal/scaffold/assets/%s differs from %s without its devDependencies block (D2a; both manifests declare the pinned @opencode/plugin, SC-FR-026)\n"+
+					"Refresh the embedded copy by copying %s and applying the shippedPluginManifest transformation (remove the devDependencies block); a plain cp would ship devDependencies into scaffolded targets and regress the lockless vitest-peer-graph npm 10.9.9 crash avoidance",
 					relPath, srcRel, srcRel)
 				continue
 			}
@@ -1873,6 +1938,7 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 
 	expectedRuntime := map[string]string{
 		"@opencode-ai/plugin": "1.19.0",
+		"@opencode/plugin":    "2.6.6",
 		"zod":                 "4.6.6",
 	}
 	expectedDevelopment := map[string]string{
@@ -1882,7 +1948,10 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	}
 	expectedOverrides := map[string]string{
 		"cross-spawn": "7.1.2",
-		"effect":      "4.0.0-beta.103",
+		"effect":      "4.1.0",
+		"glob":        "14.0.9",
+		"minimatch":   "11.0.31",
+		"tar":         "8.2.3",
 		"toml":        "5.0.1",
 		"uuid":        "13.0.1",
 		"zod":         "4.6.6",
@@ -1918,6 +1987,41 @@ func TestPluginPackageInputs_ExactVersions(t *testing.T) {
 	assertStringMap(t, "development dependencies", manifest.DevDependencies, expectedDevelopment)
 	assertStringMap(t, "security overrides", manifest.Overrides, expectedOverrides)
 	assertStringMap(t, "node engines", manifest.Engines, expectedEngines)
+}
+
+// TestSCFR026_MirrorCarriesBothPluginPins pins the SC-FR-026 scenario
+// "Embedded manifest carries both plugin pins": the embedded mirror
+// declares the v1 plugin SDK and the pinned v2 SDK alongside zod at exact
+// versions per the Gatekeeping rule. Both manifests carry the pinned v2
+// SDK — canonical placement by upstream Phase 1 (d81bbd94) — so
+// injectMirrorOnlyRuntimePin is idempotent and the mirror diverges from
+// canonical only by its devDependencies block (D2a). FR-006's v1-shaped
+// criterion governs the opencode.json config shape (v2 normalizes in
+// memory); the dependency list does not alter it. The engines and
+// overrides blocks travel to the mirror intact.
+func TestSCFR026_MirrorCarriesBothPluginPins(t *testing.T) {
+	root := findProjectRoot(t)
+	if root == "" {
+		t.Fatal("project root not found")
+	}
+
+	var mirror, canonical struct {
+		Engines      map[string]string `json:"engines"`
+		Dependencies map[string]string `json:"dependencies"`
+		Overrides    map[string]string `json:"overrides"`
+	}
+	readJSONFile(t, filepath.Join(root, "internal", "scaffold", "assets", "opencode", "package.json"), &mirror)
+	readJSONFile(t, filepath.Join(root, ".opencode", "package.json"), &canonical)
+
+	expectedPins := map[string]string{
+		"@opencode-ai/plugin": "1.19.0",
+		"@opencode/plugin":    "2.6.6",
+		"zod":                 "4.6.6",
+	}
+	assertStringMap(t, "mirror runtime dependencies", mirror.Dependencies, expectedPins)
+	assertStringMap(t, "canonical runtime dependencies", canonical.Dependencies, expectedPins)
+	assertStringMap(t, "mirror node engines", mirror.Engines, canonical.Engines)
+	assertStringMap(t, "mirror security overrides", mirror.Overrides, canonical.Overrides)
 }
 
 func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
@@ -1966,13 +2070,14 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 		license string
 	}{
 		"@opencode-ai/plugin": {version: "1.19.0", project: "OpenCode", license: "MIT"},
+		"@opencode/plugin":    {version: "2.6.6", project: "OpenCode", license: "MIT"},
 		"zod":                 {version: "4.6.6", project: "Zod", license: "MIT"},
 		"vitest":              {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"@vitest/coverage-v8": {version: "5.0.3", project: "Vitest", license: "MIT"},
 		"yaml":                {version: "2.9.1", project: "yaml", license: "ISC"},
 	}
-	if provenance.VerifiedAt != "2026-12-04" {
-		t.Errorf("provenance verification date = %q, want 2026-12-04", provenance.VerifiedAt)
+	if provenance.VerifiedAt != "2026-12-29" {
+		t.Errorf("provenance verification date = %q, want 2026-12-29", provenance.VerifiedAt)
 	}
 	if len(provenance.Packages) != len(expectedPackages) {
 		t.Errorf("provenance has %d packages, want %d", len(provenance.Packages), len(expectedPackages))
@@ -2020,12 +2125,36 @@ func TestPluginPackageInputs_ApprovedMaintenanceProvenance(t *testing.T) {
 			ProjectURL:   "https://github.com/moxystudio/node-cross-spawn",
 		},
 		"effect": {
-			Version:      "4.0.0-beta.103",
+			Version:      "4.1.0",
 			License:      "MIT",
-			GitHead:      "dff25449dfc927f2cce912c329f343cfb5365f88",
-			Integrity:    "sha512-pE8TxF4m2tQzVI+77dIlm3s+81TACV1AiX1JEkvY+zVuxgQQ8aGSkqXNJF6b/ST+coCSk5cUdbULpQ7sm4oHyw==",
+			GitHead:      "9a91b1926a5fbfaffd302a7a41a94d4d53a1154e",
+			Integrity:    "sha512-lGx2MJJyrXA8RZb2UpQ/0Nkb5Utaimby7oD92+18noBxLPE85IFOvptdzau8dvcxAOwfwHo9iqapbKeFzqQM/Q==",
 			MaintainedBy: "Effect",
 			ProjectURL:   "https://github.com/Effect-TS/effect",
+		},
+		"glob": {
+			Version:      "14.0.9",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "8936a8bcb713b474d2d38907bddc4e985a078241",
+			Integrity:    "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/node-glob",
+		},
+		"minimatch": {
+			Version:      "11.0.31",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "d88eafeae39f99612d4fcd5251357137cff899e0",
+			Integrity:    "sha512-0VVQGntbs5RFfnaw6ANgBB/l2Vxwxah4TK+yhXnTkpSpnQiBksd+msHqiZj3qhn3iTwZpFWTXZPfnOQCMTtcfA==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/minimatch",
+		},
+		"tar": {
+			Version:      "8.2.3",
+			License:      "BlueOak-1.0.0",
+			GitHead:      "bcd8e21d630d701dcd4323a914f89c86facbe12f",
+			Integrity:    "sha512-we+Kl9CewW7UKfWyucbG0RaTM19pAroyV7nb1+/nW39rv04rj3Re08IAdsSACxGDbQLWbwTDuToWT0nWVJHBeQ==",
+			MaintainedBy: "isaacs",
+			ProjectURL:   "https://github.com/isaacs/node-tar",
 		},
 		"toml": {
 			Version:      "5.0.1",
@@ -2348,11 +2477,43 @@ func TestPluginPackageInputs_MirrorsMatchCanonical(t *testing.T) {
 			t.Fatalf("read scaffold mirror %s: %v", name, err)
 		}
 		if !bytes.Equal(shippedPluginManifest(canonical), mirror) {
-			t.Errorf("scaffold mirror %s differs from canonical input minus devDependencies", name)
+			t.Errorf("scaffold mirror %s differs from canonical input minus its devDependencies block (D2a; both manifests declare the pinned @opencode/plugin, SC-FR-026)", name)
 		}
 		if bytes.Contains(mirror, []byte("devDependencies")) {
 			t.Errorf("scaffold mirror %s must not ship devDependencies", name)
 		}
+	}
+}
+
+// TestInjectMirrorOnlyRuntimePin_Cases pins the injection helper's
+// contract: a manifest without the pin gains it in sorted position among
+// its dependencies, and a manifest that already declares the pin key —
+// the canonical manifest's current shape, by upstream Phase 1 — is
+// returned unchanged, so the helper stays idempotent and the mirror's
+// divergence from canonical remains devDependencies-only (D2a).
+func TestInjectMirrorOnlyRuntimePin_Cases(t *testing.T) {
+	withoutPin := `{
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.0",
+    "zod": "4.6.6"
+  },
+  "overrides": {}
+}
+`
+	withPin := `{
+  "dependencies": {
+    "@opencode-ai/plugin": "1.19.0",
+    "@opencode/plugin": "2.6.6",
+    "zod": "4.6.6"
+  },
+  "overrides": {}
+}
+`
+	if got := injectMirrorOnlyRuntimePin([]byte(withoutPin)); string(got) != withPin {
+		t.Errorf("pin absent: got:\n%s\nwant:\n%s", got, withPin)
+	}
+	if got := injectMirrorOnlyRuntimePin([]byte(withPin)); string(got) != withPin {
+		t.Errorf("pin declared (cutover shape): got:\n%s\nwant it unchanged:\n%s", got, withPin)
 	}
 }
 
@@ -2556,7 +2717,8 @@ var expectedAssetPaths = []string{
 	"opencode/agents/divisor-envoy.md",
 	// OpenCode agents — model-matrix classifier subagent (1)
 	"opencode/agents/model-matrix-classifier.md",
-	// Convention packs — shared by all heroes (17)
+	// Convention packs — shared by all heroes (18)
+	"opencode/uf/packs/action.md",
 	"opencode/uf/packs/ci-custom.md",
 	"opencode/uf/packs/ci.md",
 	"opencode/uf/packs/content-custom.md",
@@ -2595,12 +2757,15 @@ var expectedAssetPaths = []string{
 	"opencode/lib/uf-workflow-types.ts",
 	// UF finale plugin (1)
 	"opencode/plugins/uf-finale/index.ts",
-	// Shared lib modules (17)
+	// Shared lib modules (22)
 	"opencode/lib/agent-executor.ts",
+	"opencode/lib/agent-executor-v2.ts",
+	"opencode/lib/executor-watchdog.ts",
 	"opencode/lib/branch-classification.ts",
 	"opencode/lib/delegation-budget.ts",
 	"opencode/lib/feedback-replies.ts",
 	"opencode/lib/gh-error.ts",
+	"opencode/lib/gh-spawn.ts",
 	"opencode/lib/model-matrix.ts",
 	"opencode/lib/preflight-declared.ts",
 	"opencode/lib/progress-state.ts",
@@ -2610,6 +2775,7 @@ var expectedAssetPaths = []string{
 	"opencode/lib/review-dispatch-sibling-evidence.ts",
 	"opencode/lib/review-diff.ts",
 	"opencode/lib/review-diff-manifest.ts",
+	"opencode/lib/review-matrix-disabled.ts",
 	"opencode/lib/reviewer-manifest.ts",
 	"opencode/lib/review-threads.ts",
 	"opencode/lib/run-timeout.ts",
@@ -2623,11 +2789,13 @@ var expectedAssetPaths = []string{
 	"uf/review-matrix.yaml",
 	"uf/reviewer-capabilities.yaml",
 	"uf/sibling-repos.yaml",
-	// Multi-model review schemas (9)
+	// Multi-model review schemas (10)
 	"uf/schemas/lesson-proposal/v1.0.0.schema.json",
 	"uf/schemas/model-matrix/v1.schema.json",
 	"uf/schemas/review-dispatch-failure/v1.0.0.schema.json",
 	"uf/schemas/review-dispatch/v1.0.0.schema.json",
+	"uf/schemas/review-dispatch/v1.1.0.schema.json",
+	"uf/schemas/review-dispatch/v1.2.0.schema.json",
 	"uf/schemas/review-matrix/v2.schema.json",
 	"uf/schemas/review-matrix/v3.schema.json",
 	"uf/schemas/review-verdict/v2.0.0.schema.json",
@@ -2655,10 +2823,13 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/plugins/uf-finale/index.ts", source: ".opencode/plugins/uf-finale/index.ts"},
 	{asset: "opencode/lib/uf-workflow-types.ts", source: ".opencode/lib/uf-workflow-types.ts"},
 	{asset: "opencode/lib/agent-executor.ts", source: ".opencode/lib/agent-executor.ts"},
+	{asset: "opencode/lib/agent-executor-v2.ts", source: ".opencode/lib/agent-executor-v2.ts"},
+	{asset: "opencode/lib/executor-watchdog.ts", source: ".opencode/lib/executor-watchdog.ts"},
 	{asset: "opencode/lib/branch-classification.ts", source: ".opencode/lib/branch-classification.ts"},
 	{asset: "opencode/lib/delegation-budget.ts", source: ".opencode/lib/delegation-budget.ts"},
 	{asset: "opencode/lib/feedback-replies.ts", source: ".opencode/lib/feedback-replies.ts"},
 	{asset: "opencode/lib/gh-error.ts", source: ".opencode/lib/gh-error.ts"},
+	{asset: "opencode/lib/gh-spawn.ts", source: ".opencode/lib/gh-spawn.ts"},
 	{asset: "opencode/lib/model-matrix.ts", source: ".opencode/lib/model-matrix.ts"},
 	{asset: "opencode/lib/preflight-declared.ts", source: ".opencode/lib/preflight-declared.ts"},
 	{asset: "opencode/lib/progress-state.ts", source: ".opencode/lib/progress-state.ts"},
@@ -2668,6 +2839,7 @@ var task42CanonicalAssets = []struct {
 	{asset: "opencode/lib/review-dispatch-sibling-evidence.ts", source: ".opencode/lib/review-dispatch-sibling-evidence.ts"},
 	{asset: "opencode/lib/review-diff.ts", source: ".opencode/lib/review-diff.ts"},
 	{asset: "opencode/lib/review-diff-manifest.ts", source: ".opencode/lib/review-diff-manifest.ts"},
+	{asset: "opencode/lib/review-matrix-disabled.ts", source: ".opencode/lib/review-matrix-disabled.ts"},
 	{asset: "opencode/lib/reviewer-manifest.ts", source: ".opencode/lib/reviewer-manifest.ts"},
 	{asset: "opencode/lib/review-threads.ts", source: ".opencode/lib/review-threads.ts"},
 	{asset: "opencode/lib/run-timeout.ts", source: ".opencode/lib/run-timeout.ts"},
@@ -2681,6 +2853,8 @@ var task42CanonicalAssets = []struct {
 	{asset: "uf/schemas/model-matrix/v1.schema.json", source: ".uf/schemas/model-matrix/v1.schema.json"},
 	{asset: "uf/schemas/review-dispatch-failure/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch-failure/v1.0.0.schema.json"},
 	{asset: "uf/schemas/review-dispatch/v1.0.0.schema.json", source: ".uf/schemas/review-dispatch/v1.0.0.schema.json"},
+	{asset: "uf/schemas/review-dispatch/v1.1.0.schema.json", source: ".uf/schemas/review-dispatch/v1.1.0.schema.json"},
+	{asset: "uf/schemas/review-dispatch/v1.2.0.schema.json", source: ".uf/schemas/review-dispatch/v1.2.0.schema.json"},
 	{asset: "uf/schemas/review-matrix/v2.schema.json", source: ".uf/schemas/review-matrix/v2.schema.json"},
 	{asset: "uf/schemas/review-matrix/v3.schema.json", source: ".uf/schemas/review-matrix/v3.schema.json"},
 	{asset: "uf/schemas/review-verdict/v2.0.0.schema.json", source: ".uf/schemas/review-verdict/v2.0.0.schema.json"},
@@ -3144,11 +3318,12 @@ func TestRun_SpecifyDelegationOnFreshInit(t *testing.T) {
 	// commands, mirroring TestRun_CreatesFiles and
 	// TestRun_ConstitutionScaffolded; only specify resolves.
 	_, err := runScaffoldWithoutExternalTools(t, Options{
-		TargetDir: dir,
-		Version:   "1.0.0-test",
-		Stdout:    &buf,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Version:      "1.0.0-test",
+		Stdout:       &buf,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	})
 	if err != nil {
 		t.Fatalf("Run() error: %v", err)
@@ -3635,6 +3810,1925 @@ func TestRun_ModelMatrixPreservedOnRerun(t *testing.T) {
 	}
 	assertDisposition(result, "Overwritten", matrixOut)
 	assertContent(matrixPath, deployedForm(matrixAsset), "reset model matrix")
+}
+
+// commentBlockAboveKey returns the de-wrapped text of the contiguous
+// '#' comment lines immediately above the line whose trimmed content
+// equals key (for example "advisor:"). A blank or non-comment line
+// ends the block, so only the comment directly attached to the key is
+// returned; ok is false when the key line is absent. RD-FR-070 pins
+// its sentences to the comment block attached to their key, so
+// sentence assertions run against this block — a sentence elsewhere
+// in the file must not satisfy the positional requirement. The block
+// is matched de-wrapped because the template may wrap a sentence
+// across comment lines (the sentences are verbatim, the wrapping is
+// free to differ).
+func commentBlockAboveKey(content, key string) (block string, ok bool) {
+	lines := strings.Split(content, "\n")
+	keyIndex := -1
+	for i, line := range lines {
+		if strings.TrimSpace(line) == key {
+			keyIndex = i
+			break
+		}
+	}
+	if keyIndex == -1 {
+		return "", false
+	}
+	start := keyIndex
+	for start > 0 {
+		trimmed := strings.TrimSpace(lines[start-1])
+		if !strings.HasPrefix(trimmed, "#") {
+			break
+		}
+		start--
+	}
+	var parts []string
+	for _, line := range lines[start:keyIndex] {
+		text := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "#"))
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	return strings.Join(parts, " "), true
+}
+
+// TestRDFR071_InitInstallsPersonaOmittedFromMatrix pins the
+// uf-init preservation scenario of the
+// review-matrix-source-of-truth change (RD-FR-071, design D8): the
+// matrix is the dispatch-time scheduling policy, not a deployment
+// manifest, so uf init installs every shipped persona regardless
+// of what the matrix lists. The seeded matrix drops two shipped
+// reviewers from every advisor mode and leaves runs empty —
+// divisor-herald (never scheduled by the shipped template) and
+// divisor-guard (a baseline reviewer the template schedules in
+// every mode) — so the omission covers both a never-listed and a
+// template-listed persona. The matrix stays a project-owned
+// extension point — 038 keeps it user-owned — but specs/038 FR-005
+// supersedes the byte-identity this test originally pinned: the
+// plain run now adopts the omitted review-capable reviewer,
+// divisor-guard, into every mode (and only that one —
+// divisor-herald is capability content, never a merge candidate,
+// FR-010), which still proves the run really happened with the
+// omitting matrix on disk.
+func TestRDFR071_InitInstallsPersonaOmittedFromMatrix(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// A minimal valid v3 matrix (version, profiles, and defaults
+	// are schema-required) that omits divisor-herald and
+	// divisor-guard from every advisor mode and carries no runs
+	// entries: neither reviewer is listed for any mode, so
+	// dispatch would skip both.
+	const omittedMatrix = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-sre
+    - divisor-testing
+runs: {}
+`
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	matrixPath := filepath.Join(dir, ".uf", "review-matrix.yaml")
+	if err := os.WriteFile(matrixPath, []byte(omittedMatrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix omitting shipped reviewers: %v", err)
+	}
+
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	// The omitted reviewers' persona files must exist on disk and
+	// be reported as created: uf init deploys the shipped persona
+	// set without consulting the matrix.
+	for _, agent := range []string{"divisor-guard", "divisor-herald"} {
+		agentPath := filepath.Join(dir, ".opencode", "agents", agent+".md")
+		if _, statErr := os.Stat(agentPath); statErr != nil {
+			t.Errorf("agent file %s must exist after uf init even though the matrix omits %s from every mode: %v",
+				agentPath, agent, statErr)
+		}
+		rel := ".opencode/agents/" + agent + ".md"
+		if !containsPath(result.Created, rel) {
+			t.Errorf("expected %s in result.Created", rel)
+		}
+	}
+
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	// Specs/038 FR-005 supersedes the byte-identity this test
+	// originally pinned: the matrix stays user-owned, but a plain
+	// init now merges the omitted shipped review-capable reviewer
+	// back in. divisor-guard (capability review) is appended to the
+	// END of every mode's list — after divisor-testing, each mode's
+	// last seeded entry; divisor-herald (capability content) is
+	// never a merge candidate (FR-010) and must stay absent.
+	omittedMatrixMerged := strings.ReplaceAll(omittedMatrix,
+		"    - divisor-testing\n", "    - divisor-testing\n    - divisor-guard\n")
+	if !bytes.Equal(got, []byte(omittedMatrixMerged)) {
+		t.Errorf("merged matrix must differ from the seed only by the four appended divisor-guard advisor lines:\ngot:\n%s\nwant:\n%s",
+			got, omittedMatrixMerged)
+	}
+	if added := strings.Count(string(got), "divisor-herald"); added != 0 {
+		t.Errorf("merged matrix carries %d divisor-herald entries, want 0 (content-capability personas are never merge candidates, FR-010):\n%s",
+			added, got)
+	}
+}
+
+// TestRDFR070_TemplateDocumentsMembershipDecides pins the template
+// snapshot half of the review-matrix-source-of-truth change
+// (RD-FR-070, design D7): the scaffolded .uf/review-matrix.yaml
+// documents that membership decides which reviewers run and that an
+// `always` entry is inert for a mode the agent is not listed in.
+// The requirement is positional — the membership-decides sentences
+// must live in the comment block attached to the `advisor:` key and
+// the inert statement in the block attached to `always:` — so the
+// assertions run against each key's attached comment block
+// (commentBlockAboveKey), not the whole file's comment text. The
+// template wraps the pinned sentences across comment lines, so the
+// blocks are matched de-wrapped — the sentences are verbatim, the
+// wrapping is free to differ.
+func TestRDFR070_TemplateDocumentsMembershipDecides(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	scaffolded, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded review matrix: %v", err)
+	}
+
+	// Membership-decides sentences above the advisor block, verbatim
+	// per RD-FR-070 (line wrapping MAY differ).
+	advisorBlock, ok := commentBlockAboveKey(string(scaffolded), "advisor:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no advisor: key; template layout changed")
+	}
+	wantAdvisor := "Membership decides which reviewers run: an agent runs in a mode only when the matrix lists it for that mode (in `advisor[mode]` or with a `runs[mode]` entry). Reviewer capabilities still determine relevance within that set, and `full` includes every matrix-listed reviewer for the mode."
+	if !strings.Contains(advisorBlock, wantAdvisor) {
+		t.Errorf("comment block above advisor: is missing a pinned template sentence:\nwant: %s\ngot (comment block above advisor:): %s", wantAdvisor, advisorBlock)
+	}
+
+	// `always` inert statement in the `always` comment block, verbatim
+	// per RD-FR-070 (line wrapping MAY differ).
+	alwaysBlock, ok := commentBlockAboveKey(string(scaffolded), "always:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no always: key; template layout changed")
+	}
+	wantAlways := "If an agent is not listed in `advisor` for a mode, its `always` entry is inert for that mode: no warning, no error."
+	if !strings.Contains(alwaysBlock, wantAlways) {
+		t.Errorf("comment block above always: is missing a pinned template sentence:\nwant: %s\ngot (comment block above always:): %s", wantAlways, alwaysBlock)
+	}
+}
+
+// TestFR019_TemplateDocumentsDisabledOptOut pins the template snapshot
+// half of specs/038 FR-019 (task T036): the scaffolded
+// .uf/review-matrix.yaml documents the disabled opt-out so a
+// maintainer who wants a shipped reviewer out of a mode reaches for
+// `disabled`, never for deleting the `advisor` entry — which
+// `uf init` re-adds on its next run (FR-005), so removal is not a
+// durable opt-out. The advisor comment's disabled sentences are
+// pinned positionally — they must live in the comment block attached
+// to `advisor:` (commentBlockAboveKey), the same contract
+// TestRDFR070 pins for the membership sentences — and matched
+// de-wrapped because the template wraps sentences across comment
+// lines. The commented-out empty `disabled` block is pinned as
+// literal whole lines: it is deliberately not attached to a key (an
+// active `disabled:` key would change dispatch for every scaffolded
+// repo), so commentBlockAboveKey cannot see it, and the trailing
+// newline keeps each pin a full-line match. Only what FR-019
+// requires is asserted — the opt-out sentences and the two commented
+// shape examples — not the whole template.
+func TestFR019_TemplateDocumentsDisabledOptOut(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+
+	scaffolded, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read scaffolded review matrix: %v", err)
+	}
+
+	// The advisor comment must direct the opt-out to `disabled`, say
+	// why removal from `advisor` is not durable (FR-005 re-adds), what
+	// suppression means at dispatch time (FR-003), and what doctor
+	// flags (FR-011). Verbatim sentences; wrapping MAY differ.
+	advisorBlock, ok := commentBlockAboveKey(string(scaffolded), "advisor:")
+	if !ok {
+		t.Fatal("scaffolded .uf/review-matrix.yaml has no advisor: key; template layout changed")
+	}
+	wantSentences := []string{
+		"To keep a reviewer out of a mode, list it under `disabled` below; do not remove it from `advisor`, because `uf init` re-adds missing shipped reviewers on its next run.",
+		"A `disabled` reviewer never dispatches, in normal or `full` mode, and the plan reports the skip with reason `disabled`.",
+		"`uf doctor` flags shipped reviewers that are neither listed in `advisor` nor under `disabled` for a mode.",
+	}
+	for _, want := range wantSentences {
+		if !strings.Contains(advisorBlock, want) {
+			t.Errorf("comment block above advisor: is missing a pinned FR-019 sentence:\nwant: %s\ngot (comment block above advisor:): %s", want, advisorBlock)
+		}
+	}
+
+	// The commented-out empty disabled block shows both valid shapes
+	// as whole literal lines a maintainer can uncomment to opt out.
+	for _, wantLine := range []string{"# disabled: []\n", "# disabled: { code: [] }\n"} {
+		if !strings.Contains(string(scaffolded), wantLine) {
+			t.Errorf("scaffolded .uf/review-matrix.yaml is missing the commented disabled shape line %q (FR-019)", wantLine)
+		}
+	}
+}
+
+// matrixMissingTesting is a valid v3 review matrix (version, profiles,
+// and defaults are schema-required) whose advisor lists omit
+// divisor-testing from every mode while listing the other five shipped
+// review-capable personas of
+// internal/scaffold/assets/uf/reviewer-capabilities.yaml. It models a
+// repository whose matrix predates the divisor-testing release
+// (specs/038 US1 acceptance scenario 1): the maintainer never removed
+// anything, the persona simply did not exist when the matrix was
+// written. It deliberately lists no superseding reviewer —
+// divisor-gaze-testing and the FR-020 superseding-pair behavior belong
+// to T050 — and carries no disabled key, so divisor-testing is a
+// genuine merge candidate in all four modes (ReviewModes). runs stays
+// empty so mode membership comes solely from the advisor lists.
+const matrixMissingTesting = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixMissingTestingMerged is what a plain uf init must leave on disk
+// for the matrixMissingTesting seed (FR-005/FR-006, SC-006): the seed
+// plus one appended "    - divisor-testing" advisor line per mode and
+// nothing else — no other reviewer added, no existing entry disturbed,
+// no reordering beyond the appends, no version marker, no reformat. It
+// doubles as the already-complete fixture of the no-op test below:
+// what init writes for a missing-testing matrix is exactly what a
+// maintainer current on the shipped reviewer set already holds.
+const matrixMissingTestingMerged = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// seedReviewMatrixAndRunInit seeds a review matrix into a fresh temp
+// directory, runs a plain (no --force) scaffold Run over it, and
+// returns the run result together with the matrix bytes read back from
+// disk. The FR-005/FR-006/FR-007 adoption tests share this
+// seed-and-run shape: the matrix is the only pre-seeded .uf file, so
+// every observable difference after the run comes from the merge
+// behavior under test.
+func seedReviewMatrixAndRunInit(t *testing.T, matrix string) (*Result, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	var buf bytes.Buffer
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	matrixPath := filepath.Join(dir, ".uf", "review-matrix.yaml")
+	if err := os.WriteFile(matrixPath, []byte(matrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix: %v", err)
+	}
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	return result, got
+}
+
+// TestFR005_InitMergesMissingReviewerIntoEveryMode pins the adoption
+// half of the uf-init reviewer merge (specs/038 FR-005/FR-007, US1
+// acceptance scenario 1, task T015): a plain Run — no --force — must
+// add a missing shipped review-capable persona to every mode's advisor
+// list and must report the matrix under Result.Updated naming the
+// added reviewer and the modes. The report entry follows the
+// data-model state-transition contract
+// "uf/review-matrix.yaml (added divisor-X → [modes])" (specs/038
+// data-model.md, state transition 2), with the matrix named by its
+// deployed relative path .uf/review-matrix.yaml — the path form every
+// other Result disposition entry carries, per the plugin-manifest
+// merger precedent at internal/scaffold/plugin_activation.go — and the
+// modes bracketed, space-separated, in ReviewModes schema order.
+// Written test-first (tasks.md Phase 3 execution order): it MUST fail
+// until the merge implementation lands (T010-T014).
+func TestFR005_InitMergesMissingReviewerIntoEveryMode(t *testing.T) {
+	result, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+	var merged struct {
+		Advisor map[string][]string `yaml:"advisor"`
+	}
+	if err := yaml.Unmarshal(got, &merged); err != nil {
+		t.Fatalf("review matrix after run is not valid YAML: %v\n%s", err, got)
+	}
+
+	modes := []string{"code", "spec", "triage", "feedback"}
+	if len(merged.Advisor) != len(modes) {
+		t.Errorf("advisor has %d modes, want %d (%v): %v",
+			len(merged.Advisor), len(modes), modes, merged.Advisor)
+	}
+	wantAdvisors := []string{
+		"divisor-adversary",
+		"divisor-architect",
+		"divisor-curator",
+		"divisor-guard",
+		"divisor-sre",
+		"divisor-testing",
+	}
+	for _, mode := range modes {
+		if advisors := merged.Advisor[mode]; !slices.Equal(advisors, wantAdvisors) {
+			t.Errorf("advisor[%s] = %v, want %v (divisor-testing appended after the five seeded reviewers)",
+				mode, advisors, wantAdvisors)
+		}
+	}
+
+	const wantReport = ".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])"
+	if !containsPath(result.Updated, wantReport) {
+		t.Errorf("merged matrix must be reported under Result.Updated as %q, got %+v",
+			wantReport, result.Updated)
+	}
+}
+
+// TestFR005_InitLeavesCompleteMatrixUnchanged pins the no-op side of
+// the merge conditions (specs/038 FR-005/FR-007, US1 acceptance
+// scenario 2, task T015): a matrix that already lists every shipped
+// reviewer in every mode must survive a plain Run byte-identical, and
+// no entry naming the matrix may appear under Result.Updated — no
+// spurious update. This case pins current behavior and so may pass
+// before the merge exists; it must keep passing once the merge lands,
+// guarding the "No change ⇒ not reported" half of the data-model
+// state-transition contract.
+func TestFR005_InitLeavesCompleteMatrixUnchanged(t *testing.T) {
+	result, got := seedReviewMatrixAndRunInit(t, matrixMissingTestingMerged)
+
+	if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+		t.Errorf("already-complete review matrix was modified by uf init:\ngot:\n%s\nwant (byte-identical seed):\n%s",
+			got, matrixMissingTestingMerged)
+	}
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			t.Errorf("already-complete matrix must not be reported as updated, got Result.Updated entry %q", entry)
+		}
+	}
+}
+
+// TestFR006_InitMergeTouchesOnlyMissingAdvisorLines pins the
+// minimal-diff property of the merge (specs/038 FR-006, SC-006, task
+// T015): the matrix stays user-owned, so a plain Run that adopts
+// divisor-testing must change the file only by appending the four
+// missing advisor lines — one per mode, at the end of each mode's
+// list — leaving every existing entry, its order, and the surrounding
+// blocks (version, profiles, defaults, always, runs,
+// risk_augmentation, limits) byte-identical. The fixture self-check
+// first proves the two constants differ by exactly the four appended
+// lines, so the byte-equality assertion compares against an
+// expectation whose delta from the seed is precisely the merge's
+// permitted effect. Written test-first: it MUST fail until the merge
+// implementation lands.
+func TestFR006_InitMergeTouchesOnlyMissingAdvisorLines(t *testing.T) {
+	// Fixture self-check: stripping the appended advisor lines from the
+	// merged expectation must reproduce the seed byte-for-byte, proving
+	// the two constants differ by exactly the four inserted lines.
+	if stripped := strings.ReplaceAll(matrixMissingTestingMerged, "    - divisor-testing\n", ""); stripped != matrixMissingTesting {
+		t.Fatalf("test fixture drift: merged expectation is not the seed plus four appended divisor-testing advisor lines:\n%s", stripped)
+	}
+
+	_, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+	if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+		t.Errorf("merged matrix must differ from the seed only by the four appended divisor-testing advisor lines:\ngot:\n%s\nwant:\n%s",
+			got, matrixMissingTestingMerged)
+	}
+}
+
+// matrixCustomAnnotated is a valid v3 review matrix carrying user-owned
+// content on every surface the merge must preserve (specs/038 FR-006,
+// SC-006, task T016): inline "# keep me" comments on an advisor entry,
+// a profile, and a limits key; always pins for a custom persona and a
+// shipped persona the template never pins; explicit code-mode runs
+// entries in both run shapes ({profile} and {model, variant}); a custom
+// model pin inside the heavy profile; and risk_augmentation and limits
+// blocks with non-template values. Like matrixMissingTesting it omits
+// divisor-testing from every mode and carries no disabled key (US2 owns
+// the opt-out and lands later), so the persona is a genuine merge
+// candidate in all four ReviewModes. The merge this seed anticipates
+// appends four advisor lines and nothing else.
+const matrixCustomAnnotated = `version: 3
+profiles:
+  lightweight: {} # keep me
+  standard: {}
+  heavy:
+    model: custom-org/heavy-reasoner
+    variant: reasoning
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-guard: lightweight
+  divisor-sre: lightweight
+  divisor-myteam-custom: standard
+advisor:
+  code:
+    - divisor-adversary # keep me
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs:
+  code:
+    divisor-myteam-custom:
+      - profile: heavy
+    divisor-adversary:
+      - model: custom-org/heavy-reasoner
+        variant: reasoning
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+limits:
+  max_personas: 12 # keep me
+  max_runs_per_persona: 2
+  max_total_runs: 18
+  max_parallel_runs: 2
+  per_run_timeout_seconds: 900
+  max_reported_cost_usd: 10
+`
+
+// matrixCustomAgentAdvisors is a valid v3 review matrix whose advisor
+// lists carry a custom persona, divisor-myteam-custom, that matches the
+// agentName pattern but sits outside the shipped reviewer set
+// (specs/038 FR-010, task T016): a team registered it beyond the
+// unbound-force rollout. It appears at a different position in each
+// mode — first in code, second in spec, third in feedback, last in
+// triage — so per-position preservation is observable, and every mode
+// omits divisor-testing while listing the five shipped reviewers. The
+// merge must treat only shipped review-capable personas as candidates:
+// the custom persona is never a merge candidate, is never removed, and
+// never moves, while divisor-testing is appended to every mode.
+const matrixCustomAgentAdvisors = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-myteam-custom
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  spec:
+    - divisor-adversary
+    - divisor-myteam-custom
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-myteam-custom
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-myteam-custom
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// preservationMatrix is the decode target the FR-006/FR-010
+// preservation tests use to compare the merged matrix's user-owned
+// fields against their seeded values field by field. Runs decodes each
+// persona's run list as a map slice so both run shapes — {profile} and
+// {model, variant} — round-trip. Disabled stays any-typed because the
+// preservation fixtures carry no opt-out key: the field exists only to
+// assert the merge never introduces one on the user's behalf (FR-006
+// appends only advisor entries; US2 owns disabled semantics).
+type preservationMatrix struct {
+	Version          int                                       `yaml:"version"`
+	Profiles         map[string]map[string]string              `yaml:"profiles"`
+	Defaults         map[string]string                         `yaml:"defaults"`
+	Always           map[string]string                         `yaml:"always"`
+	Advisor          map[string][]string                       `yaml:"advisor"`
+	Runs             map[string]map[string][]map[string]string `yaml:"runs"`
+	RiskAugmentation struct {
+		Enabled bool     `yaml:"enabled"`
+		Agents  []string `yaml:"agents"`
+	} `yaml:"risk_augmentation"`
+	Limits   map[string]int `yaml:"limits"`
+	Disabled any            `yaml:"disabled"`
+}
+
+// parsePreservationMatrix decodes review matrix YAML bytes for the
+// FR-006/FR-010 preservation tests. It fails the test when the bytes
+// are not valid YAML: a merge that left the matrix unparseable breaks
+// the preservation property under test rather than skipping it.
+func parsePreservationMatrix(t *testing.T, data []byte) preservationMatrix {
+	t.Helper()
+	var parsed preservationMatrix
+	if err := yaml.Unmarshal(data, &parsed); err != nil {
+		t.Fatalf("review matrix after run is not valid YAML: %v\n%s", err, data)
+	}
+	return parsed
+}
+
+// assertMergedLineCarriesComment pins the inline-comment half of FR-006
+// (specs/038 SC-006): the merged matrix must hold the comment with
+// identical text on the line carrying the anchored content. Line-level
+// presence — not whole-file byte identity — is the contract here: the
+// merge may not reword, re-anchor, or drop the user's comments, while
+// the byte-identity property of the comment-free fixtures stays pinned
+// separately by TestFR006_InitMergeTouchesOnlyMissingAdvisorLines.
+func assertMergedLineCarriesComment(t *testing.T, merged []byte, anchor, comment string) {
+	t.Helper()
+	for _, line := range strings.Split(string(merged), "\n") {
+		if strings.Contains(line, anchor) && strings.Contains(line, comment) {
+			return
+		}
+	}
+	t.Errorf("merged matrix lost inline comment %q on the line anchored at %q:\ngot:\n%s",
+		comment, anchor, merged)
+}
+
+// TestFR006_InitMergePreservesInlineCommentsAndCustomValues pins the
+// preservation half of the uf-init reviewer merge (specs/038 FR-006,
+// SC-006, US1 edge case "How does init preserve user intent when the
+// matrix contains inline comments, custom profiles, custom limits,
+// always, and runs entries?", task T016): a plain Run that adopts
+// divisor-testing into a matrix carrying inline comments and custom
+// always, runs, risk_augmentation, limits, profile, and defaults
+// content must keep every seeded value exactly and change the file only
+// by the appended advisor lines. Comment assertions are line-level
+// (identical comment text on the anchored line) because YAML
+// round-tripping reflows formatting; value assertions are exact.
+// Written test-first (tasks.md Phase 3 execution order): the comment
+// and value subtests pass against current code only because no merge
+// exists yet — the merged-expectation subtest is the red assertion
+// until T010-T014 land.
+func TestFR006_InitMergePreservesInlineCommentsAndCustomValues(t *testing.T) {
+	_, got := seedReviewMatrixAndRunInit(t, matrixCustomAnnotated)
+	parsed := parsePreservationMatrix(t, got)
+
+	t.Run("inline comments survive on their anchored lines", func(t *testing.T) {
+		assertMergedLineCarriesComment(t, got, "- divisor-adversary", "# keep me")
+		assertMergedLineCarriesComment(t, got, "lightweight: {}", "# keep me")
+		assertMergedLineCarriesComment(t, got, "max_personas: 12", "# keep me")
+	})
+
+	t.Run("every seeded value outside advisor survives", func(t *testing.T) {
+		if parsed.Version != 3 {
+			t.Errorf("version = %d, want 3 (the merge never rewrites the schema version)", parsed.Version)
+		}
+		wantProfiles := []string{"heavy", "lightweight", "standard"}
+		if len(parsed.Profiles) != len(wantProfiles) {
+			t.Errorf("profiles has %d entries, want %d (%v): %v",
+				len(parsed.Profiles), len(wantProfiles), wantProfiles, parsed.Profiles)
+		}
+		for _, name := range wantProfiles {
+			if _, ok := parsed.Profiles[name]; !ok {
+				t.Errorf("profiles lost %q in the merge: %v", name, parsed.Profiles)
+			}
+		}
+		wantHeavy := map[string]string{
+			"model":   "custom-org/heavy-reasoner",
+			"variant": "reasoning",
+		}
+		if !reflect.DeepEqual(parsed.Profiles["heavy"], wantHeavy) {
+			t.Errorf("profiles[heavy] = %v, want %v (the custom model pin must survive)",
+				parsed.Profiles["heavy"], wantHeavy)
+		}
+		wantDefaults := map[string]string{
+			"code":     "standard",
+			"spec":     "standard",
+			"triage":   "standard",
+			"feedback": "standard",
+		}
+		if !reflect.DeepEqual(parsed.Defaults, wantDefaults) {
+			t.Errorf("defaults = %v, want %v", parsed.Defaults, wantDefaults)
+		}
+		wantAlways := map[string]string{
+			"divisor-adversary":     "heavy",
+			"divisor-guard":         "lightweight",
+			"divisor-sre":           "lightweight",
+			"divisor-myteam-custom": "standard",
+		}
+		if !reflect.DeepEqual(parsed.Always, wantAlways) {
+			t.Errorf("always = %v, want %v (custom persona pins and non-template shipped pins must survive)",
+				parsed.Always, wantAlways)
+		}
+		wantRuns := map[string]map[string][]map[string]string{
+			"code": {
+				"divisor-myteam-custom": {{"profile": "heavy"}},
+				"divisor-adversary":     {{"model": "custom-org/heavy-reasoner", "variant": "reasoning"}},
+			},
+		}
+		if !reflect.DeepEqual(parsed.Runs, wantRuns) {
+			t.Errorf("runs = %v, want %v (explicit code-mode runs in both run shapes must survive)",
+				parsed.Runs, wantRuns)
+		}
+		if !parsed.RiskAugmentation.Enabled {
+			t.Errorf("risk_augmentation.enabled = false, want true (the user's setting must survive)")
+		}
+		wantRiskAgents := []string{"divisor-adversary"}
+		if !slices.Equal(parsed.RiskAugmentation.Agents, wantRiskAgents) {
+			t.Errorf("risk_augmentation.agents = %v, want %v",
+				parsed.RiskAugmentation.Agents, wantRiskAgents)
+		}
+		wantLimits := map[string]int{
+			"max_personas":            12,
+			"max_runs_per_persona":    2,
+			"max_total_runs":          18,
+			"max_parallel_runs":       2,
+			"per_run_timeout_seconds": 900,
+			"max_reported_cost_usd":   10,
+		}
+		if !reflect.DeepEqual(parsed.Limits, wantLimits) {
+			t.Errorf("limits = %v, want %v (custom limit values must survive, template defaults must not be restored)",
+				parsed.Limits, wantLimits)
+		}
+		if parsed.Disabled != nil {
+			t.Errorf("merge introduced a disabled key %v; the seed carries none and FR-006 appends only advisor entries",
+				parsed.Disabled)
+		}
+	})
+
+	t.Run("advisor lists gain exactly divisor-testing in every mode", func(t *testing.T) {
+		modes := []string{"code", "spec", "triage", "feedback"}
+		if len(parsed.Advisor) != len(modes) {
+			t.Errorf("advisor has %d modes, want %d (%v): %v",
+				len(parsed.Advisor), len(modes), modes, parsed.Advisor)
+		}
+		wantAdvisors := []string{
+			"divisor-adversary",
+			"divisor-architect",
+			"divisor-curator",
+			"divisor-guard",
+			"divisor-sre",
+			"divisor-testing",
+		}
+		for _, mode := range modes {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, wantAdvisors) {
+				t.Errorf("advisor[%s] = %v, want %v (seeded reviewers untouched, divisor-testing appended)",
+					mode, advisors, wantAdvisors)
+			}
+		}
+		if appends := strings.Count(string(got), "- divisor-testing\n"); appends != len(modes) {
+			t.Errorf("merged matrix carries %d divisor-testing advisor lines, want exactly %d (one append per mode, nothing else)",
+				appends, len(modes))
+		}
+	})
+}
+
+// TestFR010_InitMergeLeavesCustomAgentsUntouched pins the custom-agent
+// edge case of the merge (specs/038 FR-010 and the edge case "What
+// happens when a shipped reviewer name collides with a custom agent
+// that the team added outside the shipped set?", task T016): merge
+// candidates are only currently shipped review-capable personas, so a
+// custom persona matching the agentName pattern but absent from the
+// shipped set is never a merge candidate, is never removed, and never
+// moves, while divisor-testing is still appended to every mode.
+// matrixCustomAgentAdvisors seeds the custom persona at a different
+// position in each mode so per-position preservation is observable.
+// Written test-first: the survival subtest passes against current code
+// only because no merge exists yet; the appended-expectation subtest is
+// the red assertion until the merge lands.
+func TestFR010_InitMergeLeavesCustomAgentsUntouched(t *testing.T) {
+	_, got := seedReviewMatrixAndRunInit(t, matrixCustomAgentAdvisors)
+	parsed := parsePreservationMatrix(t, got)
+
+	t.Run("custom agent survives in every mode", func(t *testing.T) {
+		if survived := strings.Count(string(got), "- divisor-myteam-custom\n"); survived != 4 {
+			t.Errorf("custom persona divisor-myteam-custom appears in %d advisor lines, want 4 (exactly one per mode — never removed, never duplicated):\ngot:\n%s",
+				survived, got)
+		}
+	})
+
+	t.Run("only divisor-testing is appended in every mode", func(t *testing.T) {
+		wantAdvisors := map[string][]string{
+			"code": {
+				"divisor-myteam-custom",
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+			"spec": {
+				"divisor-adversary",
+				"divisor-myteam-custom",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+			"triage": {
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-myteam-custom",
+				"divisor-testing",
+			},
+			"feedback": {
+				"divisor-adversary",
+				"divisor-architect",
+				"divisor-myteam-custom",
+				"divisor-curator",
+				"divisor-guard",
+				"divisor-sre",
+				"divisor-testing",
+			},
+		}
+		if len(parsed.Advisor) != len(wantAdvisors) {
+			t.Errorf("advisor has %d modes, want %d: %v",
+				len(parsed.Advisor), len(wantAdvisors), parsed.Advisor)
+		}
+		for mode, want := range wantAdvisors {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, want) {
+				t.Errorf("advisor[%s] = %v, want %v (custom persona stays at its seeded position, divisor-testing appended, no other change)",
+					mode, advisors, want)
+			}
+		}
+		if appends := strings.Count(string(got), "- divisor-testing\n"); appends != len(wantAdvisors) {
+			t.Errorf("merged matrix carries %d divisor-testing advisor lines, want exactly %d (one append per mode, nothing else)",
+				appends, len(wantAdvisors))
+		}
+	})
+}
+
+// seedReviewMatrixIntoTempDir seeds a review matrix into a fresh temp
+// directory and returns the directory path, so repeated-run tests can
+// overwrite the on-disk matrix between runs and run plain init again over
+// the same tree — the flow seedReviewMatrixAndRunInit's single-run shape
+// cannot express. The seed steps mirror that helper exactly (same .uf
+// layout, permissions, and failure messages); the existing helper stays
+// untouched so the T015/T016 tests keep the red/green state they pin.
+func seedReviewMatrixIntoTempDir(t *testing.T, matrix string) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".uf"), 0o755); err != nil {
+		t.Fatalf("mkdir .uf: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".uf", "review-matrix.yaml"), []byte(matrix), 0o644); err != nil {
+		t.Fatalf("seed review matrix: %v", err)
+	}
+	return dir
+}
+
+// runPlainInitAndReadMatrix runs a plain (no --force) scaffold Run over
+// dir and returns the run result together with the matrix bytes read back
+// from disk — the same run-and-read shape seedReviewMatrixAndRunInit
+// performs around its single run, split so the caller controls how many
+// times init runs over one tree.
+func runPlainInitAndReadMatrix(t *testing.T, dir string) (*Result, []byte) {
+	t.Helper()
+	var buf bytes.Buffer
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, ".uf", "review-matrix.yaml"))
+	if err != nil {
+		t.Fatalf("read review matrix after run: %v", err)
+	}
+	return result, got
+}
+
+// assertMatrixNotReportedUpdated pins the reporting half of the no-op
+// contract (specs/038 FR-007, US1 acceptance scenario 2): a plain Run
+// that changed nothing about the matrix must not report it under
+// Result.Updated. Substring matching covers every report form the matrix
+// entry can carry, from the bare deployed path to the parenthesized
+// added-reviewer detail of the data-model state-transition contract.
+func assertMatrixNotReportedUpdated(t *testing.T, label string, result *Result) {
+	t.Helper()
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			t.Errorf("%s left the matrix unchanged yet reported it as updated: %q", label, entry)
+		}
+	}
+}
+
+// TestFR005_SecondInitRunIsIdempotent pins the repeated-run stability of
+// the uf-init reviewer merge (specs/038 FR-005/FR-007, US1 acceptance
+// scenario 2, task T017): a second plain Run over an already-merged
+// matrix must produce zero further change — the file stays byte-identical
+// (no duplicate appends, no reordering, no reformat) and Result.Updated
+// carries no matrix entry (no report churn) — and an already-complete
+// matrix must show the same stability on every run, so the merge's
+// changed-detection stays value-based, never run-count-based. Written
+// test-first (tasks.md Phase 3 execution order): the missing-seed case's
+// first-run assertion (divisor-testing present in every mode) is red
+// until the merge implementation lands (T010-T014); it reports with
+// t.Errorf — not t.Fatalf — so the simulated-merged idempotence leg in
+// the same subtest still runs and stays green-pinnable today.
+func TestFR005_SecondInitRunIsIdempotent(t *testing.T) {
+	t.Run("second run over a merged matrix changes nothing", func(t *testing.T) {
+		dir := seedReviewMatrixIntoTempDir(t, matrixMissingTesting)
+
+		_, gotFirst := runPlainInitAndReadMatrix(t, dir)
+
+		// First-run adoption check (FR-005): after the run the file
+		// must carry divisor-testing in every mode's advisor list — the
+		// precondition the second-run leg below builds on. The first
+		// run's Result.Updated report is T015's assertion
+		// (TestFR005_InitMergesMissingReviewerIntoEveryMode); this test
+		// ignores it and pins only the repeated-run behavior. Red until
+		// the merge lands; Errorf rather than Fatalf so the idempotence
+		// leg below still executes and can be verified today.
+		parsedFirst := parsePreservationMatrix(t, gotFirst)
+		for _, mode := range []string{"code", "spec", "triage", "feedback"} {
+			if !slices.Contains(parsedFirst.Advisor[mode], "divisor-testing") {
+				t.Errorf("after the first run, advisor[%s] = %v, want divisor-testing present (the merge must adopt the persona in every mode)",
+					mode, parsedFirst.Advisor[mode])
+			}
+		}
+
+		// Simulate the merged state: overwrite the on-disk matrix with
+		// the exact bytes a successful first-run merge must produce
+		// (matrixMissingTestingMerged — the T010-T014 output that
+		// TestFR006_InitMergeTouchesOnlyMissingAdvisorLines pins). The
+		// merge does not exist yet, so this overwrite stands in for it;
+		// once T010-T014 land it becomes a byte-identical no-op. Either
+		// way the idempotence contract under test — a plain Run over an
+		// already-merged matrix changes nothing — holds regardless of
+		// how the merged state came to be.
+		if err := os.WriteFile(filepath.Join(dir, ".uf", "review-matrix.yaml"), []byte(matrixMissingTestingMerged), 0o644); err != nil {
+			t.Fatalf("overwrite matrix with simulated merged state: %v", err)
+		}
+
+		resultSecond, gotSecond := runPlainInitAndReadMatrix(t, dir)
+
+		if !bytes.Equal(gotSecond, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("second run over a merged matrix changed it:\ngot:\n%s\nwant (byte-identical to the merged state):\n%s",
+				gotSecond, matrixMissingTestingMerged)
+		}
+		assertMatrixNotReportedUpdated(t, "second run", resultSecond)
+	})
+
+	t.Run("already-complete matrix stays stable across repeated runs", func(t *testing.T) {
+		dir := seedReviewMatrixIntoTempDir(t, matrixMissingTestingMerged)
+
+		// TestFR005_InitLeavesCompleteMatrixUnchanged (T015) pins the
+		// single-run no-op; this leg pins that the same holds on a
+		// repeated run, so the merge's "changed" detection cannot be
+		// run-count-based.
+		for _, label := range []string{"first run", "second run"} {
+			result, got := runPlainInitAndReadMatrix(t, dir)
+			if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+				t.Errorf("%s over an already-complete matrix changed it:\ngot:\n%s\nwant (byte-identical seed):\n%s",
+					label, got, matrixMissingTestingMerged)
+			}
+			assertMatrixNotReportedUpdated(t, label, result)
+		}
+	})
+}
+
+// matrixGazeTestingInCodeSpec is a valid v3 review matrix modeling a
+// repository that repo-locally enrolled divisor-gaze-testing — the
+// superseder of the single FR-020 pair (#1637) — into its code and
+// spec modes only, and predates the divisor-testing release everywhere:
+// the five other shipped reviewers appear in every mode,
+// divisor-gaze-testing closes the code and spec advisor lists, and
+// divisor-testing is absent from all four modes. Under FR-005/FR-020
+// the two superseder-listed modes must not gain divisor-testing (the
+// superseder covers the same test-quality ground; running both
+// duplicates findings), while triage and feedback still adopt it. The
+// non-advisor blocks mirror matrixMissingTesting so the superseding
+// behavior is the only difference under test. The superseder itself is
+// a project-local enrollment, never a shipped merge candidate (FR-010):
+// init must not add divisor-gaze-testing to the modes that lack it
+// (triage, feedback).
+const matrixGazeTestingInCodeSpec = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixGazeTestingInCodeSpecMerged is what a plain uf init must leave
+// on disk for the matrixGazeTestingInCodeSpec seed (FR-005/FR-020, task
+// T050): the seed plus one appended "    - divisor-testing" advisor
+// line in each of triage and feedback — and nothing else. The
+// superseder-listed code and spec lists stay byte-stable:
+// divisor-testing must not join them, and the merge never touches the
+// superseder's own entries.
+const matrixGazeTestingInCodeSpecMerged = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// matrixPost1637Shape is a valid v3 review matrix shaped like this
+// repository's own deployed .uf/review-matrix.yaml as change #1637
+// leaves it: every mode's advisor list carries all six shipped
+// review-capable personas (divisor-adversary, divisor-architect,
+// divisor-curator, divisor-guard, divisor-sre, divisor-testing) plus
+// the three project-local enrollments divisor-gaze-testing,
+// divisor-determinism, and divisor-linguist, in the deployed order.
+// None of the three project-local names is a shipped merge candidate
+// (FR-010), and every shipped reviewer is already listed in every
+// mode, so a plain init is a byte-identical no-op — the stability US1
+// acceptance scenario 4 demands for this repository's own matrix
+// across subsequent plain init runs. The non-advisor blocks stay
+// minimal but schema-valid.
+const matrixPost1637Shape = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+always:
+  divisor-adversary: heavy
+  divisor-sre: lightweight
+advisor:
+  code:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  spec:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  triage:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+  feedback:
+    - divisor-adversary
+    - divisor-architect
+    - divisor-curator
+    - divisor-guard
+    - divisor-sre
+    - divisor-gaze-testing
+    - divisor-determinism
+    - divisor-linguist
+    - divisor-testing
+runs: {}
+risk_augmentation:
+  enabled: true
+  agents:
+    - divisor-adversary
+    - divisor-architect
+limits:
+  max_personas: 16
+  max_runs_per_persona: 3
+  max_total_runs: 24
+  max_parallel_runs: 4
+  per_run_timeout_seconds: 1200
+  max_reported_cost_usd: 25
+`
+
+// assertMatrixReportedExactEntry pins the exact report entry the
+// reviewer merge must contribute to Result.Updated (specs/038
+// FR-007/FR-016/FR-020 report contract): exactly one entry naming
+// .uf/review-matrix.yaml may appear, and it must equal want verbatim —
+// clause order, the Unicode → of every added clause, the ASCII -> of
+// every skipped clause, and the "; " clause separator included.
+// Containment alone (containsPath) cannot detect a spurious or empty
+// trailing clause, so the T050 superseding tests demand the exact
+// shape. The pure-skip contract rides the same helper: a reviewer
+// added nowhere yet skipped-superseded (FR-020) or skipped-disabled
+// (FR-016) somewhere still reports, with only the skip clause —
+// suppression is a reported observation, distinct from the no-change
+// case FR-007 leaves unreported.
+func assertMatrixReportedExactEntry(t *testing.T, result *Result, want string) {
+	t.Helper()
+	var matrixEntries []string
+	for _, entry := range result.Updated {
+		if strings.Contains(entry, ".uf/review-matrix.yaml") {
+			matrixEntries = append(matrixEntries, entry)
+		}
+	}
+	if len(matrixEntries) != 1 {
+		t.Errorf("Result.Updated carries %d entries naming .uf/review-matrix.yaml, want exactly 1 (%q): %+v",
+			len(matrixEntries), want, result.Updated)
+		return
+	}
+	if matrixEntries[0] != want {
+		t.Errorf("matrix report entry = %q, want exactly %q", matrixEntries[0], want)
+	}
+}
+
+// TestFR020_InitMergeHonorsSupersedingPairs pins the superseding-pair
+// behavior of the uf-init reviewer merge (specs/038 FR-020, US1
+// acceptance scenario 4, task T050). The single named superseding pair
+// — divisor-testing superseded by divisor-gaze-testing (#1637) — both
+// bounds and reports the FR-005 merge: a mode whose advisor list
+// already contains the superseder must not gain the superseded
+// reviewer, every other mode still adopts it, and no superseding skip
+// is ever silent — the matrix report entry carries an added clause and
+// a skipped-superseded clause joined by "; ", the added clause keeping
+// the T015-pinned "added divisor-X → [modes]" form (Unicode →) and the
+// skipped clause mirroring FR-016's skipped-disabled form
+// ("skipped superseded: divisor-X -> [modes]", ASCII ->). The superseder
+// itself is repo-locally enrolled and never a shipped merge candidate,
+// so init never adds divisor-gaze-testing. Written test-first (tasks.md
+// Phase 3 execution order): the merged-expectation subtests MUST fail
+// until the merge and its superseding-pair application land (T010-T014,
+// T048, T049); the post-#1637 byte-identity subtest is green today by
+// design and stays green — its comment explains why that green is the
+// pinned behavior, not an accident of missing code.
+func TestFR020_InitMergeHonorsSupersedingPairs(t *testing.T) {
+	t.Run("lacking both testing and superseder gains testing in every mode", func(t *testing.T) {
+		// matrixMissingTesting omits BOTH divisor-testing and
+		// divisor-gaze-testing from every mode, so FR-020 suppression
+		// never triggers and FR-005 adoption applies to all four modes.
+		result, got := seedReviewMatrixAndRunInit(t, matrixMissingTesting)
+
+		if !bytes.Equal(got, []byte(matrixMissingTestingMerged)) {
+			t.Errorf("merged matrix must adopt divisor-testing in every mode and change nothing else:\ngot:\n%s\nwant:\n%s",
+				got, matrixMissingTestingMerged)
+		}
+
+		// The superseder itself is repo-locally enrolled, never a
+		// shipped merge candidate (FR-010/FR-020): init must not add
+		// divisor-gaze-testing anywhere, even though the pair names it.
+		if added := strings.Count(string(got), "divisor-gaze-testing"); added != 0 {
+			t.Errorf("merged matrix carries %d divisor-gaze-testing entries, want 0 (the superseder is never a merge candidate; init never adds it):\n%s",
+				added, got)
+		}
+
+		// No suppression happened, so the report entry carries only the
+		// added clause — exactly, with no spurious or empty skipped
+		// clause appended.
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+
+	t.Run("superseder present in a mode suppresses testing there only", func(t *testing.T) {
+		// Fixture self-check: stripping the appended advisor lines from
+		// the merged expectation must reproduce the seed
+		// byte-for-byte, proving the two constants differ by exactly
+		// the two appended divisor-testing lines (triage, feedback) —
+		// the superseder-listed code and spec lists stay untouched.
+		if stripped := strings.ReplaceAll(matrixGazeTestingInCodeSpecMerged, "    - divisor-testing\n", ""); stripped != matrixGazeTestingInCodeSpec {
+			t.Fatalf("test fixture drift: merged expectation is not the seed plus two appended divisor-testing advisor lines:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixGazeTestingInCodeSpec)
+
+		if !bytes.Equal(got, []byte(matrixGazeTestingInCodeSpecMerged)) {
+			t.Errorf("merged matrix must add divisor-testing to triage and feedback only — the superseder-listed code and spec modes must stay byte-stable:\ngot:\n%s\nwant:\n%s",
+				got, matrixGazeTestingInCodeSpecMerged)
+		}
+
+		// FR-020: superseding suppression MUST remain observable. The
+		// report names the modes where testing was added and the modes
+		// where it was skipped-superseded, in one entry, clauses joined
+		// by "; " — added clause in the T015 form (Unicode →), skipped
+		// clause in the FR-016 form (ASCII ->), modes in ReviewModes
+		// schema order.
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [triage feedback]; skipped superseded: divisor-testing -> [code spec])")
+	})
+
+	t.Run("uf post-#1637 shape stays byte-identical", func(t *testing.T) {
+		// This subtest is green both before and after the merge lands,
+		// and the green is the point — pinned, not accidental. Today
+		// nothing happens because no merge code exists; once
+		// T010-T014/T048/T049 land, nothing happens because every
+		// shipped reviewer is already listed in every mode (and the
+		// listed superseder would suppress divisor-testing besides).
+		// The no-op is the spec's own requirement (FR-007: no change ⇒
+		// not reported; US1 acceptance scenario 4 demands this
+		// repository's post-#1637 matrix stay stable across plain
+		// init runs), so this leg must keep passing unchanged through
+		// the merge implementation.
+		//
+		// Fixture shape check first: every mode must list all six
+		// shipped reviewers plus the three project-local enrollments,
+		// in the deployed order, so a future fixture edit that
+		// silently drops a shipped reviewer cannot weaken the no-op
+		// pin into vacuously passing.
+		parsedSeed := parsePreservationMatrix(t, []byte(matrixPost1637Shape))
+		wantDeployedAdvisors := []string{
+			"divisor-adversary",
+			"divisor-architect",
+			"divisor-curator",
+			"divisor-guard",
+			"divisor-sre",
+			"divisor-gaze-testing",
+			"divisor-determinism",
+			"divisor-linguist",
+			"divisor-testing",
+		}
+		for _, mode := range []string{"code", "spec", "triage", "feedback"} {
+			if advisors := parsedSeed.Advisor[mode]; !slices.Equal(advisors, wantDeployedAdvisors) {
+				t.Fatalf("test fixture drift: advisor[%s] = %v, want the deployed nine-entry list %v",
+					mode, advisors, wantDeployedAdvisors)
+			}
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixPost1637Shape)
+
+		if !bytes.Equal(got, []byte(matrixPost1637Shape)) {
+			t.Errorf("post-#1637 matrix must survive a plain init byte-identical:\ngot:\n%s\nwant:\n%s",
+				got, matrixPost1637Shape)
+		}
+		assertMatrixNotReportedUpdated(t, "plain init over the post-#1637 shape", result)
+	})
+}
+
+// matrixGazeTestingInEveryMode models a repository that repo-locally
+// enrolled divisor-gaze-testing — the superseder of the single FR-020
+// pair (#1637) — into every mode's advisor list while divisor-testing
+// is absent everywhere: the five other shipped reviewers appear in
+// every mode and gaze-testing closes each list. FR-020 suppression
+// therefore fires in all four modes at once — divisor-testing is
+// skipped-superseded everywhere and adopted nowhere — which makes this
+// the pure-skip-superseded counterpart of the flat-disabled seed: the
+// merge appends nothing (Changed stays false) yet still has a
+// suppression to report. Derived from matrixMissingTesting by closing
+// each advisor list with the superseder, so the non-advisor blocks
+// stay byte-shared with the other FR-005 fixtures and a future drift
+// in the base fixture cannot silently weaken this one.
+var matrixGazeTestingInEveryMode = strings.NewReplacer(
+	"    - divisor-sre\n  spec:", "    - divisor-sre\n    - divisor-gaze-testing\n  spec:",
+	"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-gaze-testing\n  triage:",
+	"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-gaze-testing\n  feedback:",
+	"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-gaze-testing\nruns: {}",
+).Replace(matrixMissingTesting)
+
+// matrixTestingDisabledInCodeMerged is what a plain uf init must leave
+// on disk for the per-mode-disabled seed of
+// TestFR005_InitMergeRespectsDisabled: matrixMissingTesting with
+// divisor-testing appended to the spec, triage, and feedback advisor
+// lists (never code — the opt-out covers it) plus the per-mode
+// disabled block the user wrote, which the merge preserves verbatim
+// (FR-006). Derived so the only difference from the seed is the three
+// appended advisor lines; the test's strip self-check proves that
+// byte-locally.
+var matrixTestingDisabledInCodeMerged = strings.NewReplacer(
+	"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-testing\n  triage:",
+	"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-testing\n  feedback:",
+	"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-testing\nruns: {}",
+).Replace(matrixMissingTesting) + "disabled:\n  code:\n    - divisor-testing\n"
+
+// matrixMissingCuratorAndTesting is matrixMissingTesting with the
+// divisor-curator advisor lines removed, so two shipped reviewers are
+// missing from every mode at once — the multi-disabled seed shape
+// TestFR016_InitReportsSkippedDisabledPerMode suppresses in two
+// different modes. Derived (and self-checked in the test) because the
+// curator lines appear exactly once per mode in the base fixture and
+// nowhere else.
+var matrixMissingCuratorAndTesting = strings.ReplaceAll(
+	matrixMissingTesting, "    - divisor-curator\n", "")
+
+// TestFR005_InitMergeRespectsDisabled pins the opt-out half of the
+// uf-init reviewer merge at the Run level (specs/038 FR-005 condition
+// 2, FR-001, US2 acceptance scenarios 2 and 3, task T025) — and its
+// flat and per-mode legs together are the task T022 verification that
+// init's merge respects disabled in both shapes: a missing-but-disabled
+// reviewer is never re-added in the suppressed mode or modes, every
+// mode the opt-out does not cover still adopts it, and the empty forms
+// of the key suppress nothing (specs/038 edge case). The flat seed —
+// divisor-testing missing everywhere and disabled flat — is the
+// pure-skip shape: the merge appends nothing, the file survives a
+// plain Run byte-identical, and the suppression still reaches
+// Result.Updated with only its skip clause. That report is the
+// FR-016/T050 reconciliation applyReviewMatrixMerge now implements
+// (T022): skip suppression is a reported observation — "the 'updated'
+// report for the matrix file MUST name that reviewer and the
+// suppressed modes ... so suppression by configuration is visible at
+// the point of merge" (FR-016; FR-020 mirrors it for superseding
+// skips) — while a no-op with no skips stays unreported under Skipped
+// (FR-007, pinned by TestFR005_InitLeavesCompleteMatrixUnchanged).
+// The engine's TestMergeReviewMatrix_RespectsDisabledEntries pins the
+// same conditions without the Run wiring; these tests pin the wiring.
+func TestFR005_InitMergeRespectsDisabled(t *testing.T) {
+	t.Run("flat disabled suppresses every mode and reports the pure skip", func(t *testing.T) {
+		seed := matrixMissingTesting + "disabled: [divisor-testing]\n"
+		dir := seedReviewMatrixIntoTempDir(t, seed)
+
+		// First run: nothing to adopt — divisor-testing is missing
+		// everywhere and disabled everywhere — so the bytes stay
+		// byte-identical and the skip report is the only observable.
+		result, got := runPlainInitAndReadMatrix(t, dir)
+		if !bytes.Equal(got, []byte(seed)) {
+			t.Errorf("a fully-disabled merge must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s", got, seed)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (skipped disabled: divisor-testing -> [code spec triage feedback])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
+
+		// Second run over the same tree: suppression is a standing
+		// state, not a transition, so every merge point reports it —
+		// FR-016's "visible at the point of merge" — with the same
+		// entry and still no byte change. This is deliberately NOT the
+		// T017 no-report-churn case: that contract covers the
+		// nothing-suppressed no-op.
+		resultSecond, gotSecond := runPlainInitAndReadMatrix(t, dir)
+		if !bytes.Equal(gotSecond, []byte(seed)) {
+			t.Errorf("second run must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s", gotSecond, seed)
+		}
+		assertMatrixReportedExactEntry(t, resultSecond,
+			".uf/review-matrix.yaml (skipped disabled: divisor-testing -> [code spec triage feedback])")
+	})
+
+	t.Run("per-mode disabled suppresses only that mode", func(t *testing.T) {
+		// Fixture self-check: stripping the appended advisor lines from
+		// the merged expectation must reproduce the seed
+		// byte-for-byte, proving the two differ by exactly the three
+		// appended divisor-testing lines (spec, triage, feedback) — the
+		// opt-out-covered code list stays byte-stable, and the user's
+		// disabled block survives the re-encode verbatim.
+		seed := matrixMissingTesting + "disabled:\n  code:\n    - divisor-testing\n"
+		if stripped := strings.ReplaceAll(matrixTestingDisabledInCodeMerged,
+			"    - divisor-sre\n    - divisor-testing\n", "    - divisor-sre\n"); stripped != seed {
+			t.Fatalf("test fixture drift: merged expectation is not the seed plus three appended divisor-testing advisor lines:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		if !bytes.Equal(got, []byte(matrixTestingDisabledInCodeMerged)) {
+			t.Errorf("merged matrix must add divisor-testing to spec, triage, and feedback only — the disabled code mode must stay byte-stable:\ngot:\n%s\nwant:\n%s",
+				got, matrixTestingDisabledInCodeMerged)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [spec triage feedback]; skipped disabled: divisor-testing -> [code])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+		}
+	})
+
+	t.Run("empty flat disabled list suppresses nothing", func(t *testing.T) {
+		// FR-001's empty form is no suppression (specs/038 edge case):
+		// the merge adopts divisor-testing everywhere and the report
+		// carries no skip clause. The merged expectation is the
+		// T015-pinned adoption output plus the user's disabled key,
+		// which the re-encode keeps in place (FR-006).
+		seed := matrixMissingTesting + "disabled: []\n"
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		want := matrixMissingTestingMerged + "disabled: []\n"
+		if !bytes.Equal(got, []byte(want)) {
+			t.Errorf("an empty flat disabled list must adopt divisor-testing everywhere:\ngot:\n%s\nwant:\n%s",
+				got, want)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+
+	t.Run("empty per-mode disabled list suppresses nothing", func(t *testing.T) {
+		seed := matrixMissingTesting + "disabled:\n  code: []\n"
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+		want := matrixMissingTestingMerged + "disabled:\n  code: []\n"
+		if !bytes.Equal(got, []byte(want)) {
+			t.Errorf("an empty per-mode disabled list must adopt divisor-testing everywhere, code included:\ngot:\n%s\nwant:\n%s",
+				got, want)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-testing → [code spec triage feedback])")
+	})
+}
+
+// TestFR005_InitWrittenFlatDisabledMatrixRevalidates pins the write
+// seam of task T046(a): a plain uf init whose merge both ADOPTS a
+// missing reviewer and HONORS a flat disabled entry writes a matrix
+// that still satisfies the v3 schema (FR-002) — the same validation
+// the next merge, the doctor check, and every dispatch run apply to
+// the file. The seed combines both conditions at once
+// (matrixMissingCuratorAndTesting plus a flat disabled entry for
+// divisor-testing): curator is missing everywhere and never disabled,
+// so it is adopted into all four modes — the write this test needs,
+// since the flat pure-skip shape of TestFR005 above never writes —
+// while testing is missing everywhere and disabled everywhere, so
+// the merge appends nothing for it and reports the suppression
+// (FR-016). The written bytes are pinned exactly — the seed plus the
+// four appended curator advisor lines and the flow-style disabled
+// line preserved verbatim (FR-006) — and then re-validated through
+// schemas.ValidateReviewMatrix with the same embedded schema and
+// capabilities assets the merge itself uses, so the seam under test
+// is "what init writes passes what every consumer validates", not a
+// re-derivation of merge behavior (that stays with TestFR005 and
+// TestFR016).
+func TestFR005_InitWrittenFlatDisabledMatrixRevalidates(t *testing.T) {
+	seed := matrixMissingCuratorAndTesting + "disabled: [divisor-testing]\n"
+
+	// Derivation self-check (the matrixMissingCuratorAndTesting
+	// pattern): stripping the appended curator advisor lines from the
+	// merged expectation must reproduce the seed byte-for-byte,
+	// proving the two differ by exactly the four appends. The
+	// curator lines appear exactly once per mode in the expectation
+	// and nowhere else, because the base fixture carries none.
+	merged := strings.NewReplacer(
+		"    - divisor-sre\n  spec:", "    - divisor-sre\n    - divisor-curator\n  spec:",
+		"    - divisor-sre\n  triage:", "    - divisor-sre\n    - divisor-curator\n  triage:",
+		"    - divisor-sre\n  feedback:", "    - divisor-sre\n    - divisor-curator\n  feedback:",
+		"    - divisor-sre\nruns: {}", "    - divisor-sre\n    - divisor-curator\nruns: {}",
+	).Replace(matrixMissingCuratorAndTesting) + "disabled: [divisor-testing]\n"
+	if stripped := strings.ReplaceAll(merged, "    - divisor-curator\n", ""); stripped != seed {
+		t.Fatalf("test fixture drift: merged expectation is not the seed plus four appended divisor-curator advisor lines:\n%s",
+			stripped)
+	}
+
+	// The seed must be schema-valid before the merge runs — the same
+	// precondition MergeReviewMatrix itself enforces — so a failure
+	// here is a broken fixture, not a merge finding.
+	schemaData, err := assetContent(reviewMatrixSchemaAsset)
+	if err != nil {
+		t.Fatalf("read embedded review matrix schema: %v", err)
+	}
+	capabilitiesData, err := assetContent(reviewerCapabilitiesAsset)
+	if err != nil {
+		t.Fatalf("read embedded reviewer capabilities: %v", err)
+	}
+	if err := schemas.ValidateReviewMatrix(schemaData, []byte(seed), capabilitiesData); err != nil {
+		t.Fatalf("seed matrix must be schema-valid before the merge: %v", err)
+	}
+
+	result, got := seedReviewMatrixAndRunInit(t, seed)
+	if !bytes.Equal(got, []byte(merged)) {
+		t.Errorf("merged matrix must add divisor-curator to every mode and preserve the flat disabled entry verbatim:\ngot:\n%s\nwant:\n%s",
+			got, merged)
+	}
+	assertMatrixReportedExactEntry(t, result,
+		".uf/review-matrix.yaml (added divisor-curator → [code spec triage feedback]; skipped disabled: divisor-testing -> [code spec triage feedback])")
+	if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+		t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+	}
+
+	// The seam: the written file re-validates against the same
+	// schema + enrollment the merge and doctor consume.
+	if err := schemas.ValidateReviewMatrix(schemaData, got, capabilitiesData); err != nil {
+		t.Errorf("init-written matrix with a flat disabled entry must re-validate (FR-002): %v\nwritten bytes:\n%s",
+			err, got)
+	}
+}
+
+// TestFR016_InitReportsSkippedDisabledPerMode pins the reporting half
+// of the opt-out merge at the Run level (specs/038 FR-016, US2
+// acceptance scenario 6, task T044): when uf init skips a shipped
+// reviewer for a mode because it is disabled, the matrix "updated"
+// report names that reviewer and the suppressed modes — every skipped
+// clause's agent sorted inside its group, modes in ReviewModes schema
+// order, the ASCII -> of FR-016's example form. The multi-disabled
+// seed exercises two agents suppressed in two different modes at
+// once, so one entry must carry both added clauses and both skip
+// clauses with nothing interleaved and nothing dropped; the superseded
+// mirror subtest pins the same wiring for the FR-020 skip class so
+// neither suppression kind can silently diverge from the other (the
+// reconciliation T022 landed in applyReviewMatrixMerge).
+func TestFR016_InitReportsSkippedDisabledPerMode(t *testing.T) {
+	t.Run("multi-disabled entry names both agents and every suppressed mode", func(t *testing.T) {
+		// Derivation self-check: matrixMissingTesting must carry
+		// exactly one curator advisor line per mode and no others, so
+		// the removal that builds matrixMissingCuratorAndTesting
+		// cannot silently drop a line elsewhere.
+		if curatorLines := strings.Count(matrixMissingTesting, "    - divisor-curator\n"); curatorLines != 4 {
+			t.Fatalf("test fixture drift: matrixMissingTesting carries %d advisor curator lines, want 4 (one per mode)",
+				curatorLines)
+		}
+		// divisor-curator is missing everywhere and disabled for code;
+		// divisor-testing is missing everywhere and disabled for
+		// triage: curator is adopted everywhere but code, testing
+		// everywhere but triage, and both suppressions must surface in
+		// one entry.
+		seed := matrixMissingCuratorAndTesting +
+			"disabled:\n  code:\n    - divisor-curator\n  triage:\n    - divisor-testing\n"
+
+		result, got := seedReviewMatrixAndRunInit(t, seed)
+
+		parsed := parsePreservationMatrix(t, got)
+		if parsed.Disabled == nil {
+			t.Errorf("merged matrix dropped the user's disabled block (FR-006 preservation):\n%s", got)
+		}
+		wantAdvisor := map[string][]string{
+			"code":     {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-testing"},
+			"spec":     {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator", "divisor-testing"},
+			"triage":   {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator"},
+			"feedback": {"divisor-adversary", "divisor-architect", "divisor-guard", "divisor-sre", "divisor-curator", "divisor-testing"},
+		}
+		for mode, want := range wantAdvisor {
+			if advisors := parsed.Advisor[mode]; !slices.Equal(advisors, want) {
+				t.Errorf("advisor[%s] = %v, want %v (adoption everywhere the opt-out does not cover, in sorted candidate order)",
+					mode, advisors, want)
+			}
+		}
+
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (added divisor-curator → [spec triage feedback]; added divisor-testing → [code spec feedback]; skipped disabled: divisor-curator -> [code]; skipped disabled: divisor-testing -> [triage])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a changed merge must not also report the matrix as skipped: %+v", result.Skipped)
+		}
+	})
+
+	t.Run("pure-skip superseded reports only its skip clause", func(t *testing.T) {
+		// The FR-020 mirror of the flat-disabled pure skip: the
+		// superseder is listed in every mode, divisor-testing is
+		// missing everywhere, so the merge adopts nothing — and the
+		// suppression must still reach Result.Updated, or the
+		// superseded skip class would be silent where the disabled
+		// class reports (the inconsistency the T022 reconciliation
+		// closed).
+		if stripped := strings.ReplaceAll(matrixGazeTestingInEveryMode, "    - divisor-gaze-testing\n", ""); stripped != matrixMissingTesting {
+			t.Fatalf("test fixture drift: the derived seed is not matrixMissingTesting with divisor-gaze-testing closing every advisor list:\n%s",
+				stripped)
+		}
+
+		result, got := seedReviewMatrixAndRunInit(t, matrixGazeTestingInEveryMode)
+		if !bytes.Equal(got, []byte(matrixGazeTestingInEveryMode)) {
+			t.Errorf("a pure-skip superseded merge must leave the matrix byte-identical:\ngot:\n%s\nwant:\n%s",
+				got, matrixGazeTestingInEveryMode)
+		}
+		assertMatrixReportedExactEntry(t, result,
+			".uf/review-matrix.yaml (skipped superseded: divisor-testing -> [code spec triage feedback])")
+		if slices.Contains(result.Skipped, ".uf/review-matrix.yaml") {
+			t.Errorf("a pure-skip merge reports under Updated and must not also appear under Skipped: %+v", result.Skipped)
+		}
+	})
+}
+
+// TestFR018_FailedInitMergeLeavesMatrixByteIdentical pins the
+// failure-path contract of the uf-init reviewer merge (specs/038
+// FR-018, US1 acceptance scenario 3, task T042): when the merge
+// cannot write the matrix, a plain Run MUST return an error that
+// names .uf/review-matrix.yaml — the cmd layer's mapping of Run's
+// error return to a non-zero exit is already pinned by the
+// existing command tests, so this test asserts on Run's error
+// directly — the on-disk matrix MUST remain byte-identical to its
+// pre-run state (the atomic temp-file-plus-rename write leaves no
+// partial merge behind), and the failed merge MUST NOT report the
+// matrix under Result.Updated (a failed merge is not an update).
+// The fixture is two plain runs over one temp dir so the merge
+// write is the only write run 2 can attempt: run 1 materializes
+// the full scaffold with nothing locked down (the canonical
+// matrix included), the matrix is then overwritten with
+// matrixMissingTesting — the user-owned state the merge would
+// want to update — and the failure is injected with permission
+// bits, never a real disk-full: the matrix drops to 0o400 and
+// its .uf parent directory to 0o500, so the merge write fails
+// whether the future implementation writes the file in place
+// (0o400 blocks the write) or atomically via
+// temp-file-plus-rename (0o500 blocks creating the temp file in
+// the target directory). Root bypasses permission bits, so the
+// whole test skips when running as root.
+//
+// Written test-first (tasks.md Phase 3 execution order): the
+// error-naming leg is RED until the merge lands (T010-T014) —
+// today no merge code exists and the matrix is user-owned, so
+// run 2 skips it outright and returns a nil error rather than
+// attempting any write. The byte-identity and
+// no-spurious-report legs are green today by design and must
+// stay green — the T050 post-#1637 precedent, pinned rather than
+// accidental: today the matrix survives byte-identical because
+// run 2 never writes it; once T010-T014 land, it survives
+// byte-identical because a failed merge writes nothing (FR-018
+// atomicity). Either way the pinned contract — a failed merge
+// leaves the seed byte-identical and unreported — holds, so
+// those legs must keep passing unchanged through the merge
+// implementation.
+func TestFR018_FailedInitMergeLeavesMatrixByteIdentical(t *testing.T) {
+	// chmod-based failure injection is not enforced on Windows, and
+	// root ignores permission bits; on either platform the write this
+	// test must make fail would succeed, so the contract under test
+	// cannot be exercised.
+	if runtime.GOOS == "windows" {
+		t.Skip("permission-based failure injection is not reliable on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("permission-based failure injection does not work as root")
+	}
+
+	dir := t.TempDir()
+	ufDir := filepath.Join(dir, ".uf")
+	matrixPath := filepath.Join(ufDir, "review-matrix.yaml")
+
+	// Run 1: a plain Run over the fresh dir materializes the full
+	// scaffold — every asset in its deployed form, the canonical
+	// matrix included. A failure here is a broken precondition (the
+	// fixture, not the FR-018 contract under test), so it is fatal
+	// rather than an assertion.
+	var bufRunOne bytes.Buffer
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &bufRunOne,
+	}); err != nil {
+		t.Fatalf("run 1 plain init must materialize the full scaffold (broken precondition, not the FR-018 contract): %v", err)
+	}
+
+	// Overwrite the canonical matrix run 1 deployed with
+	// matrixMissingTesting, simulating the user-owned matrix state the
+	// merge would want to update (it omits divisor-testing from every
+	// mode, so a plain Run over it must attempt a merge write — the
+	// write this test makes fail).
+	if err := os.WriteFile(matrixPath, []byte(matrixMissingTesting), 0o644); err != nil {
+		t.Fatalf("overwrite the canonical matrix with the user-owned seed: %v", err)
+	}
+
+	// Safety net before anything is locked down: whatever exit path the
+	// test takes, the seeded permissions (0o755 dir, 0o644 file) come
+	// back so the byte comparison below and t.TempDir's cleanup always
+	// run against a normally-permitted tree.
+	defer func() {
+		_ = os.Chmod(ufDir, 0o755)
+		_ = os.Chmod(matrixPath, 0o644)
+	}()
+
+	// Make the merge write fail regardless of whether the future
+	// implementation writes the matrix in place or via
+	// temp-file-plus-rename: 0o400 on the file blocks an in-place
+	// write, 0o500 on the directory blocks creating (and renaming
+	// into place) a temp file inside it.
+	if err := os.Chmod(matrixPath, 0o400); err != nil {
+		t.Fatalf("chmod matrix file read-only: %v", err)
+	}
+	if err := os.Chmod(ufDir, 0o500); err != nil {
+		t.Fatalf("chmod .uf directory read-only: %v", err)
+	}
+
+	// Run 2 is the run under test: a plain (no --force) Run with the
+	// same Options shape runPlainInitAndReadMatrix uses. Invariant of
+	// the two-run shape: every other asset is content-equal to what
+	// run 1 wrote — tool-owned files are skipped when content
+	// matches, user-owned files are skipped outright — so the matrix
+	// merge write is the sole write this Run can attempt over the
+	// locked-down tree, and its failure is the operative error. The
+	// error is kept because Run's error return is itself the FR-018
+	// contract under test.
+	var buf bytes.Buffer
+	result, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+
+	// (a) The merge failure MUST surface as Run's error return, and
+	// the error MUST name the matrix file (FR-018); the cmd layer's
+	// error-to-exit-code mapping is the command tests' contract, not
+	// re-tested here. Errorf rather than Fatalf — the T017 precedent —
+	// so the pinned legs below still run and stay green-pinnable
+	// today.
+	if err == nil {
+		t.Errorf("Run() error = nil, want a failed merge write to return an error naming .uf/review-matrix.yaml (FR-018)")
+	} else if !strings.Contains(err.Error(), ".uf/review-matrix.yaml") {
+		t.Errorf("Run() error must name the matrix file .uf/review-matrix.yaml (FR-018), got: %v", err)
+	}
+
+	// (b) FR-018 atomicity: restore the seeded permissions first (so
+	// the read runs under normal bits), then require the on-disk
+	// matrix to be byte-identical to the seed — no partial write, no
+	// reformat, nothing but the untouched pre-run bytes.
+	if err := os.Chmod(ufDir, 0o755); err != nil {
+		t.Fatalf("restore .uf directory permissions: %v", err)
+	}
+	if err := os.Chmod(matrixPath, 0o644); err != nil {
+		t.Fatalf("restore matrix file permissions: %v", err)
+	}
+	got, err := os.ReadFile(matrixPath)
+	if err != nil {
+		t.Fatalf("read review matrix after the failed merge run: %v", err)
+	}
+	if !bytes.Equal(got, []byte(matrixMissingTesting)) {
+		t.Errorf("failed merge must leave the matrix byte-identical to its pre-run state, no partial write (FR-018):\ngot:\n%s\nwant (byte-identical seed):\n%s",
+			got, matrixMissingTesting)
+	}
+
+	// (c) A failed merge is not an update: the matrix MUST NOT appear
+	// under Result.Updated. Run returns its partial Result alongside
+	// the error (the walk-error precedent), and that Result is what
+	// the no-report pin inspects; a nil Result would leave the pin
+	// uninspectable, so it fails the test rather than vacuously
+	// passing.
+	if result == nil {
+		t.Errorf("Run() returned a nil Result with its error, want the partial Result preserved so the no-report contract (FR-018/FR-007) stays inspectable")
+	} else {
+		assertMatrixNotReportedUpdated(t, "failed merge run", result)
+	}
 }
 
 // TestRun_OverrideStubs_FreshRunCreatesExactContent pins the SC-FR-011
@@ -4824,6 +6918,304 @@ func TestRun_OverwriteOnDiff_SkipsIdentical(t *testing.T) {
 	}
 }
 
+// TestSCFR020_DivisorPersonaWalkDispositions pins the scaffold walk
+// contract for shipped Divisor personas (SC-FR-020): a deployed persona
+// whose content differs from the embedded asset is rewritten and listed
+// under "updated"; a byte-identical persona is listed under "skipped"
+// and left unchanged; a repo's own agent file with no matching embedded
+// asset is never visited by the walk, so it is never evaluated as
+// tool-owned and never created, overwritten, or deleted. The first run
+// also covers the remaining disposition: a tool-owned persona absent
+// from disk is listed under "created". Each disposition is pinned in
+// its own subtest so a single contract breach reports and fails in
+// isolation.
+func TestSCFR020_DivisorPersonaWalkDispositions(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// First run deploys the embedded assets, including the nine
+	// shipped personas.
+	first, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("first Run() error: %v", err)
+	}
+
+	const curatorRel = ".opencode/agents/divisor-curator.md"
+	const guardRel = ".opencode/agents/divisor-guard.md"
+	const customRel = ".opencode/agents/my-custom-agent.md"
+
+	curatorPath := filepath.Join(dir, ".opencode", "agents", "divisor-curator.md")
+	currentCurator, err := os.ReadFile(curatorPath)
+	if err != nil {
+		t.Fatalf("read deployed curator persona: %v", err)
+	}
+
+	// The guard persona stays untouched; it is byte-identical to the
+	// embedded asset (after marker insertion) and stands in for the
+	// current-persona scenario.
+	guardPath := filepath.Join(dir, ".opencode", "agents", "divisor-guard.md")
+	currentGuard, err := os.ReadFile(guardPath)
+	if err != nil {
+		t.Fatalf("read deployed guard persona: %v", err)
+	}
+
+	// Outdated persona: swap the detected-repo target for the
+	// hard-coded website target, mirroring the pre-cfd5b68c content
+	// the spec scenario names. Any differing content exercises the
+	// update path; this variant keeps the stale file realistic.
+	staleCurator := bytes.ReplaceAll(currentCurator,
+		[]byte("--repo <detected-repo>"),
+		[]byte("--repo unbound-force/website"))
+	if bytes.Equal(staleCurator, currentCurator) {
+		t.Fatal("stale curator variant is identical to the deployed content; the embedded asset no longer carries the detected-repo target")
+	}
+	if err := os.WriteFile(curatorPath, staleCurator, 0o644); err != nil {
+		t.Fatalf("write stale curator persona: %v", err)
+	}
+
+	// Non-shipped agent file with no matching embedded asset.
+	customContent := "# My custom agent\n\nArbitrary user-owned content.\n"
+	customPath := filepath.Join(dir, ".opencode", "agents", "my-custom-agent.md")
+	if err := os.WriteFile(customPath, []byte(customContent), 0o644); err != nil {
+		t.Fatalf("write custom agent: %v", err)
+	}
+
+	// Re-run without --force.
+	buf.Reset()
+	second, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0",
+		Stdout:    &buf,
+	})
+	if err != nil {
+		t.Fatalf("second Run() error: %v", err)
+	}
+
+	t.Run("absent persona is created", func(t *testing.T) {
+		foundCuratorCreate := false
+		for _, f := range first.Created {
+			if f == curatorRel {
+				foundCuratorCreate = true
+				break
+			}
+		}
+		if !foundCuratorCreate {
+			t.Errorf("expected %s in first-run Created list, got Created=%v", curatorRel, first.Created)
+		}
+	})
+
+	t.Run("outdated persona is updated", func(t *testing.T) {
+		// Overwritten and listed under "updated", never "skipped".
+		foundCuratorUpdate := false
+		for _, f := range second.Updated {
+			if f == curatorRel {
+				foundCuratorUpdate = true
+				break
+			}
+		}
+		if !foundCuratorUpdate {
+			t.Errorf("expected %s in Updated list, got Updated=%v", curatorRel, second.Updated)
+		}
+		for _, f := range second.Skipped {
+			if f == curatorRel {
+				t.Errorf("%s must not be listed as Skipped when its content differs from the embedded asset", curatorRel)
+				break
+			}
+		}
+
+		// The rewrite must produce exactly the bytes the walk computes
+		// from the embedded asset: content plus the version marker
+		// inserted after frontmatter.
+		embeddedCurator, err := assetContent("opencode/agents/divisor-curator.md")
+		if err != nil {
+			t.Fatalf("read embedded divisor-curator.md: %v", err)
+		}
+		wantCurator := insertMarkerAfterFrontmatter(embeddedCurator, versionMarker("1.0.0", ".md"))
+		restoredCurator, err := os.ReadFile(curatorPath)
+		if err != nil {
+			t.Fatalf("read rewritten curator persona: %v", err)
+		}
+		if !bytes.Equal(restoredCurator, wantCurator) {
+			t.Errorf("curator persona was not rewritten to the embedded content: got %d bytes, want %d bytes",
+				len(restoredCurator), len(wantCurator))
+		}
+	})
+
+	t.Run("current persona is skipped", func(t *testing.T) {
+		// Listed under "skipped", never "updated", and its bytes are
+		// unchanged.
+		foundGuardSkip := false
+		for _, f := range second.Skipped {
+			if f == guardRel {
+				foundGuardSkip = true
+				break
+			}
+		}
+		if !foundGuardSkip {
+			t.Errorf("expected %s in Skipped list, got Skipped=%v", guardRel, second.Skipped)
+		}
+		for _, f := range second.Updated {
+			if f == guardRel {
+				t.Errorf("%s must not be listed as Updated when its content is identical to the embedded asset", guardRel)
+				break
+			}
+		}
+		afterGuard, err := os.ReadFile(guardPath)
+		if err != nil {
+			t.Fatalf("read guard persona after re-run: %v", err)
+		}
+		if !bytes.Equal(afterGuard, currentGuard) {
+			t.Error("current persona content changed on an identical re-run")
+		}
+	})
+
+	t.Run("non-shipped agent is untouched", func(t *testing.T) {
+		// The walk visits only embedded asset paths, so the file must
+		// not appear in any disposition and must survive the run
+		// byte-for-byte.
+		dispositions := []struct {
+			name string
+			list []string
+		}{
+			{"Created", second.Created},
+			{"Skipped", second.Skipped},
+			{"Updated", second.Updated},
+			{"Overwritten", second.Overwritten},
+		}
+		for _, d := range dispositions {
+			for _, f := range d.list {
+				if f == customRel {
+					t.Errorf("non-shipped agent %s must never appear in the %s disposition", customRel, d.name)
+				}
+			}
+		}
+		afterCustom, err := os.ReadFile(customPath)
+		if err != nil {
+			t.Fatalf("read custom agent after re-run: %v", err)
+		}
+		if string(afterCustom) != customContent {
+			t.Errorf("custom agent content changed; got %q, want %q", string(afterCustom), customContent)
+		}
+	})
+}
+
+// TestSCFR020_DivisorOnlyRefreshesOutdatedPersona pins the SC-FR-020
+// outdated-persona refresh through the --divisor (DivisorOnly)
+// deployment mode. The mode filter (isDivisorAsset) runs upstream of
+// the shared isToolOwned disposition branch, so a --divisor re-run
+// against a stale persona must refresh it exactly like the full walk
+// does. The DivisorOnly subset tests pin only the Created disposition
+// against fresh directories; this test closes that gap so a
+// mode-specific regression in persona refresh cannot pass the suite.
+func TestSCFR020_DivisorOnlyRefreshesOutdatedPersona(t *testing.T) {
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	// First --divisor run deploys the nine shipped personas.
+	_, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir:   dir,
+		DivisorOnly: true,
+		Version:     "1.0.0",
+		Stdout:      &buf,
+	})
+	if err != nil {
+		t.Fatalf("first Run() error: %v", err)
+	}
+
+	const curatorRel = ".opencode/agents/divisor-curator.md"
+	const guardRel = ".opencode/agents/divisor-guard.md"
+
+	curatorPath := filepath.Join(dir, ".opencode", "agents", "divisor-curator.md")
+	currentCurator, err := os.ReadFile(curatorPath)
+	if err != nil {
+		t.Fatalf("read deployed curator persona: %v", err)
+	}
+
+	// Outdated persona: swap the detected-repo target for the
+	// hard-coded website target, mirroring the pre-cfd5b68c content
+	// the spec scenario names. Any differing content exercises the
+	// update path; this variant keeps the stale file realistic.
+	staleCurator := bytes.ReplaceAll(currentCurator,
+		[]byte("--repo <detected-repo>"),
+		[]byte("--repo unbound-force/website"))
+	if bytes.Equal(staleCurator, currentCurator) {
+		t.Fatal("stale curator variant is identical to the deployed content; the embedded asset no longer carries the detected-repo target")
+	}
+	if err := os.WriteFile(curatorPath, staleCurator, 0o644); err != nil {
+		t.Fatalf("write stale curator persona: %v", err)
+	}
+
+	// Re-run --divisor without --force.
+	buf.Reset()
+	second, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir:   dir,
+		DivisorOnly: true,
+		Version:     "1.0.0",
+		Stdout:      &buf,
+	})
+	if err != nil {
+		t.Fatalf("second Run() error: %v", err)
+	}
+
+	t.Run("outdated persona is updated", func(t *testing.T) {
+		// Overwritten and listed under "updated", never "skipped".
+		foundCuratorUpdate := false
+		for _, f := range second.Updated {
+			if f == curatorRel {
+				foundCuratorUpdate = true
+				break
+			}
+		}
+		if !foundCuratorUpdate {
+			t.Errorf("expected %s in Updated list, got Updated=%v", curatorRel, second.Updated)
+		}
+		for _, f := range second.Skipped {
+			if f == curatorRel {
+				t.Errorf("%s must not be listed as Skipped when its content differs from the embedded asset", curatorRel)
+				break
+			}
+		}
+
+		// The rewrite must produce exactly the bytes the walk computes
+		// from the embedded asset: content plus the version marker
+		// inserted after frontmatter.
+		embeddedCurator, err := assetContent("opencode/agents/divisor-curator.md")
+		if err != nil {
+			t.Fatalf("read embedded divisor-curator.md: %v", err)
+		}
+		wantCurator := insertMarkerAfterFrontmatter(embeddedCurator, versionMarker("1.0.0", ".md"))
+		restoredCurator, err := os.ReadFile(curatorPath)
+		if err != nil {
+			t.Fatalf("read rewritten curator persona: %v", err)
+		}
+		if !bytes.Equal(restoredCurator, wantCurator) {
+			t.Errorf("curator persona was not rewritten to the embedded content: got %d bytes, want %d bytes",
+				len(restoredCurator), len(wantCurator))
+		}
+	})
+
+	t.Run("current persona is skipped", func(t *testing.T) {
+		// A byte-identical persona must take the complementary
+		// Skipped disposition through the same entry point; without
+		// this, a mode regression that rewrote every persona would
+		// still pass.
+		foundGuardSkip := false
+		for _, f := range second.Skipped {
+			if f == guardRel {
+				foundGuardSkip = true
+				break
+			}
+		}
+		if !foundGuardSkip {
+			t.Errorf("expected %s in Skipped list, got Skipped=%v", guardRel, second.Skipped)
+		}
+	})
+}
+
 func TestIsToolOwned(t *testing.T) {
 	tests := []struct {
 		path     string
@@ -4854,11 +7246,14 @@ func TestIsToolOwned(t *testing.T) {
 		{ufWorkflowPluginAsset, true},
 		// Tool-owned: shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
+		{"opencode/lib/agent-executor-v2.ts", true},
+		{"opencode/lib/executor-watchdog.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
 		{"opencode/lib/feedback-replies.ts", true},
 		{"opencode/lib/gh-error.ts", true},
+		{"opencode/lib/gh-spawn.ts", true},
 		{"opencode/lib/review-dispatch-artifact.ts", true},
 		// Tool-owned: review-dispatch acquisition module
 		{"opencode/lib/review-dispatch-lesson-proposal.ts", true},
@@ -4909,12 +7304,17 @@ func TestIsToolOwned(t *testing.T) {
 		{"opencode/uf/packs/ci-custom.md", false},
 		// User-owned: convention packs (custom) — meta-prompt
 		{"opencode/uf/packs/meta-prompt-custom.md", false},
-		// User-owned: agents (including Divisor personas and Cobalt-Crush)
-		{"opencode/agents/divisor-guard.md", false},
-		{"opencode/agents/divisor-architect.md", false},
+		// Tool-owned: shipped Divisor personas (SC-FR-020) — the
+		// prefix match covers the nine shipped personas and any
+		// future persona under the same prefix
+		{"opencode/agents/divisor-guard.md", true},
+		{"opencode/agents/divisor-architect.md", true},
+		{"opencode/agents/divisor-curator.md", true},
+		// User-owned: non-persona agent files
 		{"opencode/agents/cobalt-crush-dev.md", false},
-		// User-owned: model-matrix classifier subagent (agent files are
-		// user-owned; deleting or editing it degrades gracefully)
+		// User-owned: model-matrix classifier subagent (non-persona
+		// agent files are user-owned; deleting or editing it degrades
+		// gracefully)
 		{"opencode/agents/model-matrix-classifier.md", false},
 		// User-owned: other
 		{"opencode/agents/constitution-check.md", false},
@@ -5544,6 +7944,7 @@ func TestIsDivisorAsset(t *testing.T) {
 		{"opencode/uf/packs/default.md", true},
 		{"opencode/uf/packs/go-custom.md", true},
 		{"opencode/uf/packs/severity.md", true},
+		{"opencode/uf/packs/action.md", true},
 		{"opencode/uf/packs/python.md", true},
 		{"opencode/uf/packs/python-custom.md", true},
 		// Meta-prompt packs deploy in DivisorOnly too: DivisorOnly
@@ -5563,11 +7964,14 @@ func TestIsDivisorAsset(t *testing.T) {
 		{"opencode/package-lock.json", false},
 		// Shared agent executor library
 		{"opencode/lib/agent-executor.ts", true},
+		{"opencode/lib/agent-executor-v2.ts", true},
+		{"opencode/lib/executor-watchdog.ts", true},
 		{"opencode/lib/branch-classification.ts", true},
 		{"opencode/lib/delegation-budget.ts", true},
 		{"opencode/lib/report-recovery.ts", true},
 		{"opencode/lib/feedback-replies.ts", true},
 		{"opencode/lib/gh-error.ts", true},
+		{"opencode/lib/gh-spawn.ts", true},
 		{"opencode/lib/review-dispatch-artifact.ts", true},
 		// Divisor acquisition implementation
 		{"opencode/lib/review-dispatch-lesson-proposal.ts", true},
@@ -5675,6 +8079,10 @@ func TestShouldDeployPack(t *testing.T) {
 		{"opencode/uf/packs/severity.md", "go", true},
 		{"opencode/uf/packs/severity.md", "typescript", true},
 		{"opencode/uf/packs/severity.md", "default", true},
+		// Action pack always deploys (language-agnostic,
+		// finding-action-verdict D1)
+		{"opencode/uf/packs/action.md", "go", true},
+		{"opencode/uf/packs/action.md", "default", true},
 		// CI packs always deploy (language-agnostic)
 		{"opencode/uf/packs/ci.md", "go", true},
 		{"opencode/uf/packs/ci-custom.md", "go", true},
@@ -6027,10 +8435,10 @@ func TestRun_DivisorSubset_DefaultFallback(t *testing.T) {
 	for _, f := range result.Created {
 		if strings.Contains(f, "uf/packs") {
 			base := filepath.Base(f)
-			if !strings.HasPrefix(base, "default") && base != "severity.md" &&
+			if !strings.HasPrefix(base, "default") && base != "severity.md" && base != "action.md" &&
 				!strings.HasPrefix(base, "content") && !strings.HasPrefix(base, "ci") &&
 				!strings.HasPrefix(base, "review-voice") && !strings.HasPrefix(base, "meta-prompt") {
-				t.Errorf("expected only default/severity/content/ci/review-voice/meta-prompt packs, got %s", f)
+				t.Errorf("expected only default/severity/action/content/ci/review-voice/meta-prompt packs, got %s", f)
 			}
 		}
 	}
@@ -6338,6 +8746,69 @@ func TestScaffoldOutput_NoOldPathReferences(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("walk error: %v", err)
+	}
+}
+
+// TestScaffoldOutput_NoWebsiteRuleReferences is a regression guard
+// for SC-FR-001 (remove-website-rule-from-constitution, fixes
+// #1618): the removed Cross-Repo Documentation bullet — the one
+// directing repos to file issues in the website repository —
+// MUST NOT reappear in the constitution template. The anchor is
+// pinned absent from the embedded starter template, the repo's
+// own runtime copy, and a fresh scaffold deployment, because no
+// other automated guard covers them: drift detection skips
+// specify/ assets (the embedded starter constitution is its own
+// source of truth), and the doctor advisory only Warns over
+// already-deployed, user-owned copies.
+func TestScaffoldOutput_NoWebsiteRuleReferences(t *testing.T) {
+	// Assembled by concatenation so this test file never carries
+	// the literal anchor (the doctor-side clarification-marker test
+	// uses the same technique to avoid self-tripping).
+	needle := "unbound-force" + "/website"
+
+	// Embedded template copy: the starter constitution is its own
+	// source of truth, so this pin is its only automated guard.
+	embedded, err := assetContent("specify/memory/constitution.md")
+	if err != nil {
+		t.Fatalf("read embedded constitution asset: %v", err)
+	}
+	if strings.Contains(string(embedded), needle) {
+		t.Errorf("embedded asset internal/scaffold/assets/specify/memory/constitution.md contains the removed website-rule anchor (SC-FR-001 violation)")
+	}
+
+	// Deployed copy: a fresh scaffold must not deploy the bullet
+	// (SC-FR-001 "Fresh scaffold has no website reference").
+	dir := t.TempDir()
+	var buf bytes.Buffer
+
+	if _, err := runScaffoldWithoutExternalTools(t, Options{
+		TargetDir: dir,
+		Version:   "1.0.0-test",
+		Stdout:    &buf,
+	}); err != nil {
+		t.Fatalf("Run() error: %v", err)
+	}
+	deployed, err := os.ReadFile(filepath.Join(dir, ".specify", "memory", "constitution.md"))
+	if err != nil {
+		t.Fatalf("read deployed constitution: %v", err)
+	}
+	if strings.Contains(string(deployed), needle) {
+		t.Errorf("deployed constitution contains the removed website-rule anchor (SC-FR-001 violation)")
+	}
+
+	// The repo's own runtime copy (SC-FR-001 "Both template copies
+	// omit the bullet"): checked last so a missing project root
+	// skips only this copy, never the two above.
+	root := findProjectRoot(t)
+	if root == "" {
+		t.Skip("project root not found; skipping repo-source scan")
+	}
+	source, err := os.ReadFile(filepath.Join(root, ".specify", "memory", "constitution.md"))
+	if err != nil {
+		t.Fatalf("read repo constitution: %v", err)
+	}
+	if strings.Contains(string(source), needle) {
+		t.Errorf("repo constitution .specify/memory/constitution.md contains the removed website-rule anchor (SC-FR-001 violation)")
 	}
 }
 
@@ -7165,12 +9636,71 @@ func stubScaffoldLookPath(found map[string]string) func(string) (string, error) 
 	}
 }
 
+// stubRuntimeProbeV1 pins the opencode runtime probe to a v1 result so
+// configureOpencodeJSON and initSubTools tests exercise the v1 emission
+// deterministically, independent of the host's opencode installation
+// (SC-FR-025: the version gate fails closed when the probe cannot
+// determine a supported major, so tests MUST inject a probe result).
+func stubRuntimeProbeV1(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+	return runtimeversion.Result{Major: runtimeversion.MajorV1}, nil
+}
+
+// hasSubToolResult reports whether results carries a tool result with
+// the given name and action.
+func hasSubToolResult(results []subToolResult, name, action string) bool {
+	for _, r := range results {
+		if r.name == name && r.action == action {
+			return true
+		}
+	}
+	return false
+}
+
+// assertStringSlicesEqual compares got and want element-wise, failing on
+// a size mismatch and reporting element mismatches individually.
+func assertStringSlicesEqual(t *testing.T, label string, got, want []string) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("%s = %v, want %v", label, got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("%s[%d] = %q, want %q", label, i, got[i], want[i])
+		}
+	}
+}
+
+// newConfigureTestOptions builds the Options every configureOpencodeJSON
+// test starts from: a target directory, the LookPath stub over found,
+// and the v1 runtime probe stub so the version gate passes
+// deterministically (SC-FR-025). Tests override individual fields as
+// needed (Force, DryRun, ReadFile, WriteFile).
+func newConfigureTestOptions(dir string, found map[string]string) *Options {
+	return &Options{
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(found),
+		RuntimeProbe: stubRuntimeProbeV1,
+	}
+}
+
 // scaffoldCmdRecorder records ExecCmd calls for scaffold tests.
 type scaffoldCmdRecorder struct {
 	mu      sync.Mutex
 	calls   []string
 	errors  map[string]error
 	outputs map[string]string
+}
+
+// hasCall reports whether the recorded call list contains want.
+func (r *scaffoldCmdRecorder) hasCall(want string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, call := range r.calls {
+		if call == want {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *scaffoldCmdRecorder) execCmd(name string, args ...string) ([]byte, error) {
@@ -7199,14 +9729,87 @@ func (r *scaffoldCmdRecorder) execCmd(name string, args ...string) ([]byte, erro
 	return []byte(""), nil
 }
 
+// execCmdInDir behaves like execCmd for commands given an explicit
+// directory. TestInitSubTools_RunsInTargetDir pins the directory.
+func (r *scaffoldCmdRecorder) execCmdInDir(_, name string, args ...string) ([]byte, error) {
+	return r.execCmd(name, args...)
+}
+
+// TestInitSubTools_RunsInTargetDir pins that every sub-tool command
+// runs in TargetDir, not the process working directory: sub-tools
+// write where they run, and uf init checks their sentinels under
+// TargetDir.
+func TestInitSubTools_RunsInTargetDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(t.TempDir())
+
+	tools := map[string]string{"dewey": "/usr/local/bin/dewey"}
+	for _, tool := range simpleTools {
+		tools[tool.name] = "/usr/local/bin/" + tool.name
+	}
+	var (
+		mu    sync.Mutex
+		ranIn = map[string]string{} // command -> directory it ran in
+	)
+	opts := &Options{
+		TargetDir: dir,
+		LookPath:  stubScaffoldLookPath(tools),
+		ExecCmd: func(name string, args ...string) ([]byte, error) {
+			t.Errorf("sub-tool command ran in the working directory: %s %v", name, args)
+			return nil, nil
+		},
+		ExecCmdInDir: func(d, name string, args ...string) ([]byte, error) {
+			key := strings.TrimSpace(name + " " + strings.Join(args, " "))
+			mu.Lock()
+			ranIn[key] = d
+			mu.Unlock()
+			// Like the real dewey, write the default sources config
+			// where it runs: the sources step reads it from TargetDir.
+			if key == "dewey init" {
+				deweyDir := filepath.Join(d, ".uf", "dewey")
+				if err := os.MkdirAll(deweyDir, 0o755); err != nil {
+					return nil, err
+				}
+				return nil, os.WriteFile(filepath.Join(deweyDir, "sources.yaml"),
+					[]byte("sources:\n  - id: disk-local\n"), 0o644)
+			}
+			if key == "git remote get-url origin" {
+				return []byte("git@github.com:unbound-force/repo.git\n"), nil
+			}
+			return nil, nil
+		},
+	}
+
+	initSubTools(opts)
+
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{"dewey init", "dewey index --no-embeddings", "git remote get-url origin"}
+	for _, tool := range simpleTools {
+		want = append(want, strings.Join(append([]string{tool.name, "init"}, tool.args...), " "))
+	}
+	for _, cmd := range want {
+		got, ok := ranIn[cmd]
+		if !ok {
+			t.Errorf("expected %q to run, ran: %v", cmd, ranIn)
+			continue
+		}
+		if got != dir {
+			t.Errorf("%q ran in %q, want TargetDir %q", cmd, got, dir)
+		}
+	}
+}
+
 func TestInitSubTools_DeweyAvailable(t *testing.T) {
 	dir := t.TempDir()
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7251,9 +9854,10 @@ func TestInitSubTools_DeweyNotAvailable(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No dewey
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No dewey
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7286,9 +9890,11 @@ func TestInitSubTools_DeweyAlreadyInitialized(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7323,9 +9929,11 @@ func TestInitSubTools_DeweyInitFails(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7359,10 +9967,11 @@ func TestInitSubTools_DivisorOnly(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir:   dir,
-		DivisorOnly: true,
-		LookPath:    stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:     rec.execCmd,
+		TargetDir:    dir,
+		DivisorOnly:  true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7478,9 +10087,10 @@ func TestInitSubTools_DoesNotCreateConfigFile(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No dewey
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No dewey
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -7532,7 +10142,7 @@ func TestGenerateDeweySources_SiblingsDetected(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			key := name
 			if len(args) > 0 {
 				key = name + " " + strings.Join(args, " ")
@@ -7628,7 +10238,7 @@ func TestGenerateDeweySources_NoSiblings(t *testing.T) {
 	// No ExecCmd stub needed — extractGitHubOrg will fail gracefully.
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("no remote")
 		},
 	}
@@ -7698,7 +10308,7 @@ func TestGenerateDeweySources_AlreadyCustomized(t *testing.T) {
 
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("should not be called")
 		},
 	}
@@ -7756,7 +10366,7 @@ func TestGenerateDeweySources_ForceOverwritesCustom(t *testing.T) {
 
 	opts := &Options{
 		TargetDir: currentDir,
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			if name == "git" {
 				return []byte("git@github.com:unbound-force/my-project.git\n"), nil
 			}
@@ -7798,7 +10408,7 @@ func TestGenerateDeweySources_ForceOverwritesCustom(t *testing.T) {
 
 func TestExtractGitHubOrg_SSH(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("git@github.com:unbound-force/repo.git\n"), nil
 		},
 	}
@@ -7811,7 +10421,7 @@ func TestExtractGitHubOrg_SSH(t *testing.T) {
 
 func TestExtractGitHubOrg_HTTPS(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("https://github.com/unbound-force/repo.git\n"), nil
 		},
 	}
@@ -7824,7 +10434,7 @@ func TestExtractGitHubOrg_HTTPS(t *testing.T) {
 
 func TestExtractGitHubOrg_NonGitHub(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return []byte("https://gitlab.com/myorg/repo.git\n"), nil
 		},
 	}
@@ -7837,7 +10447,7 @@ func TestExtractGitHubOrg_NonGitHub(t *testing.T) {
 
 func TestExtractGitHubOrg_NoRemote(t *testing.T) {
 	opts := &Options{
-		ExecCmd: func(name string, args ...string) ([]byte, error) {
+		ExecCmdInDir: func(_, name string, args ...string) ([]byte, error) {
 			return nil, fmt.Errorf("fatal: No such remote 'origin'")
 		},
 	}
@@ -7917,11 +10527,9 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-		ExecCmd:   rec.execCmd,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
@@ -7947,48 +10555,47 @@ func TestInitSubTools_PreservesExistingConfig(t *testing.T) {
 // parseOpencodeJSON is a test helper that parses opencode.json from a dir.
 func parseOpencodeJSON(t *testing.T, dir string) map[string]json.RawMessage {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(dir, "opencode.json"))
-	if err != nil {
-		t.Fatalf("read opencode.json: %v", err)
-	}
 	var m map[string]json.RawMessage
-	if err := json.Unmarshal(data, &m); err != nil {
+	if err := json.Unmarshal([]byte(readTree(t, dir, "opencode.json")), &m); err != nil {
 		t.Fatalf("parse opencode.json: %v", err)
 	}
 	return m
 }
 
+// ocMapKey returns the raw value stored at key, failing the test when
+// the key is absent.
+func ocMapKey(t *testing.T, rawMap map[string]json.RawMessage, key string) json.RawMessage {
+	t.Helper()
+	raw, ok := rawMap[key]
+	if !ok {
+		t.Fatalf("%s key not found", key)
+	}
+	return raw
+}
+
+// serverEntryMap extracts the named server entry object from a raw
+// container map. The container is opencode.json itself for the v1
+// "mcp" container, or the "mcp" container for a v2 "servers" entry.
+func serverEntryMap(t *testing.T, container map[string]json.RawMessage, containerLabel, name string) map[string]json.RawMessage {
+	t.Helper()
+	var server map[string]json.RawMessage
+	if err := json.Unmarshal(ocMapKey(t, container, name), &server); err != nil {
+		t.Fatalf("parse %s.%s: %v", containerLabel, name, err)
+	}
+	return server
+}
+
 // getMCPDewey extracts the mcp.dewey entry from a parsed opencode.json.
 func getMCPDewey(t *testing.T, ocMap map[string]json.RawMessage) map[string]json.RawMessage {
 	t.Helper()
-	mcpRaw, ok := ocMap["mcp"]
-	if !ok {
-		t.Fatal("mcp key not found")
-	}
-	var mcpMap map[string]json.RawMessage
-	if err := json.Unmarshal(mcpRaw, &mcpMap); err != nil {
-		t.Fatalf("parse mcp: %v", err)
-	}
-	deweyRaw, ok := mcpMap["dewey"]
-	if !ok {
-		t.Fatal("mcp.dewey not found")
-	}
-	var dewey map[string]json.RawMessage
-	if err := json.Unmarshal(deweyRaw, &dewey); err != nil {
-		t.Fatalf("parse mcp.dewey: %v", err)
-	}
-	return dewey
+	return serverEntryMap(t, serverEntryMap(t, ocMap, "opencode.json", "mcp"), "mcp", "dewey")
 }
 
 // getPlugins extracts the plugin array from a parsed opencode.json.
 func getPlugins(t *testing.T, ocMap map[string]json.RawMessage) []string {
 	t.Helper()
-	pluginRaw, ok := ocMap["plugin"]
-	if !ok {
-		t.Fatal("plugin key not found")
-	}
 	var plugins []string
-	if err := json.Unmarshal(pluginRaw, &plugins); err != nil {
+	if err := json.Unmarshal(ocMapKey(t, ocMap, "plugin"), &plugins); err != nil {
 		t.Fatalf("parse plugin: %v", err)
 	}
 	return plugins
@@ -7999,32 +10606,13 @@ func getPlugins(t *testing.T, ocMap map[string]json.RawMessage) []string {
 // getMCPReplicator extracts the mcp.replicator entry from a parsed opencode.json.
 func getMCPReplicator(t *testing.T, ocMap map[string]json.RawMessage) map[string]json.RawMessage {
 	t.Helper()
-	mcpRaw, ok := ocMap["mcp"]
-	if !ok {
-		t.Fatal("mcp key not found")
-	}
-	var mcpMap map[string]json.RawMessage
-	if err := json.Unmarshal(mcpRaw, &mcpMap); err != nil {
-		t.Fatalf("parse mcp: %v", err)
-	}
-	repRaw, ok := mcpMap["replicator"]
-	if !ok {
-		t.Fatal("mcp.replicator not found")
-	}
-	var rep map[string]json.RawMessage
-	if err := json.Unmarshal(repRaw, &rep); err != nil {
-		t.Fatalf("parse mcp.replicator: %v", err)
-	}
-	return rep
+	return serverEntryMap(t, serverEntryMap(t, ocMap, "opencode.json", "mcp"), "mcp", "replicator")
 }
 
 func TestConfigureOpencodeJSON_Create(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if len(results) != 1 {
@@ -8077,10 +10665,7 @@ func TestConfigureOpencodeJSON_Create(t *testing.T) {
 func TestConfigureOpencodeJSON_DeweyOnly(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -8103,10 +10688,7 @@ func TestConfigureOpencodeJSON_DeweyOnly(t *testing.T) {
 func TestConfigureOpencodeJSON_ReplicatorOnly(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -8128,10 +10710,7 @@ func TestConfigureOpencodeJSON_Neither(t *testing.T) {
 	dir := t.TempDir()
 	// No dewey, no replicator.
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "skipped" {
@@ -8173,10 +10752,7 @@ func TestConfigureOpencodeJSON_Idempotent(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "already configured" {
@@ -8212,10 +10788,7 @@ func TestConfigureOpencodeJSON_LegacyPluginMigration(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -8249,10 +10822,7 @@ func TestConfigureOpencodeJSON_LegacyPluginMigration_OtherPlugins(t *testing.T) 
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -8275,20 +10845,9 @@ func TestConfigureOpencodeJSON_RegistersReviewPlugins(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create the managed review plugin sources.
-	for _, assetPath := range []string{invokeAgentPluginAsset, reviewDispatchPluginAsset, ufWorkflowPluginAsset, ufFinalePluginAsset} {
-		targetPath := filepath.Join(dir, mapAssetPath(assetPath))
-		if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-			t.Fatalf("mkdir plugin dir: %v", err)
-		}
-		if err := os.WriteFile(targetPath, []byte("// plugin source\n"), 0o644); err != nil {
-			t.Fatalf("write plugin source: %v", err)
-		}
-	}
+	writeManagedPluginSources(t, dir)
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -8296,30 +10855,13 @@ func TestConfigureOpencodeJSON_RegistersReviewPlugins(t *testing.T) {
 	}
 
 	ocMap := parseOpencodeJSON(t, dir)
-	gotPlugins := getPlugins(t, ocMap)
-	wantPlugins := []string{
-		"./" + mapAssetPath(invokeAgentPluginAsset),
-		"./" + mapAssetPath(reviewDispatchPluginAsset),
-		"./" + mapAssetPath(ufWorkflowPluginAsset),
-		"./" + mapAssetPath(ufFinalePluginAsset),
-	}
-	if len(gotPlugins) != len(wantPlugins) {
-		t.Fatalf("plugin = %v, want %v", gotPlugins, wantPlugins)
-	}
-	for i := range wantPlugins {
-		if gotPlugins[i] != wantPlugins[i] {
-			t.Errorf("plugin[%d] = %q, want %q", i, gotPlugins[i], wantPlugins[i])
-		}
-	}
+	assertStringSlicesEqual(t, "plugin", getPlugins(t, ocMap), managedPluginEntries(runtimeversion.MajorV1))
 }
 
 func TestConfigureOpencodeJSON_ReplicatorNotInstalled(t *testing.T) {
 	dir := t.TempDir()
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "created" {
@@ -8362,10 +10904,7 @@ func TestConfigureOpencodeJSON_AddMissing(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -8400,10 +10939,7 @@ func TestConfigureOpencodeJSON_PreserveCustom(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "configured" {
@@ -8442,10 +10978,7 @@ func TestConfigureOpencodeJSON_LegacyMcpServers(t *testing.T) {
 		t.Fatalf("write opencode.json: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "already configured" {
@@ -8465,10 +10998,7 @@ func TestConfigureOpencodeJSON_Malformed(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "error" {
@@ -8489,8 +11019,9 @@ func TestConfigureOpencodeJSON_ReadPermissionDenied(t *testing.T) {
 	dir := t.TempDir()
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		ReadFile: func(path string) ([]byte, error) {
 			return nil, fmt.Errorf("permission denied")
 		},
@@ -8509,8 +11040,9 @@ func TestConfigureOpencodeJSON_WriteFail(t *testing.T) {
 	dir := t.TempDir()
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
 		WriteFile: func(path string, data []byte, perm os.FileMode) error {
 			return fmt.Errorf("disk full")
 		},
@@ -8525,27 +11057,41 @@ func TestConfigureOpencodeJSON_WriteFail(t *testing.T) {
 	}
 }
 
+// TestConfigureOpencodeJSON_ByteIdentical asserts a second run reports
+// "already configured" and leaves the emitted file byte-identical
+// (FR-016), across both supported runtime majors' emission shapes.
 func TestConfigureOpencodeJSON_ByteIdentical(t *testing.T) {
-	dir := t.TempDir()
-
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
+	cases := []struct {
+		name  string
+		build func(dir string) *Options
+	}{
+		{
+			name: "v1",
+			build: func(dir string) *Options {
+				return newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+			},
+		},
+		{name: "v2", build: newV2TestOptions},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := c.build(dir)
 
-	// First run — creates the file.
-	configureOpencodeJSON(opts)
-	data1, _ := os.ReadFile(filepath.Join(dir, "opencode.json"))
+			// First run — creates the file.
+			configureOpencodeJSON(opts)
+			data1 := readTree(t, dir, "opencode.json")
 
-	// Second run — should be "already configured" and file unchanged.
-	results := configureOpencodeJSON(opts)
-	if results[0].action != "already configured" {
-		t.Errorf("expected 'already configured' on second run, got %q", results[0].action)
-	}
+			// Second run — should be "already configured" and file unchanged.
+			results := configureOpencodeJSON(opts)
+			if results[0].action != "already configured" {
+				t.Errorf("expected 'already configured' on second run, got %q", results[0].action)
+			}
 
-	data2, _ := os.ReadFile(filepath.Join(dir, "opencode.json"))
-	if !bytes.Equal(data1, data2) {
-		t.Error("output should be byte-identical on re-run (FR-016)")
+			if data2 := readTree(t, dir, "opencode.json"); data1 != data2 {
+				t.Error("output should be byte-identical on re-run (FR-016)")
+			}
+		})
 	}
 }
 
@@ -8575,11 +11121,8 @@ func TestConfigureOpencodeJSON_Force(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+	opts.Force = true
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "overwritten" {
@@ -8627,11 +11170,8 @@ func TestConfigureOpencodeJSON_ForceCorrect(t *testing.T) {
 		t.Fatalf("write: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
+	opts.Force = true
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "overwritten" {
@@ -8672,10 +11212,7 @@ func TestConfigureOpencodeJSON_SkipDewey(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action == "skipped" {
@@ -8712,10 +11249,7 @@ func TestConfigureOpencodeJSON_SkipReplicator(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action == "skipped" {
@@ -8752,10 +11286,7 @@ func TestConfigureOpencodeJSON_SkipBoth(t *testing.T) {
 		t.Fatalf("write config: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"})
 
 	results := configureOpencodeJSON(opts)
 	if results[0].action != "skipped" {
@@ -9037,10 +11568,11 @@ func TestInitSubTools_DeweyForceReindex(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9094,10 +11626,11 @@ func TestInitSubTools_DeweyExistsNoForce(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     false,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        false,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9133,9 +11666,11 @@ func TestInitSubTools_DeweySkippedByConfig(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9180,10 +11715,11 @@ func TestInitSubTools_DeweySkippedByConfig_ForceIgnored(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9217,9 +11753,10 @@ func TestInitSubTools_ReplicatorSkippedByConfig(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9261,7 +11798,8 @@ func TestInitSubTools_AllToolsSkippedByConfig(t *testing.T) {
 			"openspec":   "/usr/local/bin/openspec",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9300,7 +11838,8 @@ func TestInitSubTools_ConcurrentAllResults(t *testing.T) {
 			"openspec":   "/usr/local/bin/openspec",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9368,7 +11907,8 @@ func TestInitSubTools_ConcurrentMissingToolSkipped(t *testing.T) {
 			"dewey": "/usr/local/bin/dewey",
 			"gaze":  "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9412,7 +11952,8 @@ func TestInitSubTools_ConcurrentOneFailureNoBlock(t *testing.T) {
 			"replicator": "/usr/local/bin/replicator",
 			"gaze":       "/usr/local/bin/gaze",
 		}),
-		ExecCmd: rec.execCmd,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9477,7 +12018,9 @@ func TestInitSubTools_ConcurrentOpencodeJSONAfterAll(t *testing.T) {
 			"dewey":      "/usr/local/bin/dewey",
 			"replicator": "/usr/local/bin/replicator",
 		}),
-		ExecCmd: rec.execCmd,
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9539,9 +12082,11 @@ func TestInitSubTools_OpencodeJSON(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey", "replicator": "/usr/local/bin/replicator"}),
+		RuntimeProbe: stubRuntimeProbeV1,
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9580,9 +12125,10 @@ func TestInitSubTools_ReplicatorInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9620,9 +12166,10 @@ func TestInitSubTools_ReplicatorInitSkipsExisting(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9655,9 +12202,10 @@ func TestInitSubTools_ReplicatorInitFails(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9693,9 +12241,10 @@ func TestInitSubTools_SpecifyInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9731,9 +12280,10 @@ func TestInitSubTools_SpecifySkipped(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9760,9 +12310,10 @@ func TestInitSubTools_SpecifyNotInstalled(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{}), // No specify
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{}), // No specify
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9783,9 +12334,10 @@ func TestInitSubTools_SpecifyFailed(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9856,9 +12408,10 @@ func TestInitSubTools_OpenSpecInit(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9884,6 +12437,114 @@ func TestInitSubTools_OpenSpecInit(t *testing.T) {
 	}
 }
 
+// A repo can commit its OpenSpec commands and ignore openspec/, so a
+// fresh clone has the commands and no config.yaml. A plain init would
+// put stock files over the customized ones.
+func TestInitSubTools_OpenSpecKeepsInstalledFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		want string
+	}{
+		{"command", ".opencode/commands/opsx-apply.md", "openspec init --tools none"},
+		{"skill", ".opencode/skills/openspec-propose/SKILL.md", "openspec init --tools none"},
+		{"other command", ".opencode/commands/speckit.plan.md", "openspec init --tools opencode"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Glob characters in the path must stay literal.
+			dir := filepath.Join(t.TempDir(), "repo[1]")
+			path := filepath.Join(dir, filepath.FromSlash(tc.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte("customized"), 0o644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			rec := &scaffoldCmdRecorder{errors: map[string]error{}}
+			results := initSubTools(&Options{
+				TargetDir:    dir,
+				LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+				ExecCmd:      rec.execCmd,
+				ExecCmdInDir: rec.execCmdInDir,
+			})
+
+			var inits []string
+			for _, call := range rec.calls {
+				if strings.HasPrefix(call, "openspec init") {
+					inits = append(inits, call)
+				}
+			}
+			if len(inits) != 1 || inits[0] != tc.want {
+				t.Errorf("openspec init calls = %q, want only %q", inits, tc.want)
+			}
+			action := ""
+			for _, r := range results {
+				if r.name == "openspec/" {
+					action = r.action
+				}
+			}
+			if action != "initialized" {
+				t.Errorf("openspec/ action = %q, want %q", action, "initialized")
+			}
+		})
+	}
+}
+
+// The speckit analog of the test above: a repo can commit its
+// speckit commands and ignore .specify/scripts, so a fresh clone
+// has the commands and no scripts directory. A plain init would
+// put stock files over the customized ones.
+func TestInitSubTools_SpecifyKeepsInstalledFiles(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		file string
+		want string
+	}{
+		{"speckit command", ".opencode/commands/speckit.plan.md",
+			"specify init --here --integration none --offline --force"},
+		{"other command", ".opencode/commands/opsx-apply.md",
+			"specify init --here --integration opencode --offline --force"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Glob characters in the path must stay literal.
+			dir := filepath.Join(t.TempDir(), "repo[1]")
+			path := filepath.Join(dir, filepath.FromSlash(tc.file))
+			if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+				t.Fatalf("mkdir: %v", err)
+			}
+			if err := os.WriteFile(path, []byte("customized"), 0o644); err != nil {
+				t.Fatalf("write: %v", err)
+			}
+			rec := &scaffoldCmdRecorder{errors: map[string]error{}}
+			results := initSubTools(&Options{
+				TargetDir:    dir,
+				LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+				ExecCmd:      rec.execCmd,
+				ExecCmdInDir: rec.execCmdInDir,
+			})
+
+			var inits []string
+			for _, call := range rec.calls {
+				if strings.HasPrefix(call, "specify init") {
+					inits = append(inits, call)
+				}
+			}
+			if len(inits) != 1 || inits[0] != tc.want {
+				t.Errorf("specify init calls = %q, want only %q", inits, tc.want)
+			}
+			action := ""
+			for _, r := range results {
+				if r.name == ".specify/" {
+					action = r.action
+				}
+			}
+			if action != "initialized" {
+				t.Errorf(".specify/ action = %q, want %q", action, "initialized")
+			}
+		})
+	}
+}
+
 func TestInitSubTools_OpenSpecSkipped(t *testing.T) {
 	dir := t.TempDir()
 	// Create openspec/config.yaml — should skip openspec init with
@@ -9897,9 +12558,10 @@ func TestInitSubTools_OpenSpecSkipped(t *testing.T) {
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9931,9 +12593,10 @@ func TestInitSubTools_OpenSpecFailed(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"openspec": "/usr/local/bin/openspec"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -9959,31 +12622,16 @@ func TestInitSubTools_GazeInit(t *testing.T) {
 	}
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
-	foundGaze := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "initialized" {
-			foundGaze = true
-		}
-	}
-	if !foundGaze {
+	if !hasSubToolResult(results, "gaze", "initialized") {
 		t.Errorf("expected gaze initialized, got %v", results)
 	}
-
-	found := false
-	for _, call := range rec.calls {
-		if call == "gaze init" {
-			found = true
-		}
-	}
-	if !found {
+	if !rec.hasCall("gaze init") {
 		t.Errorf("expected 'gaze init' call, got: %v", rec.calls)
 	}
 }
@@ -10001,29 +12649,19 @@ func TestInitSubTools_GazeSkipped(t *testing.T) {
 	}
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
 	// Should have a visible gaze "already configured" result.
-	foundSkipped := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "already configured" {
-			foundSkipped = true
-		}
-	}
-	if !foundSkipped {
+	if !hasSubToolResult(results, "gaze", "already configured") {
 		t.Errorf("expected gaze already configured, got %v", results)
 	}
 
-	for _, call := range rec.calls {
-		if call == "gaze init" {
-			t.Error("gaze init should NOT be called when gaze-reporter.md exists")
-		}
+	if rec.hasCall("gaze init") {
+		t.Error("gaze init should NOT be called when gaze-reporter.md exists")
 	}
 }
 
@@ -10039,21 +12677,13 @@ func TestInitSubTools_GazeFailed(t *testing.T) {
 		},
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
-	foundFailed := false
-	for _, r := range results {
-		if r.name == "gaze" && r.action == "failed" {
-			foundFailed = true
-		}
-	}
-	if !foundFailed {
+	if !hasSubToolResult(results, "gaze", "failed") {
 		t.Errorf("expected gaze failed, got %v", results)
 	}
 }
@@ -11680,6 +14310,7 @@ func TestCollectDeployedPacks_Go(t *testing.T) {
 		"default.md":             true,
 		"default-custom.md":      true,
 		"severity.md":            true,
+		"action.md":              true,
 		"content.md":             true,
 		"content-custom.md":      true,
 		"ci.md":                  true,
@@ -11722,7 +14353,8 @@ func TestCollectDeployedPacks_Default(t *testing.T) {
 
 	for _, p := range packs {
 		if p == "default.md" || p == "default-custom.md" ||
-			p == "severity.md" || p == "content.md" ||
+			p == "severity.md" || p == "action.md" ||
+			p == "content.md" ||
 			p == "content-custom.md" || p == "ci.md" ||
 			p == "ci-custom.md" || p == "review-voice.md" ||
 			p == "review-voice-custom.md" || p == "meta-prompt.md" ||
@@ -11731,8 +14363,8 @@ func TestCollectDeployedPacks_Default(t *testing.T) {
 		}
 		t.Errorf("unexpected pack %q for default lang", p)
 	}
-	if len(packs) != 11 {
-		t.Errorf("expected 11 packs for default lang, got %d", len(packs))
+	if len(packs) != 12 {
+		t.Errorf("expected 12 packs for default lang, got %d", len(packs))
 	}
 }
 
@@ -12443,6 +15075,7 @@ func TestMoveFile_FallbackOnRenameError(t *testing.T) {
 	// creates dirs on the same filesystem. Instead, we test that
 	// moveFile works end-to-end and verify the result.
 	opts := &Options{
+		TargetDir: dstDir,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
 	}
@@ -12499,6 +15132,7 @@ func TestMoveFile_FallbackPath(t *testing.T) {
 	}
 
 	opts := &Options{
+		TargetDir: dstDir,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
 	}
@@ -12656,10 +15290,11 @@ func TestInitSubTools_DeweyInitFails_ShowsError(t *testing.T) {
 
 		var buf bytes.Buffer
 		opts := &Options{
-			TargetDir: dir,
-			LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-			ExecCmd:   rec.execCmd,
-			Stdout:    &buf,
+			TargetDir:    dir,
+			LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+			ExecCmd:      rec.execCmd,
+			ExecCmdInDir: rec.execCmdInDir,
+			Stdout:       &buf,
 		}
 
 		results := initSubTools(opts)
@@ -12718,10 +15353,11 @@ func TestInitSubTools_DeweyInitFails_ShowsError(t *testing.T) {
 
 		var buf bytes.Buffer
 		opts := &Options{
-			TargetDir: dir,
-			LookPath:  stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
-			ExecCmd:   rec.execCmd,
-			Stdout:    &buf,
+			TargetDir:    dir,
+			LookPath:     stubScaffoldLookPath(map[string]string{"dewey": "/usr/local/bin/dewey"}),
+			ExecCmd:      rec.execCmd,
+			ExecCmdInDir: rec.execCmdInDir,
+			Stdout:       &buf,
 		}
 
 		results := initSubTools(opts)
@@ -12788,9 +15424,10 @@ func TestInitSubTools_SimpleToolFails_ShowsError(t *testing.T) {
 	}
 
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	results := initSubTools(opts)
@@ -12846,11 +15483,9 @@ func TestInitSubTools_ExitCodeOnly(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	opts := &Options{
-		TargetDir: dir,
-		LookPath:  stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
-		ExecCmd:   rec.execCmd,
-	}
+	opts := newConfigureTestOptions(dir, map[string]string{"gaze": "/usr/local/bin/gaze"})
+	opts.ExecCmd = rec.execCmd
+	opts.ExecCmdInDir = rec.execCmdInDir
 
 	results := initSubTools(opts)
 
@@ -12952,10 +15587,11 @@ func TestGuardrailTemplates_CommandSpecificContent(t *testing.T) {
 		{
 			label: "Constitution guardrails block",
 			mustContain: []string{
-				".specify/memory/",
-				".specify/templates/",
+				"ONLY file this command may write",
+				".specify/memory/constitution.md",
 			},
 			mustNotContain: []string{
+				".specify/templates/", // Speckit's own text forbids it
 				"NEVER modify source code",
 				"FEATURE_DIR",
 				"FEATURE_SPEC",
@@ -12982,8 +15618,21 @@ func TestGuardrailTemplates_CommandSpecificContent(t *testing.T) {
 				"NEVER modify source code",
 				"FEATURE_DIR",
 				"defeats the purpose",
+				"`.specify/feature.json` (`/speckit.specify` only",
 			},
 			mustNotContain: nil, // spec-phase guardrails are the baseline
+		},
+		{
+			label: "Analysis guardrails block",
+			mustContain: []string{
+				"This command is read-only",
+				"dewey_semantic_search",
+			},
+			mustNotContain: []string{
+				"may write", // Speckit's own text says read-only
+				"FEATURE_DIR",
+				"FEATURE_SPEC",
+			},
 		},
 	}
 
@@ -13553,10 +16202,11 @@ func TestInitSimpleTool_SentinelExistsForceTrue(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -13592,10 +16242,11 @@ func TestInitSimpleTool_SentinelExistsNoForce(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     false,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        false,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -13634,10 +16285,11 @@ func TestInitSimpleTool_ForcePassesForceFlag(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -13677,10 +16329,11 @@ func TestInitSimpleTool_NoForceFlagDeclared(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"replicator": "/usr/local/bin/replicator"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{
@@ -13718,93 +16371,86 @@ func TestInitSimpleTool_NoForceFlagDeclared(t *testing.T) {
 	}
 }
 
-func TestInitSubTools_SpecifyForcePassthrough(t *testing.T) {
+// Re-running specify or openspec in place would replace customized
+// files with stock ones, so --force leaves that to
+// RefreshCustomizations.
+func TestInitSubTools_ForceKeepsCustomizedFrameworks(t *testing.T) {
 	dir := t.TempDir()
-	// Create .specify/scripts sentinel — force should re-init.
 	if err := os.MkdirAll(filepath.Join(dir, ".specify", "scripts"), 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
+	if err := os.MkdirAll(filepath.Join(dir, "openspec"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "openspec", "config.yaml"), []byte("existing"), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
-	opts := &Options{
+	results := initSubTools(&Options{
 		TargetDir: dir,
 		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
-	}
+		LookPath: stubScaffoldLookPath(map[string]string{
+			"specify":  "/usr/local/bin/specify",
+			"openspec": "/usr/local/bin/openspec",
+		}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
+	})
 
-	results := initSubTools(opts)
-
-	// Verify .specify/ result with "re-initialized" action.
-	foundReInit := false
+	actions := map[string]string{}
 	for _, r := range results {
-		if r.name == ".specify/" && r.action == "re-initialized" {
-			foundReInit = true
+		actions[r.name] = r.action
+	}
+	for _, name := range []string{".specify/", "openspec/"} {
+		if actions[name] != "already configured" {
+			t.Errorf("%s action = %q, want %q", name, actions[name], "already configured")
 		}
 	}
-	if !foundReInit {
-		t.Errorf("expected .specify/ re-initialized result, got %v", results)
-	}
-
-	// Verify the recorded command includes --force.
-	expected := "specify init --here --integration opencode --offline --force"
-	found := false
 	for _, call := range rec.calls {
-		if call == expected {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected call %q, got: %v", expected, rec.calls)
-	}
-
-	// FR-014: --force is supplied by the base args (specify's
-	// forceFlag is empty), so the recorded args must contain exactly
-	// one --force — a repopulated forceFlag would duplicate it.
-	for _, call := range rec.calls {
-		if strings.HasPrefix(call, "specify init") {
-			if n := strings.Count(call, "--force"); n != 1 {
-				t.Errorf("expected exactly one --force in specify invocation, got %d: %s", n, call)
-			}
+		if strings.HasPrefix(call, "specify init") || strings.HasPrefix(call, "openspec init") {
+			t.Errorf("unexpected call in the repo: %s", call)
 		}
 	}
 }
 
 func TestInitSimpleTool_ForceReinitFails(t *testing.T) {
 	dir := t.TempDir()
-	sentinel := filepath.Join(dir, ".specify", "scripts")
-	if err := os.MkdirAll(sentinel, 0o755); err != nil {
-		t.Fatalf("mkdir sentinel: %v", err)
+	if err := os.MkdirAll(filepath.Join(dir, ".opencode", "agents"), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".opencode", "agents", "gaze-reporter.md"), []byte("x"), 0o644); err != nil {
+		t.Fatalf("write sentinel: %v", err)
 	}
 
 	rec := &scaffoldCmdRecorder{
 		errors: map[string]error{
-			"specify init --here --integration opencode --offline --force": fmt.Errorf("specify crashed"),
+			"gaze init --force": fmt.Errorf("gaze crashed"),
 		},
 	}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"gaze": "/usr/local/bin/gaze"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
-	// Look up the real specify entry from the package-level
-	// simpleTools table (FR-014) so the failure path is exercised
-	// against the actual table shape — sentinel .specify/scripts,
-	// --force in the base args, empty forceFlag — rather than a
-	// stale inline copy that can silently diverge from the table.
+	// Look up the real gaze entry from the package-level simpleTools
+	// table (FR-014) so the failure path is exercised against the
+	// actual table shape rather than a stale inline copy. gaze is the
+	// tool that --force still re-initializes in place.
 	tool := simpleTool{}
 	found := false
 	for _, entry := range simpleTools {
-		if entry.name == "specify" {
+		if entry.name == "gaze" {
 			tool = entry
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Fatal("specify entry not found in simpleTools table")
+		t.Fatal("gaze entry not found in simpleTools table")
 	}
 	logf := func(string, ...interface{}) {}
 
@@ -13826,10 +16472,11 @@ func TestInitSimpleTool_NoSentinelForceTrue(t *testing.T) {
 
 	rec := &scaffoldCmdRecorder{errors: map[string]error{}}
 	opts := &Options{
-		TargetDir: dir,
-		Force:     true,
-		LookPath:  stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
-		ExecCmd:   rec.execCmd,
+		TargetDir:    dir,
+		Force:        true,
+		LookPath:     stubScaffoldLookPath(map[string]string{"specify": "/usr/local/bin/specify"}),
+		ExecCmd:      rec.execCmd,
+		ExecCmdInDir: rec.execCmdInDir,
 	}
 
 	tool := simpleTool{

@@ -1,5 +1,5 @@
 .PHONY: check build test lint install
-.PHONY: coverage ensure-gaze crapload crapload-baseline crapload-check
+.PHONY: coverage ensure-gaze crapload crapload-baseline crapload-check crap-gate
 .PHONY: coverage-gate plugin-test
 
 check: lint test build coverage-gate plugin-test
@@ -45,6 +45,15 @@ plugin-test: ## run TypeScript plugin unit, integration, smoke, and coverage che
 lint-instructions: ## static checks on agent/command/skill/pack prose (add --strict to fail on warnings)
 	.uf/scripts/instruction-lint $(ARGS)
 
+##@ Shipped Speckit and OpenSpec files
+
+.PHONY: ship-spec-files check-shipped
+ship-spec-files: ## regenerate the shipped files from the installed specify and openspec (needs OpenCode and a model)
+	go run ./cmd/spec-files generate
+
+check-shipped: ## compare the shipped files with the stock files of the supported versions (no model)
+	go run ./cmd/spec-files check
+
 ##@ Command Evals (not part of check; need ENMAAS_KEY)
 
 EVAL_OUT ?= $(HOME)/.cache/uf-eval/out/local
@@ -62,6 +71,18 @@ eval-fast: eval-deps ## run the argument-rejection eval fixtures (a few minutes)
 .PHONY: eval-scenarios
 eval-scenarios: ## build every council eval scenario and check its answer key, offline (no model calls)
 	.eval/check-scenarios.sh
+
+FIELD_DIRS ?=
+FIELD_OWNER ?= unbound-force
+FIELD_OUT ?= .uf/field
+
+.PHONY: eval-field eval-field-test
+eval-field: ## label council finding outcomes from fleet checkouts (FIELD_DIRS=dir...; needs gh; read-only)
+	@test -n "$(FIELD_DIRS)" || { echo "set FIELD_DIRS to fleet checkouts or the folders holding them" >&2; exit 2; }
+	go run ./cmd/field-outcomes collect -owner '$(FIELD_OWNER)' -out $(FIELD_OUT) $(FIELD_DIRS)
+
+eval-field-test: ## offline tests of the council field-outcomes tool
+	go test -race -count=1 ./internal/fieldoutcomes/ ./cmd/field-outcomes/
 
 ##@ CRAP Load Monitoring
 
@@ -124,3 +145,22 @@ crapload-check: ensure-gaze coverage ## check for CRAP regressions against basel
 	else \
 		echo "PASS: No regressions detected"; \
 	fi
+
+##@ CRAP Gate (required on code PRs through CI OK)
+
+# What CI OK enforces on every code PR (the CRAP Gate job in
+# ci_local.yml, Gaze's reusable gate): the change fails when it adds a
+# function over the thresholds in .gaze.yaml (CRAP or GazeCRAP > 15) or
+# makes a function worse on a metric now over them, compared with the
+# base commit measured with the same test command; then the whole-repo
+# contract coverage must stay at or above the minimum. Keep the minimum
+# equal to that job's min-contract-coverage input. Never raise a
+# threshold or lower the minimum to make a PR pass. The push-time Gaze
+# AI Report keeps its own whole-repo limits on main, for reading.
+GAZE ?= gaze
+CRAP_GATE_BASE ?= origin/main
+CRAP_GATE_MIN_CONTRACT_COVERAGE := 55
+CRAP_GATE_REPORT ?= .gaze/report.json
+
+crap-gate: ## gate the change against its merge base with CRAP_GATE_BASE (default origin/main) as CI does, from an existing coverage.out (no AI; needs gaze v2.11+ and jq)
+	GAZE=$(GAZE) scripts/crap-gate.sh $(CRAP_GATE_BASE) $(GAZE_COVERPROFILE) $(CRAP_GATE_REPORT) $(CRAP_GATE_MIN_CONTRACT_COVERAGE)

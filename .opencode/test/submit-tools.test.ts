@@ -84,6 +84,9 @@ describe("submit_review_findings", () => {
               root_cause: "Unsanitized input in query",
               file: "src/db.ts",
               line: 42,
+              action: "act-now",
+              value_reason: "Query runs on every request with user input.",
+              effort: "S",
             },
           ],
         },
@@ -114,7 +117,7 @@ describe("submit_review_findings", () => {
       await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "LOW", category: "style", description: "Naming", root_cause: "Inconsistent", file: "a.ts", line: 1 },
+            { severity: "LOW", category: "style", description: "Naming", root_cause: "Inconsistent", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         },
         ctx,
@@ -122,8 +125,8 @@ describe("submit_review_findings", () => {
       await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "MEDIUM", category: "logic", description: "Missing null check", root_cause: "No guard", file: "b.ts", line: 10 },
-            { severity: "HIGH", category: "security", description: "XSS risk", root_cause: "Unescaped", file: "c.ts", line: 20 },
+            { severity: "MEDIUM", category: "logic", description: "Missing null check", root_cause: "No guard", file: "b.ts", line: 10, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
+            { severity: "HIGH", category: "security", description: "XSS risk", root_cause: "Unescaped", file: "c.ts", line: 20, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         },
         ctx,
@@ -148,13 +151,13 @@ describe("submit_review_findings", () => {
 
       await hooks.tool.submit_review_findings.execute(
         {
-          findings: [{ severity: "LOW", category: "style", description: "d1", root_cause: "c1", file: "a.ts", line: 1 }],
+          findings: [{ severity: "LOW", category: "style", description: "d1", root_cause: "c1", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" }],
         },
         childContext("session-A"),
       )
       await hooks.tool.submit_review_findings.execute(
         {
-          findings: [{ severity: "HIGH", category: "security", description: "d2", root_cause: "c2", file: "b.ts", line: 2 }],
+          findings: [{ severity: "HIGH", category: "security", description: "d2", root_cause: "c2", file: "b.ts", line: 2, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" }],
         },
         childContext("session-B"),
       )
@@ -179,7 +182,7 @@ describe("submit_review_findings", () => {
       const result = await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "MEDIUM", category: "arch", description: "Missing abstraction", root_cause: "Coupling", file: null, line: null },
+            { severity: "MEDIUM", category: "arch", description: "Missing abstraction", root_cause: "Coupling", file: null, line: null, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         },
         childContext("child-null-fields"),
@@ -204,7 +207,7 @@ describe("submit_review_findings", () => {
       const result = await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { category: "security", description: "Missing severity key", root_cause: "No severity", file: "a.ts", line: 1 },
+            { category: "security", description: "Missing severity key", root_cause: "No severity", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         } as never,
         childContext("child-invalid-missing-severity"),
@@ -229,7 +232,7 @@ describe("submit_review_findings", () => {
       const result = await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "medium", category: "security", description: "Lowercase severity", root_cause: "Case mismatch", file: "a.ts", line: 1 },
+            { severity: "medium", category: "security", description: "Lowercase severity", root_cause: "Case mismatch", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         } as never,
         childContext("child-invalid-lowercase"),
@@ -309,7 +312,7 @@ describe("submit_review_findings", () => {
       const rejected = await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "medium", category: "security", description: "Invalid", root_cause: "Lowercase", file: "a.ts", line: 1 },
+            { severity: "medium", category: "security", description: "Invalid", root_cause: "Lowercase", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         } as never,
         ctx,
@@ -319,7 +322,7 @@ describe("submit_review_findings", () => {
       const accepted = await hooks.tool.submit_review_findings.execute(
         {
           findings: [
-            { severity: "MEDIUM", category: "security", description: "Fixed", root_cause: "Lowercase", file: "a.ts", line: 1 },
+            { severity: "MEDIUM", category: "security", description: "Fixed", root_cause: "Lowercase", file: "a.ts", line: 1, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" },
           ],
         },
         ctx,
@@ -331,6 +334,56 @@ describe("submit_review_findings", () => {
       expect(data.findings[0].severity).toBe("MEDIUM")
       expect(data.proposals).toHaveLength(0)
     })
+  })
+})
+
+// finding-action-verdict FAV-FR-001/FAV-FR-002: the submit tool requires
+// the verdict and enforces the severity floors.
+describe("submit_review_findings action verdict", () => {
+  const base = { category: "logic", description: "d", root_cause: "c", file: "a.ts", line: 1 }
+
+  async function submit(sessionId: string, finding: Record<string, unknown>): Promise<string> {
+    let output = ""
+    await withBun(async () => {
+      const project = await scratchProject()
+      const hooks = await ReviewDispatchPlugin.server({
+        client: { session: {} },
+        directory: project,
+        worktree: project,
+      } as unknown as PluginInput)
+      const result = await hooks.tool.submit_review_findings.execute({ findings: [finding] } as never, childContext(sessionId))
+      output = result.output
+    })
+    return output
+  }
+
+  it("rejects a finding missing effort and names the field", async () => {
+    const output = await submit("verdict-missing-effort", { ...base, severity: "MEDIUM", action: "defer", value_reason: "r" })
+    expect(output).toContain("validation failed")
+    expect(output).toContain("effort")
+    expect(_getSubmissionStore().has("verdict-missing-effort")).toBe(false)
+  })
+
+  it("rejects a HIGH finding marked dont-act naming the severity floor", async () => {
+    const output = await submit("verdict-high-dont-act", { ...base, severity: "HIGH", action: "dont-act", value_reason: "r", effort: "S" })
+    expect(output).toContain("severity floor")
+    expect(_getSubmissionStore().has("verdict-high-dont-act")).toBe(false)
+  })
+
+  it("rejects a CRITICAL finding that is not act-now", async () => {
+    const output = await submit("verdict-critical-defer", { ...base, severity: "CRITICAL", action: "defer", value_reason: "r", effort: "S" })
+    expect(output).toContain("severity floor")
+  })
+
+  it("rejects a value_reason longer than 200 characters", async () => {
+    const output = await submit("verdict-long-reason", { ...base, severity: "LOW", action: "defer", value_reason: "x".repeat(201), effort: "S" })
+    expect(output).toContain("value_reason")
+  })
+
+  it("accepts a LOW finding marked dont-act", async () => {
+    const output = await submit("verdict-low-dont-act", { ...base, severity: "LOW", action: "dont-act", value_reason: "Test-only code", effort: "S" })
+    expect(output).toBe("1 finding(s) submitted")
+    expect(_getSubmissionStore().get("verdict-low-dont-act")!.findings[0]).toMatchObject({ action: "dont-act", effort: "S" })
   })
 })
 
@@ -399,7 +452,7 @@ describe("submit_lesson_proposal", () => {
       const ctx = childContext("child-mixed")
       await hooks.tool.submit_review_findings.execute(
         {
-          findings: [{ severity: "LOW", category: "style", description: "Minor", root_cause: "Convention", file: "x.ts", line: 5 }],
+          findings: [{ severity: "LOW", category: "style", description: "Minor", root_cause: "Convention", file: "x.ts", line: 5, action: "defer", value_reason: "Worth fixing, not in this change.", effort: "S" }],
         },
         ctx,
       )

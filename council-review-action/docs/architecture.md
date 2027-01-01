@@ -110,9 +110,41 @@ credential file resides in `RUNNER_TEMP` outside the
 workspace. See [security-risks.md](security-risks.md) A3
 for the full threat model.
 
-The review runs with a 300-second timeout. OpenCode CLI is
-pinned to `opencode-ai@1.15.13` (JSONL format compatibility
-boundary — see [decisions.md](decisions.md),
+### OpenCode v2 flow
+
+The layers above describe v1 (the default). When a caller pins a
+2.x `opencode-version`, the pipeline inserts one step and changes
+the invocation:
+
+1. **Install** — `@opencode/cli@<V>` instead of `opencode-ai@V`;
+   the install step emits the detected major and fails closed on
+   a mismatch with the request.
+2. **Sanitize review layout** (`scripts/sanitize-layout.sh`, v2
+   only, between build-prompt and run-review) — copies the
+   workspace to a scratch dir under `RUNNER_TEMP` excluding every
+   opencode load path (`.opencode/`, `opencode.json`,
+   `opencode.jsonc`, `.opencode.json`, `.git`), restores the
+   staged methodology subset (agents, review commands, packs), and
+   writes the checksum-verified fused artifact
+   (`isolation/sanitized-opencode.json`: `plugin: []`, `mcp: {}`,
+   wildcard-deny `permissions` with read/glob/grep allows) as the
+   scratch `opencode.json`.
+3. **Run** — `run-review.sh` detects major 2 from the binary,
+   requires the scratch dir, isolates XDG homes, and invokes
+   `opencode run --standalone --print-logs --format json` from
+   the scratch. Output files are copied back to the workspace for
+   the unchanged parse step.
+
+There is no `--pure` on v2: isolation comes from what the scratch
+does not contain. The live verification is
+`test/canary-v2.sh` (manual/opt-in — it runs a real model against
+the hostile-repo fixture and asserts both the absence of the
+fixture's load markers and the exact usable tool surface).
+
+The review runs with a 300-second timeout. The OpenCode CLI
+default stays pinned to `opencode-ai@1.15.13`; v2 callers pin an
+exact version through the `opencode-version` input (JSONL format
+compatibility boundary — see [decisions.md](decisions.md),
 "OpenCode version pinning").
 
 See [security-risks.md](security-risks.md) for the full

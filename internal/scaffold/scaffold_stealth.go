@@ -559,6 +559,38 @@ func restoreTrackedFiles(opts *Options, snap map[string]trackedFileState) (resto
 	return restored, failed
 }
 
+// snapshotUntrackedGitignore adds the target's root .gitignore to snap
+// when the file exists as a regular file but is not tracked, so the
+// stealth restore reverts sub-tool edits to it. `dewey init` appends its
+// .uf/dewey/ paths to the .gitignore where it runs; under stealth those
+// entries are redundant (.uf/ is excluded) and must not land in the
+// user's own, not yet committed, file. A tracked .gitignore is already in
+// snap. Other untracked files are not snapshotted: no sub-tool writes
+// outside the excluded scaffold paths except dewey's .gitignore append.
+func snapshotUntrackedGitignore(opts *Options, snap map[string]trackedFileState) error {
+	const rel = ".gitignore"
+	if _, ok := snap[rel]; ok {
+		return nil
+	}
+	full := filepath.Join(opts.TargetDir, rel)
+	fi, err := os.Lstat(full)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil
+	}
+	b, err := os.ReadFile(full)
+	if err != nil {
+		return err
+	}
+	snap[rel] = trackedFileState{mode: fi.Mode(), bytes: b}
+	return nil
+}
+
 // restoreRegularFile writes the snapshot bytes and re-applies the snapshot
 // mode (including setuid/setgid/sticky bits) to a regular file. It returns
 // an error if either the write or the chmod fails so the caller can report

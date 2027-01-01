@@ -37,6 +37,25 @@ inputs:
     description: "Glob for Divisor agent definition files"
     required: false
     default: ".opencode/agents/divisor-*.md"
+  opencode-version:
+    description: >-
+      OpenCode version to install. 1.x installs opencode-ai@V
+      (the v1 CLI; the review runs from the workspace with --pure).
+      2.x installs @opencode/cli@V (the v2 CLI has no --pure; the
+      review then runs from the sanitized layout built by this
+      action — see docs/security-risks.md). Pin an exact version
+      (e.g. 2.6.6), never a range or a tag.
+    required: false
+    default: "1.15.13"
+  isolation-version:
+    description: >-
+      Version of the fused isolation artifact (empty plugin/mcp
+      plus deny-by-default v2 permissions) the caller expects.
+      Must match the version in isolation/manifest.json or the
+      v2 run fails closed. Bump this input when the artifact
+      changes. Unused on OpenCode v1.
+    required: false
+    default: "1"
 
 outputs:
   review-json:
@@ -53,12 +72,36 @@ runs:
     - name: Install OpenCode
       id: install
       shell: bash
+      env:
+        OPENCODE_VERSION: ${{ inputs.opencode-version }}
       run: |
-        if ! npm install -g opencode-ai@1.15.13; then
+        OC_MAJOR="${OPENCODE_VERSION%%.*}"
+        case "${OC_MAJOR}" in
+          1) PKG="opencode-ai@${OPENCODE_VERSION}" ;;
+          2) PKG="@opencode/cli@${OPENCODE_VERSION}" ;;
+          *)
+            echo "::error::opencode-version ${OPENCODE_VERSION} has an unsupported major (${OC_MAJOR}); supported majors: 1, 2"
+            exit 1
+            ;;
+        esac
+        if ! npm install -g "${PKG}"; then
           echo "::warning::OpenCode install failed"
           echo "installed=false" >> "$GITHUB_OUTPUT"
         else
-          echo "installed=true" >> "$GITHUB_OUTPUT"
+          VERSION_RAW="$(opencode --version 2>&1 || true)"
+          DETECTED="$(printf '%s\n' "${VERSION_RAW}" \
+            | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1 || true)"
+          if [[ -z "${DETECTED}" ]]; then
+            echo "::warning::Installed OpenCode reports no version: ${VERSION_RAW}"
+            echo "installed=false" >> "$GITHUB_OUTPUT"
+          elif [[ "${DETECTED%%.*}" != "${OC_MAJOR}" ]]; then
+            echo "::warning::Installed OpenCode ${DETECTED} does not match requested major ${OC_MAJOR}"
+            echo "installed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+            echo "major=${OC_MAJOR}" >> "$GITHUB_OUTPUT"
+            echo "version=${DETECTED}" >> "$GITHUB_OUTPUT"
+          fi
         fi
 
     - name: Filter diff noise
@@ -147,6 +190,19 @@ runs:
         SCRIPT="${ACTION_PATH}/scripts"
         bash "${SCRIPT}/build-prompt.sh"
 
+    - name: Sanitize review layout
+      if: steps.install.outputs.major == '2'
+      id: sanitize
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        WORKSPACE_DIR: ${{ github.workspace }}
+        ISOLATION_VERSION: ${{ inputs.isolation-version }}
+        AGENTS_PATTERN: ${{ inputs.agents-pattern }}
+      run: |
+        SCRIPT="${ACTION_PATH}/scripts"
+        bash "${SCRIPT}/sanitize-layout.sh"
+
     - name: Run council review
       if: steps.install.outputs.installed == 'true'
       id: review
@@ -154,6 +210,7 @@ runs:
       env:
         MODEL: ${{ inputs.model }}
         ACTION_PATH: ${{ github.action_path }}
+        SCRATCH_DIR: ${{ steps.sanitize.outputs.scratch_dir }}
       run: |
         SCRIPT="${ACTION_PATH}/scripts"
         bash "${SCRIPT}/run-review.sh"

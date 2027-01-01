@@ -104,6 +104,48 @@ node .opencode/lib/tool-inventory.ts --seams --base main         # tools added, 
 Specs: `openspec/changes/instruction-lint/` and
 `openspec/changes/divisor-determinism-persona/`.
 
+#### Quality gates on a PR review
+
+`/uf.review-pr` never approves a PR over a failing quality gate.
+After the council (or the light check), the `assess_quality_gates`
+tool reads the gate checks on the PR head and applies them to the
+verdict:
+
+- A gate that fails on the head turns APPROVE into REQUEST CHANGES,
+  even when every persona approved. A base that fails too is not an
+  excuse.
+- The one exception is a Gaze whole-repo limit that the base already
+  broke, when Gaze's own threshold lines (`CRAPload: 253/250 (FAIL)`)
+  show the head is no worse than the base. That does not block, and
+  the review says so.
+- A gate with no check run on the head, or one still running,
+  cancelled or skipped, is reported as not measured, not as a pass.
+  So is a failed one whose log ends with GitHub shutting its runner
+  down, unless it had already reported a failing number. A failure
+  whose log shows neither still blocks.
+
+The posted review carries a `### Quality Gates` section listing each
+gate, and the state of the Gaze report the testing persona received.
+By default the gates are any check whose name contains `gaze`, and
+any whose name contains `vibe-check`. Name your own in
+`.uf/quality-gates.yaml`, a list of gates; this example is the
+default:
+
+```yaml
+gates:
+  - name: Gaze
+    kind: gaze        # failures are compared with the base's Gaze threshold lines
+    checks: ["gaze"]  # case-insensitive check-name substrings
+  - name: vibe-check
+    kind: generic     # any failure on the head blocks
+    checks: ["vibe-check", "vibe check", "vibe_check", "vibecheck"]
+```
+
+The Gaze report itself reaches `divisor-gaze-testing` through the
+plugin: it keeps what `fetch_gaze_ci_report` returned for the PR and
+head SHA and the dispatch adds it to the persona's prompt, fetching it
+when needed. Issue #1793.
+
 ### Address Review Feedback
 
 After creating a PR and receiving reviewer feedback, use
@@ -357,6 +399,18 @@ directly in Podman -- no Kubernetes required. The
 gateway proxy auto-starts when a cloud LLM provider
 is detected, injecting credentials into the workspace.
 
+The sandbox image is selected automatically: `uf sandbox`
+reads the host's `opencode --version` and maps the major
+to the matching image tag (`:v1` or `:v2`), so both majors
+start and pass their health check during the v1→v2
+transition with no extra flags. Attaching to a v2 sandbox
+currently requires exporting `OPENCODE_PASSWORD` first:
+the v2 server generates a password that `uf sandbox` does
+not yet pass through (tracked in #1908). The v1 flow needs
+no flags. A host/container mismatch fails early with an
+error naming both versions, and `uf doctor` reports the
+mapping under its `Sandbox` group.
+
 ## When to Use What
 
 | Situation | Workflow | Start with |
@@ -378,6 +432,7 @@ agents enforce. After `uf init`, find them at:
   default.md          # language-agnostic (tool-owned)
   default-custom.md   # your project extensions
   severity.md         # severity definitions (tool-owned)
+  action.md           # finding action verdicts (tool-owned)
   go.md               # Go conventions (tool-owned)
   go-custom.md        # your Go extensions
   content.md          # writing standards (tool-owned)
@@ -446,7 +501,7 @@ command documentation with flags and examples.
 | `/inbox` | Check agent communication inbox |
 | `/forge` | Decompose tasks for parallel execution |
 | `/forge-status` | Check parallel execution status |
-| `/uf.init` | Run uf init from within OpenCode |
+| `/uf.init` | Add our customizations to the Speckit and OpenSpec files; `uf init` runs this for you |
 | `/uf.constitution-check` | Check constitution alignment |
 
 ## See Also

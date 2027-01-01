@@ -76,15 +76,84 @@
 
 **References**: nunya#406 (defense-in-depth proposal), unbound-force#337 (original sandbox issue, closed as NOT_PLANNED — work folded into #406).
 
+## OpenCode v2 isolation (isolation by absence)
+
+**Decision**: On OpenCode v2 (opt-in via the `opencode-version`
+input), replace every v1-only isolation mechanism with two layers
+that ship as ONE fused, versioned artifact:
+
+1. **Isolation by absence** — the review runs from a sanitized
+   scratch copy of the workspace built by
+   `scripts/sanitize-layout.sh`: no `.opencode/` plugins, no repo
+   `opencode.json`/`opencode.jsonc`/`.opencode.json`, no `.git`;
+   only the staged agent definitions, the two review commands,
+   and the convention packs return.
+2. **Deny-by-default permissions** — the fused
+   `isolation/sanitized-opencode.json` (`plugin: []`, `mcp: {}`,
+   and a v2 `permissions` array: wildcard deny plus
+   read/glob/grep allows) becomes the scratch `opencode.json`.
+
+**Why**: v2 removed `--pure`, and none of the v1 substitutes hold.
+The v2 spike (#798) showed: `plugin: []` does not stop
+`.opencode/plugins/*` auto-discovery; MCP servers execute at
+startup regardless of model behavior; `OPENCODE_CONFIG_CONTENT`
+is a merge-only overlay — it can add config but cannot subtract a
+hostile checkout's own config; the v1 `permission` object is
+normalized by v2 but leaves v2-only tools callable. The only
+mechanism that removes repo-declared load paths is not loading
+from the repo at all.
+
+**Why `--standalone`**: it runs the review against a private
+stdio server instead of the background service — the v2
+invocation never touches a shared server. Permission enforcement
+was verified with and without it in the spike; it is kept for
+process isolation and log capture (`--print-logs` requires it).
+
+**Why a fused, versioned artifact**: one file produces both
+layers, so they cannot drift. `isolation/manifest.json` maps the
+artifact version to its sha256; the sanitize step fails closed on
+any mismatch between the requested `isolation-version` input, the
+manifest, and the artifact bytes. Isolation changes are conscious
+and reviewed, never silent.
+
+**Why XDG isolation**: v2 loads user-level config and plugins from
+XDG directories even when `OPENCODE_CONFIG_CONTENT` is set. The
+v2 path points every XDG home at a throwaway sibling of the
+scratch dir so a runner user's own opencode configuration cannot
+influence the review. v1 behavior is untouched.
+
+**Accepted costs**: the reviewer is read-only; the wildcard deny
+removes `task`, so v2 reviews run single-agent with the Divisor
+files read as methodology; every allow-list addition needs a test;
+drift and unknown majors fail closed; the workspace copy roughly
+doubles the step's disk/IO. See [security-risks.md](security-risks.md) A8.
+
+**References**: unbound-force#1707, specs/039-opencode-v2-migration
+(FR-022), the v2 spike evidence (#798 comment 7994716740,
+`docs/opencode-v2-spike.md` R6/R7).
+
 ## OpenCode version pinning
 
-**Decision**: Pin `opencode-ai@1.15.13` rather than using latest.
+**Decision**: The default stays `opencode-ai@1.15.13` (v1); the
+`opencode-version` input lets a caller pin v2 exactly
+(`@opencode/cli@2.6.6`). The install step installs the npm package
+for the requested major and fails closed when the installed
+binary's reported major does not match the request.
 
-**Why**: Version `1.16.0+` changed the `--format json` streaming event structure — the `part.text` field used by `parse-output.sh` was removed. The JSONL parser (`grep '"type".*"text"' | jq '.part.text'`) requires the pre-1.16 format.
+**Why (v1)**: Version `1.16.0+` changed the `--format json` streaming event structure — the `part.text` field used by `parse-output.sh` was removed. The JSONL parser (`grep '"type".*"text"' | jq '.part.text'`) requires the pre-1.16 format.
 
 The pin was bumped from `1.2.26` to `1.15.13` because the runtime sandbox requires `--pure` (introduced in `1.3.5`). Version `1.2.26` did not have this flag.
 
-**Safe range**: `1.3.5` through `1.15.13` (has `--pure` + `part.text` JSONL format). Versions `1.16.0+` require updating the JSONL parser before adoption.
+**Why (v2)**: Pin an exact 2.x version — never a range or a tag.
+The JSONL parser needs no change on v2: verified on `2.6.6`, the
+`run --format json` events still carry
+`{"type":"text",...,"part":{"type":"text","text":...}}`, so
+`parse-output.sh` works unchanged. The isolation surface was
+spiked on exactly `2.6.6`; a newer 2.x needs a canary run
+(`test/canary-v2.sh`) before adoption.
+
+**Safe ranges**: v1 `1.3.5` through `1.15.13` (has `--pure` +
+`part.text` JSONL format); v2 `2.6.6` (the verified pin).
 
 ## Pre-fetched context (full bodies)
 

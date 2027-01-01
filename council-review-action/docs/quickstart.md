@@ -87,7 +87,9 @@ the review as inline PR comments or a summary comment.
 
 ## What happens
 
-1. The action installs OpenCode CLI (`opencode-ai@1.15.13`)
+1. The action installs OpenCode CLI (`opencode-ai@1.15.13` by
+   default; `@opencode/cli@<V>` when you pin a 2.x
+   `opencode-version`)
 2. Filters noise from the diff (lock files, vendor, generated)
 3. Annotates diff lines with `[L<N>]` prefixes for accurate
    inline comment placement
@@ -97,9 +99,13 @@ the review as inline PR comments or a summary comment.
    `.opencode/agents/divisor-*.md`
 6. Builds a review prompt referencing the repo's methodology
    files
-7. Invokes `opencode run` with a runtime permission sandbox
-   (bash, edit, webfetch denied)
-8. Parses structured JSON output (summary + inline comments)
+7. On OpenCode v2, builds a sanitized scratch layout (no repo
+   plugins, MCP servers, or config — see
+   [security-risks.md](security-risks.md) A3)
+8. Invokes `opencode run` with a runtime permission sandbox
+   (bash, edit, webfetch denied on v1; deny-by-default with
+   read/glob/grep allowed on v2)
+9. Parses structured JSON output (summary + inline comments)
 
 ## Customization
 
@@ -123,6 +129,28 @@ patterns only affect whether multi-agent mode is activated:
 with:
   agents-pattern: ".opencode/agents/review-*.md"
 ```
+
+### OpenCode version (v2)
+
+The default install is OpenCode v1 (`opencode-ai@1.15.13`), which
+runs the review from the workspace with `--pure`. To run on
+OpenCode v2 instead, pin an exact version — never a range or a
+tag:
+
+```yaml
+with:
+  opencode-version: "2.6.6"
+  isolation-version: "1"
+```
+
+On v2 the action builds a sanitized scratch layout and runs the
+review from it with a deny-by-default permission config (see
+[security-risks.md](security-risks.md) A3 and A8). The
+`isolation-version` input must match the version recorded in the
+action's `isolation/manifest.json`; the run fails closed on any
+mismatch, so an isolation change shipped by the action requires
+you to bump the input consciously. Reviews on v2 run
+single-agent (no subagent fan-out) and read-only.
 
 ## Next steps
 

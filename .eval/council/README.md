@@ -24,6 +24,19 @@ Actions tab (`ref`, `set` quick or full, `profiles`, `reps`,
 `compare`). The workflow takes profiles from `.eval/profiles/` and
 `weakened-no-spec-check` only.
 
+`defective-seeded` also carries the v2 interrupt plant: when
+`EVAL_COUNCIL_V2_INTERRUPT=1` is exported — only the council-v2 job
+of `ci_eval_council.yml` does — the variant's `0-base` hook remaps
+`divisor-determinism` to the lightweight profile and sets
+`limits.per_run_timeout_tiers.lightweight: 30` in the mini repo's
+`.uf/review-matrix.yaml`, both in the base commit and so invisible to
+the reviewed diff. One reviewer is wall-clock-interrupted every run,
+exercising the `finish:"error"` path and the synthetic-parent guard
+the job asserts (CI-FR-010, spec 039). Every other consumer — the v1
+weekly reps and the nightly fixture that shares the branch — builds
+the variant unchanged; `make eval-scenarios` checks the plant offline
+(inert without the env, anchored, invisible to the diff).
+
 ```bash
 make eval-scenarios
 ```
@@ -87,3 +100,45 @@ or HIGH (`blocking`), so a council that stops blocking on a defect it
 still finds is flagged too: with a perfect
 baseline and 3 runs, 2/3 passes and 1/3 is flagged. False blocks on
 `recall-clean` are flagged the same way when improbably high.
+
+## Field outcomes
+
+The scenarios measure the council against planted defects. What
+happens to its findings on real pull requests is measured from the
+fleet's own artifacts instead (`openspec/changes/council-field-outcomes`):
+
+```bash
+make eval-field FIELD_DIRS=~/Projects/github
+```
+
+It reads every council dispatch and feedback-triage artifact in the
+checkouts under `FIELD_DIRS`, joins each finding to its triage
+decision, looks up the fate of any issue filed from it with `gh`,
+and writes `.uf/field/dataset.jsonl` and `.uf/field/report.md`:
+outcome counts and rates by reviewer, severity and model. A triage
+of a PR with no council dispatch, such as one answering a review
+bot or a person, adds a `source: "triage"` row per item under the
+reviewer it names; the report counts those apart and marks them
+`(triage only)`. It changes no artifact. Each machine holds only the artifacts of the
+runs it did, so merge the datasets of several machines:
+
+```bash
+go run ./cmd/field-outcomes merge -out .uf/field/all mini2.jsonl lap1.jsonl .uf/field/dataset.jsonl
+```
+
+Each artifact's repo comes from its checkout's `upstream` remote,
+else `origin`. A copied checkout with no `.git` of its own, as in a
+central telemetry store, names its repo in `.uf/provenance.json`
+instead: `owner_repo` (`owner/name`), else `remote_url`. The other
+fields the store's sender writes (`host`, `checkout`, `ws`,
+`collected_at`) are not read:
+
+```json
+{"host": "mini2", "checkout": "unbound-force@europa/unbound-force",
+ "owner_repo": "unbound-force/unbound-force",
+ "remote_url": "git@github.com:unbound-force/unbound-force.git",
+ "ws": "europa", "collected_at": "2026-12-25T00:00:00Z"}
+```
+
+Triage decisions in fleet runs are made by an agent, so an outcome
+says what the pipeline did, not what a person judged.

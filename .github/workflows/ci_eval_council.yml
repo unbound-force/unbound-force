@@ -63,6 +63,29 @@ concurrency:
 env:
   # Baseline window: how many earlier scheduled runs a comparison pools.
   BASELINE_WINDOW: 3
+  # OpenCode v2 pin for the v2 council job. Spec 039 FR-012: one exact
+  # v2 version everywhere (plugin SDK pin, CI v2 legs, container image),
+  # re-resolved at every work start, named here, in the v2 council job's
+  # name and in this comment, and kept in step with ci_local.yml's
+  # OPENCODE_V2_VERSION. 2.6.7 and 2.7.0 exist (2.7.0 is npm latest),
+  # but the pin stays 2.6.6: the container image already pins 2.6.6,
+  # the spec 039 spike verified R1-R6 on it, and ci_local's v2 leg runs
+  # it; a bump must first re-check FR-013's list and move the SDK pin,
+  # the image and ci_local.yml in step.
+  OPENCODE_V2_VERSION: '2.6.6'
+  # Witnessed dist.integrity of @opencode/cli@2.6.6. Provenance witness
+  # (spec 039 FR-014): the v2 council leg asserts this witness BEFORE
+  # `npm install`; a separate verify step runs
+  # `npm view "@opencode/cli@${OPENCODE_V2_VERSION}" dist.integrity`
+  # and fails the job on any mismatch with this value, so a republished
+  # artifact under the pinned version is rejected before anything is
+  # installed. Re-resolve the witness with that same command on every
+  # bump.
+  # dist.shasum 10f2a83d20aa1ebdfee763a0041607af21b7cdea; upstream
+  # release commit bd15a6c20e7fc1af357e209f5627f184e644c40c
+  # ("release: v2.6.6"). Rollback: revert the pin commit; the v1
+  # council-eval jobs keep the workflow green.
+  OPENCODE_V2_DIST_INTEGRITY: 'sha512-G+Wo5gYbI4NDi8pYgwHONLvk9mAjy15QH4rOjP55wNcjMEJrOx+oqC6hJN5Zvui9ZVZ9tVxE3QqIa9/4SQ3AtQ=='
 
 jobs:
   dry-run:
@@ -122,8 +145,10 @@ jobs:
     needs: plan
     runs-on: ubuntu-latest
     # The driver serves opencode on a fixed port, so each entry gets its
-    # own runner (research R3). The slowest council run took 89 minutes.
-    timeout-minutes: 120
+    # own runner (research R3). The driver stops a council run at 150
+    # minutes (task.yaml timeout_seconds); 30 more cover setup, scoring
+    # and upload (openspec/specs/ci/spec.md, "Council eval time limits").
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       max-parallel: 6
@@ -321,3 +346,316 @@ jobs:
           path: ${{ runner.temp }}/scores
           retention-days: 90
           if-no-files-found: warn
+
+  # Full review council on the pinned OpenCode v2 (spec 039 FR-017,
+  # #1858, CI-FR-008): the council-v2 job below runs a full
+  # uf.review-council under the pinned @opencode/cli named in the env
+  # above, against a small canned .eval/council scenario with a
+  # deterministic answer key. Contracts the job enforces:
+  #
+  # Isolation (spec 039 FR-015, mirroring ci_local.yml's
+  # plugin-tests-v2 leg): npm --prefix installs the pinned
+  # @opencode/cli into a job-scoped prefix ($RUNNER_TEMP/opencode-v2),
+  # never a global install; the job exports dedicated XDG_CONFIG_HOME,
+  # XDG_DATA_HOME, XDG_CACHE_HOME and XDG_STATE_HOME under
+  # $RUNNER_TEMP/opencode-v2/xdg/{config,data,cache,state} and creates
+  # them, so the v2 binary never reads or writes a v1 user's default
+  # XDG directories; every invocation goes through the isolated binary
+  # path $RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode — the one
+  # exception is the scenario run, whose step prepends that .bin dir to
+  # PATH because the eval harness strictly requires a bare `opencode`
+  # there (see the Run the scenario step) — still never a global
+  # install and never in a default XDG dir; the
+  # OPENCODE_V2_DIST_INTEGRITY witness is verified before npm install
+  # (see env above); a $bin --version guard proves the binary runs;
+  # any background serve --service is killed explicitly under
+  # if: always(), because it persists across CLI invocations and must
+  # never outlive the job.
+  #
+  # Trigger gating (CI-FR-008, scenario "Not per-PR, manual allowed"):
+  # the plan job's exact condition, so the job runs on schedule and
+  # workflow_dispatch only, never on the pull_request dry-run path:
+  #
+  #   if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
+  #
+  # With pull_request excluded, the workflow-level concurrency group
+  # resolves to github.run_id for this job, as for plan and score, so
+  # a pending manual run never replaces the pending scheduled
+  # baseline; no job-level concurrency block is needed.
+  #
+  # Report-only (CI-FR-008): the job is not a required check and joins
+  # no CI OK needs; per-PR v2 coverage comes from ci_local.yml's
+  # plugin-tests-v2 load probe (#800).
+  #
+  # Action exclusion (spec 039 FR-022, until #1707): the job must not
+  # feed the v2 binary to council-review-action/ nor run that action
+  # under v2. The action invokes opencode run ... --pure, which v2
+  # does not have, and its v2 isolation is not ready; keep the
+  # exclusion job-level, never a runtime branch.
+  #
+  # Post-run scoring, assertions and artifacts (CI-FR-009): after the
+  # scenario run the job scores it (as the v1 score job does) and asserts
+  # a finalized verdict plus intact provenance (head_sha, correlation_id,
+  # run_id), usage (cost, tokens) and model reporting (model.{id,
+  # providerID}; expected vs actual) from the stored run tree — the
+  # dispatch artifact lives in the run's ephemeral workdir, which the
+  # driver deletes before writing run.json, so the trajectory's depth-0
+  # dispatch/consolidation calls are the durable export the assertions
+  # read. Any missing field exits 1, failing the job (FR-017). The
+  # artifacts are named council-v2-run and council-v2-scores, not run-*
+  # and scores: names are unique per workflow run — the v1 matrix job
+  # already uploads run-<scenario>-<profile>-<rep> — and the v1 score job
+  # downloads the run-* pattern and pools `scores` into the v1 baseline,
+  # so the v2 tree must stay out of both to keep the signals separate.
+  council-v2:
+    name: Full Council (opencode v2.6.6)
+    if: github.event_name != 'pull_request' && github.repository == 'unbound-force/unbound-force'
+    runs-on: ubuntu-latest
+    # The scenario's task.yaml caps the council run at 9000 s (150 min);
+    # 30 more cover install, eval-deps, scoring, the CI-FR-009 assertions
+    # and teardown (openspec/specs/ci/spec.md, "Council eval time limits").
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - name: Set up Node 22
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce  # v7.2.0
+        with:
+          node-version: 22
+
+      # FR-014 provenance witness (spec 039), verify-then-install: this
+      # leg deliberately differs from ci_local.yml's plugin-tests-v2
+      # (which asserts the witness right after its install), per the
+      # approved human decision on the spec review's supply-chain
+      # advisory: the witness is asserted first, so a republished
+      # registry artifact fails the job before any tarball enters the
+      # runner. npm's install-time tarball-vs-manifest check stays the
+      # second link of the chain.
+      - name: Verify the v2 provenance witness before install
+        run: |
+          expected="${OPENCODE_V2_DIST_INTEGRITY}"
+          if ! actual="$(npm view "@opencode/cli@${OPENCODE_V2_VERSION}" dist.integrity)"; then
+            echo "::error::npm view failed for @opencode/cli@${OPENCODE_V2_VERSION}; cannot verify the provenance witness"
+            exit 1
+          fi
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::@opencode/cli@${OPENCODE_V2_VERSION} dist.integrity is ${actual}, want the witnessed ${expected}; the registry artifact changed under the pinned version"
+            exit 1
+          fi
+
+      - name: Install opencode v2 into an isolated prefix
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
+          npm --prefix "$RUNNER_TEMP/opencode-v2" install "@opencode/cli@${{ env.OPENCODE_V2_VERSION }}"
+
+      - name: Verify the isolated opencode v2 binary runs
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          bin="$RUNNER_TEMP/opencode-v2/node_modules/.bin/opencode"
+          # npm's allowScripts can block the CLI postinstall while the
+          # platform binary still links into the prefix, so prove the
+          # binary runs instead of trusting the install step.
+          if ! "$bin" --version; then
+            echo "::error::opencode v${OPENCODE_V2_VERSION} at $bin is missing or does not run; see the stderr above"
+            exit 1
+          fi
+
+      - name: Load pins
+        # Same pins as the v1 run job, with one difference: the runtime
+        # under test is the pinned v2, so EVAL_OPENCODE_VERSION — the
+        # version run.sh's gate pins the run to — carries the workflow's
+        # v2 pin instead of pins.sh's v1 default (spec 039 FR-012: one
+        # v2 version everywhere).
+        run: |
+          set -a
+          . .eval/lib/pins.sh
+          set +a
+          export EVAL_OPENCODE_VERSION="${OPENCODE_V2_VERSION}"
+          env | grep '^EVAL_[A-Z_]*=' >> "$GITHUB_ENV"
+          echo "EVAL_OUT=$RUNNER_TEMP/eval-out" >> "$GITHUB_ENV"
+
+      - name: Set git identity
+        # Fixes made during a council fix loop are committed in the run's
+        # workdir; a bare runner has no identity to commit with.
+        run: |
+          git config --global user.name "uf-eval"
+          git config --global user.email "uf-eval@example.invalid"
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version-file: 'go.mod'
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Install Dewey and Replicator
+        # MCP servers declared in opencode.json, from pinned releases
+        # checked against each release's checksums.txt (as ci_eval.yml).
+        # The workdir snapshot keeps the repo's opencode.json, whose bare
+        # `dewey` / `replicator` commands resolve from this bin dir.
+        run: |
+          bin="$HOME/.local/bin"
+          mkdir -p "$bin"
+          cd "$RUNNER_TEMP"
+          for spec in "dewey:$EVAL_DEWEY_VERSION" "replicator:$EVAL_REPLICATOR_VERSION"; do
+            name="${spec%%:*}"
+            version="${spec##*:}"
+            base="https://github.com/unbound-force/$name/releases/download/v$version"
+            tarball="${name}_${version}_linux_amd64.tar.gz"
+            curl -fsSLO "$base/$tarball"
+            curl -fsSL -o "$name-checksums.txt" "$base/checksums.txt"
+            grep " $tarball\$" "$name-checksums.txt" | sha256sum --check --strict
+            tar -xzf "$tarball" -C "$bin" "$name"
+          done
+          echo "$bin" >> "$GITHUB_PATH"
+
+      - name: Cache eval runtime
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ~/.cache/uf-eval/plugins
+          key: uf-eval-plugins-${{ hashFiles('.eval/lib/pins.sh', '.eval/lib/prepare-eval-env.sh', '.eval/opencode/patches/**') }}
+
+      - name: Run the scenario
+        # The same harness the v1 run job uses — pins, eval-deps and
+        # .eval/run.sh driving the pinned eval-infra driver, one rep,
+        # profile baseline — with the isolated v2 binary as the opencode
+        # runtime. The harness resolves a bare `opencode` through PATH in
+        # three places that take no binary-path override: run.sh's version
+        # gate, the driver's opencode_version probe (run-eval.ts), and
+        # the SDK's createOpencodeServer, which cross-spawns
+        # `opencode serve` on the fixed port. That is the documented
+        # exception to "never on PATH as opencode": this step prepends
+        # the isolated prefix's .bin dir to PATH — this job only, this
+        # step only, never a global install — and keeps the XDG dirs
+        # isolated; run.sh then points the server's XDG_CONFIG_HOME at
+        # the eval's own config, exactly as for v1.
+        #
+        # Scenario: defective-seeded, the smallest and most deterministic
+        # seeded council scenario. One flat 46-line overlay commit plants
+        # two CRITICAL defects (a shell-injectable git helper and a
+        # coverage-gate threshold lowered 80 to 50) scored against a
+        # 25-line answer key; recall-seeded instead carries five quiet
+        # spec departures over a two-commit feature (60-line key) whose
+        # recall varies run to run by design — its S5 notes a similar
+        # weakening went 0 of 8 runs. The same mini-repo branch is also
+        # exercised nightly on v1 by the review-council-catches-planted-
+        # defects fixture, so the v2 signal has a fresh v1 baseline.
+        env:
+          OPENCODE_CONFIG_CONTENT: ${{ secrets.OPENCODE_CONFIG_CONTENT }}
+        run: |
+          # Take only the EnMaaS key from the org's opencode config; the
+          # config itself must not reach the opencode runtime (as the v1
+          # run job; CI-FR-008). Step-scoped env, never workflow env:
+          # the approved human decision on the spec review's secrets
+          # advisory overrode design.md D3's workflow-scope wording —
+          # least privilege, no other job inherits the org config.
+          ENMAAS_KEY="$(.eval/lib/key-from-opencode-config.sh)"
+          echo "::add-mask::$ENMAAS_KEY"
+          export ENMAAS_KEY
+          unset OPENCODE_CONFIG_CONTENT
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/opencode-v2/xdg/config"
+          export XDG_DATA_HOME="$RUNNER_TEMP/opencode-v2/xdg/data"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/opencode-v2/xdg/cache"
+          export XDG_STATE_HOME="$RUNNER_TEMP/opencode-v2/xdg/state"
+          export PATH="$RUNNER_TEMP/opencode-v2/node_modules/.bin:$PATH"
+          # CI-FR-010: plant one deterministic child interrupt. The env
+          # var gates defective-seeded's 0-base hook
+          # (.eval/lib/mini-repo/feature-defective/0-base/.hook.sh):
+          # the mini repo's review matrix — base commit only, never the
+          # reviewed diff — remaps divisor-determinism to the
+          # lightweight profile and sets the 30 s lightweight window,
+          # so that one reviewer is wall-clock-interrupted every run.
+          # The stored tree then carries the finish:"error" path and
+          # the one-answer-per-child ledger the assert step verifies.
+          # Only this job sets the var: the v1 legs sharing the variant
+          # build it unchanged.
+          export EVAL_COUNCIL_V2_INTERRUPT=1
+          mkdir -p "$EVAL_OUT"
+          make eval-deps
+          .eval/run.sh --fixtures .eval/council --only "^defective-seeded$" \
+            --profile baseline --reps 1 --rep-index 1 \
+            --output "$EVAL_OUT" 2>&1 | tee "$EVAL_OUT/run.log"
+
+      - name: Score the run
+        # CI-FR-009: score whatever the run wrote, exactly as the v1
+        # score job scores its downloaded run-* artifacts, but locally:
+        # this job keeps its tree in EVAL_OUT. No baseline is
+        # downloaded — the v1 `scores` baseline measures the v1 council,
+        # and pooling v2 rounds into it would corrupt both signals. A
+        # tree with no run records fails the job: the council never
+        # produced a scored round.
+        if: always()
+        env:
+          SHA: ${{ github.sha }}
+        run: |
+          EVAL_OUT="${EVAL_OUT:-$RUNNER_TEMP/eval-out}"
+          mkdir -p "$EVAL_OUT"
+          if ! find "$EVAL_OUT" -name run.json -print -quit | grep -q .; then
+            echo "No run records: the run stopped before writing run.json. See the council-v2-run artifact's run.log." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          .eval/score.sh --in "$EVAL_OUT" --out "$RUNNER_TEMP/scores"
+          cat "$RUNNER_TEMP/scores/report.md" >> "$GITHUB_STEP_SUMMARY"
+          echo "Commit under test: $SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Assert verdict, provenance, usage and model mismatch
+        # CI-FR-009: assert a finalized verdict plus intact provenance,
+        # usage and model reporting on the stored run tree; any missing
+        # field exits 1 and fails the job (FR-017). The cost/tokens
+        # check accepts a run whose only turns ended finish:"error"
+        # (CI-FR-010), and a model mismatch is reported, not failed —
+        # the v2 executor fails a mis-answered child itself, surfacing
+        # here as a non-finalized verdict. CI-FR-010: the script also
+        # asserts the interrupt coverage (a finish:"error" session, a
+        # failed run on an ok round's ledger, no tokens on error
+        # sessions) and the synthetic-parent guard (one terminal record
+        # per planned child: the dispatch ledger and the final
+        # run_counts.total against the round's plan size). See the job
+        # comment above for why the assertions read the stored tree.
+        if: always()
+        env:
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          EVAL_OUT="${EVAL_OUT:-$RUNNER_TEMP/eval-out}"
+          .eval/lib/assert-council-v2.sh "$EVAL_OUT" "$EXPECTED_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the run
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: council-v2-run
+          path: ${{ env.EVAL_OUT }}
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload scores
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: council-v2-scores
+          path: ${{ runner.temp }}/scores
+          retention-days: 90
+          if-no-files-found: warn
+
+      # serve --service persists across CLI invocations and binds the
+      # fixed port 4096 shared with v1 (spike R3), so a leftover
+      # service holds the port and survives the step that started it.
+      # The runner is ephemeral, but the kill is the FR-015 contract,
+      # not housekeeping to skip.
+      - name: Kill any opencode v2 background service
+        if: always()
+        run: pkill -f "$RUNNER_TEMP/opencode-v2" || true

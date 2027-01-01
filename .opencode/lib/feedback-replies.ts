@@ -18,9 +18,10 @@
  *   and a duplicate check against the feedback cache.
  * - `writeFeedbackTriageArtifact` joins the reply outcomes to the
  *   triage items by comment identity, derives the summary counts,
- *   scans the next round number, renders and validates the
- *   feedback-triage 1.1.0 envelope, writes it atomically, and clears
- *   the command's progress state (issue #1022).
+ *   scans the next round number, names the council dispatch the round
+ *   answers, renders and validates the feedback-triage 1.2.0 envelope,
+ *   writes it atomically, and clears the command's progress state
+ *   (issue #1022, triage-dispatch-link).
  *
  * Judgment stays at the boundary (DE-006): the composed reply text,
  * the triage decision, and the human's resolve decision arrive as
@@ -54,6 +55,11 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 
 import { classifyGhFailure } from "./gh-error.js"
+import {
+  DISPATCH_ARTIFACT_DIRECTORY,
+  DISPATCH_CORRELATION_ID_PATTERN,
+  parseCouncilPrDispatch,
+} from "./review-dispatch-artifact.js"
 
 // ---------------------------------------------------------------------------
 // Contract constants
@@ -153,7 +159,7 @@ export const FEEDBACK_TRIAGE_ENVELOPE_VERSION = "1.0.0"
 export const FEEDBACK_TRIAGE_ARTIFACT_TYPE = "feedback-triage"
 
 /** Payload schema version the artifact write renders and validates. */
-export const FEEDBACK_TRIAGE_SCHEMA_VERSION = "1.1.0"
+export const FEEDBACK_TRIAGE_SCHEMA_VERSION = "1.2.0"
 
 const REPO_PATTERN = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/
 
@@ -183,12 +189,39 @@ const TitleSchema = z.string().max(MAX_TITLE_CHARS).refine((value) => value.trim
   message: "must not be blank",
 })
 
+/**
+ * What a filed issue's hidden `uf-finding` marker records about the
+ * finding (finding-action-verdict D8, FAV-FR-009). Every field is
+ * optional: the marker carries the PR plus whatever the caller knows.
+ */
+export const FindingMarkerSchema = z
+  .object({
+    severity: z.enum(["CRITICAL", "HIGH", "MEDIUM", "LOW"]).optional().describe("The finding's severity label"),
+    reviewer: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "expected an agent name such as divisor-guard")
+      .optional()
+      .describe("The reviewer that raised the finding, such as divisor-guard"),
+    file: z.string().min(1).max(1024).optional().describe("The finding's file path"),
+    action: z.enum(["act-now", "defer", "dont-act"]).optional().describe("The finding's action verdict"),
+    effort: z.enum(["S", "M", "L"]).optional().describe("The finding's effort size"),
+  })
+  .strict()
+
+/** Marker fields after validation. */
+export type FindingMarker = z.infer<typeof FindingMarkerSchema>
+
 /** Issue payload for a FILE item: the finding's title and body. */
 export const IssuePayloadSchema = z
   .object({
     title: TitleSchema.describe("Issue title: the finding summary"),
     body: BodySchema.describe(
       "Issue body: the finding, its severity, file:line, and a link to the review comment",
+    ),
+    finding: FindingMarkerSchema.optional().describe(
+      "The finding's severity, reviewer, file, action and effort; the tool appends them to the body as a hidden uf-finding marker",
     ),
   })
   .strict()
@@ -269,6 +302,9 @@ export const FileFeedbackIssueInputSchema = z
     comment_id: CommentIdSchema.describe("REST id of the comment that raised the finding (the cache key)"),
     title: TitleSchema.describe("Issue title"),
     body: BodySchema.describe("Issue body"),
+    finding: FindingMarkerSchema.optional().describe(
+      "The finding's severity, reviewer, file, action and effort; the tool appends them to the body as a hidden uf-finding marker",
+    ),
   })
   .strict()
 
@@ -305,6 +341,14 @@ export type CreateChildIssueInput = z.infer<typeof CreateChildIssueInputSchema>
 
 /** A git commit SHA, short (7 hex) or full (40 hex), as git prints it. */
 const CommitShaSchema = z.string().regex(/^[0-9a-f]{7,40}$/i, "expected a git commit SHA")
+
+/** A full, lowercase git commit SHA — the shape a frozen PR head has. */
+const FullCommitShaSchema = z.string().regex(/^[0-9a-f]{40}$/, "expected a 40-character lowercase commit SHA")
+
+/** A review-dispatch correlation ID (the dispatch schema's uuid shape). */
+const DispatchCorrelationIdSchema = z
+  .string()
+  .regex(DISPATCH_CORRELATION_ID_PATTERN, "expected a review-dispatch correlation ID (uuid)")
 
 /**
  * One triage item for the artifact write (design D2): the
@@ -438,6 +482,14 @@ export const WriteFeedbackTriageArtifactInputSchema = z
       "Current HEAD SHA at call time — after fixes are committed, or the pre-fix HEAD when no fixes were needed; never the frozen ingest-time head_sha after fixes",
     ),
     backlog_item_id: z.string().min(1).max(256).describe("Linked issue number or PR-N"),
+    head_sha: FullCommitShaSchema.optional().describe(
+      "The PR head this round triaged: the frozen ingest-time head_sha, never the post-fix commit. " +
+        "Recorded in the payload and used to find the council dispatch the round answers",
+    ),
+    dispatch_correlation_id: DispatchCorrelationIdSchema.optional().describe(
+      "correlation_id of the council dispatch this round answers, when the caller knows it; " +
+        "omit it to let the tool find the newest review-council dispatch for this PR at head_sha",
+    ),
     items: z
       .array(FeedbackTriageItemSchema)
       .min(1)
@@ -633,7 +685,7 @@ export interface FeedbackTriageSummaryCounts {
 /**
  * The feedback-triage artifact envelope: the standard schema wrapper
  * (producer identity, envelope version, timestamp, artifact type,
- * schema version, context) around the 1.1.0 payload. Field names and
+ * schema version, context) around the 1.2.0 payload. Field names and
  * order match the Section 4.7 envelope the hand-written artifacts
  * used, so the bytes are unchanged for the same inputs.
  */
@@ -642,7 +694,7 @@ export interface FeedbackTriageArtifactEnvelope {
   readonly version: "1.0.0"
   readonly timestamp: string
   readonly artifact_type: "feedback-triage"
-  readonly schema_version: "1.1.0"
+  readonly schema_version: "1.2.0"
   readonly context: {
     readonly branch: string
     readonly commit: string
@@ -653,6 +705,8 @@ export interface FeedbackTriageArtifactEnvelope {
     readonly pr_url: string
     readonly branch: string
     readonly round: number
+    readonly dispatch_correlation_id?: string
+    readonly head_sha?: string
     readonly items: readonly FeedbackTriagePayloadItem[]
     readonly summary: FeedbackTriageSummaryCounts
   }
@@ -709,6 +763,64 @@ export interface FeedbackReplyDeps {
    * same branch-keyed state path the `clear_progress` tool uses.
    */
   readonly clearProgress?: () => void
+  /**
+   * The label to add to issues filed for feedback findings, or null for
+   * none (finding-action-verdict D8): `feedback.issue_label` in
+   * `.uf/config.yaml`. Read at filing time; unset means no label.
+   */
+  readonly issueLabel?: () => string | null
+}
+
+/**
+ * The hidden marker a filed feedback issue ends with
+ * (finding-action-verdict D8, FAV-FR-009):
+ * `<!-- uf-finding: {"pr":N,"severity":…,…} -->`, keys in a fixed order
+ * and only those given. `<`, `>` and `&` are JSON-escaped so no value can
+ * close the comment.
+ */
+export function findingMarker(prNumber: number, finding: FindingMarker): string {
+  const fields: Record<string, string | number> = { pr: prNumber }
+  for (const key of ["severity", "reviewer", "file", "action", "effort"] as const) {
+    const value = finding[key]
+    if (value !== undefined) fields[key] = value
+  }
+  const json = JSON.stringify(fields).replace(/[<>&]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`)
+  return `<!-- uf-finding: ${json} -->`
+}
+
+/** The issue body as filed: the composed body, then the marker when the finding is given. */
+export function feedbackIssueBody(prNumber: number, body: string, finding: FindingMarker | undefined): string {
+  return finding === undefined ? body : `${body.trimEnd()}\n\n${findingMarker(prNumber, finding)}`
+}
+
+/** Longest label `gh issue create --label` gets from config; commas would split it. */
+const ISSUE_LABEL_PATTERN = /^[^,\n]{1,50}$/
+
+/**
+ * Read `feedback.issue_label` from `<cwd>/.uf/config.yaml`
+ * (finding-action-verdict D8). Returns null when the file, the key or a
+ * YAML parser is missing, when the file does not parse, or when the value
+ * is not a usable label: filing never fails over the label.
+ */
+export function readFeedbackIssueLabel(cwd: string, parseYaml: ((text: string) => unknown) | null): string | null {
+  if (parseYaml === null) return null
+  let text: string
+  try {
+    text = readFileSync(join(cwd, ".uf", "config.yaml"), "utf8")
+  } catch {
+    return null
+  }
+  let doc: unknown
+  try {
+    doc = parseYaml(text)
+  } catch {
+    return null
+  }
+  const feedback = typeof doc === "object" && doc !== null ? (doc as Record<string, unknown>).feedback : undefined
+  const label = typeof feedback === "object" && feedback !== null ? (feedback as Record<string, unknown>).issue_label : undefined
+  if (typeof label !== "string") return null
+  const trimmed = label.trim()
+  return ISSUE_LABEL_PATTERN.test(trimmed) ? trimmed : null
 }
 
 // ---------------------------------------------------------------------------
@@ -982,7 +1094,7 @@ export function writeFeedbackState(cwd: string, prNumber: number, state: Feedbac
 // ---------------------------------------------------------------------------
 
 /**
- * Payload item mirror of `schemas/feedback-triage/v1.1.0.schema.json`:
+ * Payload item mirror of `schemas/feedback-triage/v1.2.0.schema.json`:
  * the required fields, the four enums, the nullable fields, and
  * `additionalProperties: false` (`.strict()`). Optional fields are
  * `.optional()`, not defaulted — the mirror validates artifacts as
@@ -1034,7 +1146,7 @@ export const FeedbackTriageSummaryPayloadSchema = z
   .strict()
 
 /**
- * The payload zod mirror of `schemas/feedback-triage/v1.1.0.schema.json`
+ * The payload zod mirror of `schemas/feedback-triage/v1.2.0.schema.json`
  * (design D4). A rendered artifact that fails this validation is never
  * written; the mirror is the last gate before the atomic write.
  */
@@ -1044,6 +1156,8 @@ export const FeedbackTriagePayloadSchema = z
     pr_url: z.string(),
     branch: z.string(),
     round: z.number().int(),
+    dispatch_correlation_id: DispatchCorrelationIdSchema.optional(),
+    head_sha: FullCommitShaSchema.optional(),
     items: z.array(FeedbackTriagePayloadItemSchema),
     summary: FeedbackTriageSummaryPayloadSchema,
   })
@@ -1088,6 +1202,50 @@ export function nextRoundNumber(cwd: string, prNumber: number): number {
   return max + 1
 }
 
+/**
+ * The council dispatch a feedback round answers (triage-dispatch-link
+ * design D2): the newest review-council PR dispatch in the dispatch
+ * store for `prNumber` whose reviewed head is `headSha`, by envelope
+ * timestamp with the file name breaking ties. Undefined when the store
+ * is missing or unreadable or holds no such dispatch — the link is
+ * optional, so an unreadable artifact is skipped rather than failing
+ * the triage write.
+ *
+ * @param cwd Repository root holding `.uf/artifacts/dispatch/`.
+ * @param prNumber The pull request the round triaged.
+ * @param headSha The PR head the round triaged (frozen ingest-time head).
+ * @returns The dispatch's correlation ID, or undefined.
+ */
+export function findAnsweredDispatch(cwd: string, prNumber: number, headSha: string): string | undefined {
+  const dir = resolve(cwd, DISPATCH_ARTIFACT_DIRECTORY)
+  let names: string[]
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return undefined
+  }
+  let best: { correlationId: string; writtenAt: number; source: string } | undefined
+  for (const name of names) {
+    if (!name.endsWith(".json") || name.endsWith(".failure.json")) continue
+    let raw: string
+    try {
+      raw = readFileSync(resolve(dir, name), "utf-8")
+    } catch {
+      continue
+    }
+    const dispatch = parseCouncilPrDispatch(raw, name)
+    if (dispatch === null || dispatch.prNumber !== prNumber || dispatch.headSha !== headSha) continue
+    if (
+      best === undefined ||
+      dispatch.writtenAt > best.writtenAt ||
+      (dispatch.writtenAt === best.writtenAt && dispatch.source > best.source)
+    ) {
+      best = dispatch
+    }
+  }
+  return best?.correlationId
+}
+
 /** The joined issue identity for one FILE item: what the reply run reported. */
 export interface JoinedFiledIssue {
   readonly number: number | null
@@ -1130,18 +1288,23 @@ export function joinFiledIssues(input: WriteFeedbackTriageArtifactInput): Readon
  * `additionalProperties: false`. Items render in input order — the
  * order the command presents them, matching Section 4.6's posting
  * order. The envelope is validated by construction; the payload is
- * validated separately against the 1.1.0 mirror before anything is
+ * validated separately against the 1.2.0 mirror before anything is
  * written.
+ *
+ * `dispatch_correlation_id` and `head_sha` render only when known
+ * (absent means unknown in 1.2.0).
  *
  * @param input The validated artifact input.
  * @param round The round number the directory scan derived.
  * @param timestamp ISO 8601 write-time stamp for the envelope.
+ * @param dispatchCorrelationId The council dispatch the round answers, when known.
  * @returns The complete artifact envelope, ready to serialize.
  */
 export function renderFeedbackTriageArtifact(
   input: WriteFeedbackTriageArtifactInput,
   round: number,
   timestamp: string,
+  dispatchCorrelationId?: string,
 ): FeedbackTriageArtifactEnvelope {
   const joined = joinFiledIssues(input)
   const items: FeedbackTriagePayloadItem[] = input.items.map((item) => {
@@ -1195,6 +1358,8 @@ export function renderFeedbackTriageArtifact(
       pr_url: input.pr_url,
       branch: input.branch,
       round,
+      ...(dispatchCorrelationId === undefined ? {} : { dispatch_correlation_id: dispatchCorrelationId }),
+      ...(input.head_sha === undefined ? {} : { head_sha: input.head_sha }),
       items,
       summary,
     },
@@ -1387,11 +1552,13 @@ function writeArtifactFile(cwd: string, prNumber: number, round: number, content
 }
 
 /**
- * Render and write the feedback-triage 1.1.0 artifact in one call
- * (issue #1022, designs D2 through D7): join the reply outcomes to
- * the FILE items by comment identity, derive the summary counts, scan
- * the next round number, render the envelope, validate the payload
- * against the 1.1.0 zod mirror (a failure writes nothing), write it
+ * Render and write the feedback-triage 1.2.0 artifact in one call
+ * (issue #1022, designs D2 through D7; triage-dispatch-link): join the
+ * reply outcomes to the FILE items by comment identity, derive the
+ * summary counts, scan the next round number, name the council
+ * dispatch the round answers (the caller's id, else
+ * `findAnsweredDispatch` at `head_sha`), render the envelope, validate
+ * the payload against the 1.2.0 zod mirror (a failure writes nothing), write it
  * atomically under `.uf/artifacts/feedback-triage/`, and clear the
  * `uf.address-feedback` progress state through the `clearProgress`
  * hook. A clear failure is a warning, not a failed call — the
@@ -1408,12 +1575,15 @@ export function writeFeedbackTriageArtifact(
   const clock = deps.now ?? (() => new Date())
   const warnings: string[] = []
   const round = nextRoundNumber(deps.cwd, input.pr_number)
-  const artifact = renderFeedbackTriageArtifact(input, round, clock().toISOString())
+  const dispatchCorrelationId =
+    input.dispatch_correlation_id ??
+    (input.head_sha === undefined ? undefined : findAnsweredDispatch(deps.cwd, input.pr_number, input.head_sha))
+  const artifact = renderFeedbackTriageArtifact(input, round, clock().toISOString(), dispatchCorrelationId)
   const payload = FeedbackTriagePayloadSchema.safeParse(artifact.payload)
   if (!payload.success) {
     throw new FeedbackOperationError(
       "invalid_input",
-      `the rendered feedback-triage payload failed 1.1.0 validation: ${payload.error.issues
+      `the rendered feedback-triage payload failed 1.2.0 validation: ${payload.error.issues
         .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
         .join("; ")}`,
     )
@@ -1475,13 +1645,15 @@ function createIssue(
   repo: string,
   title: string,
   body: string,
+  label: string | null = null,
 ): { number: number; url: string; attempts: number } {
+  const labelArgs = label === null ? [] : ["--label", label]
   let last: FeedbackError = { code: "api_error", message: "gh issue create did not run", retryable: false }
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     let output: string
     try {
       output = withTempFile("issue-body.md", body, (bodyPath) =>
-        deps.gh(["issue", "create", "--repo", repo, "--title", title, "--body-file", bodyPath], deps.cwd),
+        deps.gh(["issue", "create", "--repo", repo, "--title", title, "--body-file", bodyPath, ...labelArgs], deps.cwd),
       )
     } catch (err: unknown) {
       last = classifyGhError(err)
@@ -1715,7 +1887,13 @@ export function fileFeedbackIssue(input: FileFeedbackIssueInput, deps: FeedbackR
       attempts: 0,
     }
   }
-  const created = createIssue(deps, repo, input.title, input.body)
+  const created = createIssue(
+    deps,
+    repo,
+    input.title,
+    feedbackIssueBody(input.pr_number, input.body, input.finding),
+    deps.issueLabel?.() ?? null,
+  )
   const record =
     state.replies[key] ??
     newRecord({ comment_kind: input.comment_kind, comment_id: input.comment_id, decision: "file" }, now)
@@ -1835,7 +2013,13 @@ export function postFeedbackReplies(input: PostFeedbackRepliesInput, deps: Feedb
 
     if (item.decision === "file" && cachedIssue === null && item.issue !== undefined) {
       try {
-        const created = createIssue(deps, repo, item.issue.title, item.issue.body)
+        const created = createIssue(
+          deps,
+          repo,
+          item.issue.title,
+          feedbackIssueBody(input.pr_number, item.issue.body, item.issue.finding),
+          deps.issueLabel?.() ?? null,
+        )
         record.issue_number = created.number
         record.issue_url = created.url
         record.updated_at = clock().toISOString()

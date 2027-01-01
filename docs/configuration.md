@@ -75,6 +75,7 @@ Controls what `uf init` deploys when scaffolding a new project.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `language` | string | `auto` | Target language for scaffold templates. Auto-detected from the project if omitted. |
+| `probe_timeout_seconds` | string | `5` | Seconds before `uf init`'s opencode version probe expires (1-60); an expired, failed, or unknown-major probe fails the emission closed. |
 
 Valid values for `language`: `auto`, `go`, `typescript`,
 `python`, `rust`.
@@ -117,6 +118,7 @@ Controls how `uf setup` installs tools.
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `package_manager` | string | `auto` | System package manager to use. |
+| `npm_timeout_seconds` | string | `120` | Seconds per npm network step for `--opencode v2` installs (1-900). |
 | `skip` | list of strings | `[]` | Tool names to skip during installation. |
 | `tools` | map of string to `ToolConfig` | `{}` | Per-tool install method overrides. |
 
@@ -163,7 +165,7 @@ sessions.
 |-------|------|---------|-------------|
 | `runtime` | string | `auto` | Container runtime. |
 | `backend` | string | `auto` | Sandbox backend. |
-| `image` | string | `quay.io/unbound-force/opencode-dev:latest` | Container image to use. |
+| `image` | string | *(unset)* | Container image. Unset by default: auto-selected from the host's opencode major (`:v1`/`:v2`; `:latest` when opencode is missing). |
 | `resources.memory` | string | `8g` | Memory limit for the container. |
 | `resources.cpus` | string | `4` | CPU limit for the container. |
 | `mode` | string | `isolated` | Sandbox isolation mode. |
@@ -195,11 +197,26 @@ Valid values for `ide`: `none`, `vscode`, `openvscode`,
 | `UF_SANDBOX_UIDMAP` | `sandbox.uid_map` (set to `1` or `true`) |
 | `UF_SANDBOX_IDE` | `sandbox.ide` |
 
+**Image precedence and validation:** `uf sandbox` resolves its
+image in this order: the `--image` flag, then `UF_SANDBOX_IMAGE`,
+then `sandbox.image`, then auto-selection from the host's
+opencode major (`:v1` for major 1, `:v2` for major 2; `:latest`
+when opencode is missing). An explicit value is used exactly as
+given and is validated before the container runtime runs: empty
+values, values over 512 characters, whitespace or control
+characters, and references outside the conservative
+`registry/repo:tag` or `registry/repo@digest` shape fail with an
+error naming the offending source. Auto-selected images are
+pulled and the container is created from the pulled digest
+(`<repository>@sha256:<digest>`), never from the movable tag.
+
 ```yaml
 sandbox:
   runtime: podman
   backend: podman
-  image: quay.io/unbound-force/opencode-dev:latest
+  # image is optional; unset, the sandbox auto-selects :v1/:v2
+  # from the host's opencode major:
+  image: quay.io/unbound-force/opencode-dev:v2
   resources:
     memory: 16g
     cpus: "8"
@@ -278,23 +295,35 @@ defaults.
 
 | File | Purpose |
 |------|---------|
-| `.uf/review-matrix.yaml` | Named model profiles and ordered per-mode, per-agent run arrays, plus `limits` (persona/run/timeout/cost). Project-owned: seeded once on first deploy, survives plain `uf init` re-runs, reset to canonical only by `--force`. |
+| `.uf/review-matrix.yaml` | Named model profiles and ordered per-mode, per-agent run arrays, plus `limits` (persona/run/timeout/cost) and the optional `disabled` opt-out (a flat agent list or a per-mode mapping). Project-owned: seeded once on first deploy, merged on plain `uf init` re-runs (missing shipped reviewers appended, everything else preserved), reset to canonical only by `--force`. |
 | `.uf/review-matrix.override.yaml` | Per-developer model/variant overrides for specific profile tiers. Only `profiles.<tier>.[model, variant]` paths are permitted (whitelist). Gitignored — each developer maintains their own; seeded once as a comment-only stub on first `uf init` (or `uf init --overrides`), never modified afterwards, not even by `--force`. |
 | `.uf/reviewer-capabilities.yaml` | Classifies each Divisor persona as review or content and declares its ordered review scopes. Project-owned: seeded once on first deploy, survives plain `uf init` re-runs, reset to canonical only by `--force`. |
 | `.uf/sibling-repos.yaml` | Declares the sibling repositories eligible for bounded evidence acquisition. |
 | `.uf/preflight.yaml` | Project-declared pre-flight checks (`name`, `run`, `args`, `requires`, `paths`, `gate: required\|advisory`, `timeout_seconds`) run by the `uf_preflight_declared_checks` tool (pre-flight Phase 2b) alongside the tools detected from config files. Each check runs with the repository root as its working directory — a merge-base worktree during `soft-gate` baseline re-runs — with `UF_PREFLIGHT_PROJECT_ROOT` always set to the primary checkout root for config discovery. Never mapped to a CI check, so every mode runs them; in `soft-gate` the tool classifies required failures against a merge-base worktree. Project-owned: seeded once as an empty template, survives plain `uf init` re-runs, reset only by `--force`. |
 
 `.uf/review-matrix.yaml` and `.uf/reviewer-capabilities.yaml` are the
-review-config files and share identical scaffold ownership semantics:
-each is a project-owned extension point, seeded once on first deploy
-from the embedded canonical asset, skipped on plain `uf init` re-runs
-(locally added `reviewers:` entries and matrix customizations survive
-byte-for-byte), and reset to the canonical asset only by
-`uf init --force` -- a destructive reset for both files that discards
-local entries. `.uf/review-matrix.override.yaml` is deliberately
-different: it is gitignored, per-developer, seeded once as a
-comment-only stub on first `uf init` (or `uf init --overrides`),
-and never modified afterwards -- not even by `--force`.
+review-config files: each is a project-owned extension point, seeded
+once on first deploy from the embedded canonical asset and reset to
+the canonical asset only by `uf init --force` -- a destructive reset
+for both files that discards local entries. Their plain `uf init`
+re-run behavior differs. `.uf/reviewer-capabilities.yaml` is skipped
+entirely (locally added `reviewers:` entries survive byte-for-byte),
+while `.uf/review-matrix.yaml` receives a non-destructive merge:
+every shipped review-capable persona missing from a mode's `advisor`
+list is appended, with profiles, defaults, `always`, `runs`,
+`limits`, custom agents, and inline comments preserved, and the file
+reported under `updated` naming each reviewer added. The merge never
+re-adds a reviewer listed under `disabled` -- a flat agent list
+applying to all modes, or a per-mode mapping such as
+`disabled: { code: [divisor-curator] }` -- and dispatch skips a
+disabled reviewer in normal and full mode, taking precedence over
+explicit `runs` targets. `uf doctor` warns when a shipped reviewer
+is neither listed nor disabled in a mode, and always warns when a
+security-class reviewer is disabled. `.uf/review-matrix.override.yaml`
+is deliberately different: it is gitignored, per-developer, seeded
+once as a comment-only stub on first `uf init` (or `uf init
+--overrides`), and never modified afterwards -- not even by
+`--force`.
 
 Each file has a corresponding JSON Schema under `schemas/` (and a
 scaffold mirror under `internal/scaffold/assets/uf/schemas/`), so invalid

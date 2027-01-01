@@ -44,6 +44,22 @@ func validateIDE(ide string) error {
 // using devcontainer.json configuration. DevPod is invoked
 // as a subprocess via the ExecCmd injection pattern (D1:
 // subprocess only, no Go library imports).
+//
+// Port contract (SBX-FR-049, task 4.3): DevPod owns the
+// host-side publish. It forwards the workspace's
+// devcontainer.json forwardPorts — both sides
+// DefaultServerPort in the template `uf sandbox init`
+// writes — and `devpod up` accepts no port argument, so
+// this backend never scans for a free host port and never
+// retries a bind race; the task 4.1/4.2 scan-and-retry
+// machinery applies only where the backend controls the
+// publish (recorded decision: "DevPod manages its own port
+// forwarding", openspec/changes/fix-devcontainer-forward-ports
+// Non-Goals). The port report sites below (attachOrDetach,
+// Status, Attach) resolve through serverPort: no DevPod
+// path records Options.ServerPort, so the reported port is
+// DefaultServerPort, coherent with the waitForHealth and
+// health-endpoint major probes on the same helper.
 type DevPodBackend struct{}
 
 // Name returns the backend identifier.
@@ -74,6 +90,12 @@ func (b *DevPodBackend) Create(opts Options) error {
 	opts.defaults()
 	opts = DefaultConfig(opts)
 
+	// Deferred explicit-image validation failure (SBX-FR-046) —
+	// see DefaultConfig.
+	if err := opts.imageValidationError; err != nil {
+		return err
+	}
+
 	// Pre-flight: verify DevPod >= 0.5.0 (D5b).
 	if err := checkDevPodVersion(opts); err != nil {
 		return err
@@ -84,7 +106,7 @@ func (b *DevPodBackend) Create(opts Options) error {
 		".devcontainer", "devcontainer.json")
 	if _, err := opts.ReadFile(dcPath); err != nil {
 		return fmt.Errorf(
-			".devcontainer/devcontainer.json not found — "+
+			".devcontainer/devcontainer.json not found — " +
 				"run `uf sandbox init` to create it")
 	}
 
@@ -166,6 +188,12 @@ func (b *DevPodBackend) Create(opts Options) error {
 func (b *DevPodBackend) Start(opts Options) error {
 	opts.defaults()
 	opts = DefaultConfig(opts)
+
+	// Deferred explicit-image validation failure (SBX-FR-046) —
+	// see DefaultConfig.
+	if err := opts.imageValidationError; err != nil {
+		return err
+	}
 
 	// Validate IDE before building args — fail early with
 	// a clear error listing valid values (D3).
@@ -289,13 +317,30 @@ func (b *DevPodBackend) startServerViaSSH(opts Options, wsName string) error {
 		return fmt.Errorf("unsafe workspace name %q: "+
 			"must match [a-z0-9][a-z0-9-]*[a-z0-9]", wsName)
 	}
+	// The serve command below is major-agnostic (SBX-FR-048,
+	// verified against v1.19.0 and npm-installed
+	// @opencode/cli@2.7.0): it passes only `--port`, which both
+	// majors accept. v2 dropped `--pure` and `--mdns`/
+	// `--mdns-domain` from `opencode serve`, but this command
+	// never passed them, so no flag changes are needed for v2.
+	// SBX-FR-049 (task 4.3): the serve port below is the
+	// container-side bind, which stays DefaultServerPort —
+	// DevPod forwards host DefaultServerPort to container
+	// DefaultServerPort from the workspace's devcontainer.json
+	// forwardPorts, so serving on any other port would strand
+	// the server behind the forwarding. The host side of that
+	// mapping is DevPod's to bind (the backend does not
+	// control the publish), so no free-port scan or bind-race
+	// retry runs on this path. The rendered command is pinned
+	// by TestDevPodStartServerViaSSH_ServeFlagsCompatibleWithV2.
 	_, err := opts.ExecCmd("devpod", "ssh", wsName,
 		"--start-services=false",
 		"--workdir", "/",
 		"--command",
-		"cd /workspaces/"+wsName+
-			" && nohup opencode serve --port 4096"+
-			" > /tmp/opencode-server.log 2>&1 &")
+		fmt.Sprintf("cd /workspaces/%s"+
+			" && nohup opencode serve --port %d"+
+			" > /tmp/opencode-server.log 2>&1 &",
+			wsName, DefaultServerPort))
 	return err
 }
 
@@ -304,7 +349,13 @@ func (b *DevPodBackend) startServerViaSSH(opts Options, wsName string) error {
 // set, prints the server URL and returns. Otherwise,
 // attaches the TUI.
 func (b *DevPodBackend) attachOrDetach(opts Options) error {
-	serverURL := fmt.Sprintf("http://localhost:%d", DefaultServerPort)
+	// SBX-FR-049 (task 4.3): DevPod owns the host-side
+	// forwarding, so no DevPod path records a resolved port
+	// and serverPort stays DefaultServerPort here. Threaded
+	// through the shared helper to stay coherent with the
+	// waitForHealth probe Create/Start just ran on the same
+	// port.
+	serverURL := fmt.Sprintf("http://localhost:%d", serverPort(opts))
 	if opts.Detach {
 		fmt.Fprintf(opts.Stdout,
 			"Sandbox ready (detached).\nServer: %s\n", serverURL)
@@ -352,14 +403,21 @@ func (b *DevPodBackend) Status(opts Options) (WorkspaceStatus, error) {
 		Persistent: true,
 		Mode:       opts.Mode,
 		ProjectDir: opts.ProjectDir,
-		ServerURL:  fmt.Sprintf("http://localhost:%d", DefaultServerPort),
+		// SBX-FR-049 (task 4.3): serverPort keeps the reported
+		// URL coherent with the health probe; DevPod never
+		// records a resolved port, so this is DefaultServerPort.
+		ServerURL: fmt.Sprintf("http://localhost:%d", serverPort(opts)),
 	}
 
 	return ws, nil
 }
 
 // Attach connects the TUI to the running DevPod workspace's
-// OpenCode server via opencode attach.
+// OpenCode server through the host's opencode client. The
+// invocation is per-major (SBX-FR-048): `opencode attach <url>`
+// on v1, the global `opencode --server <url>` on v2 — v2 removed
+// the `attach` subcommand (verified against v1.19.0 and
+// @opencode/cli@2.7.0).
 func (b *DevPodBackend) Attach(opts Options) error {
 	opts.defaults()
 
@@ -368,8 +426,33 @@ func (b *DevPodBackend) Attach(opts Options) error {
 			"opencode not found. Install: brew install anomalyco/tap/opencode")
 	}
 
-	serverURL := fmt.Sprintf("http://localhost:%d", DefaultServerPort)
-	return opts.ExecInteractive("opencode", "attach", serverURL)
+	// Pre-attach version mismatch guard (SBX-FR-047, design.md D3):
+	// attach is refused unless the host and container opencode majors
+	// are both readable and equal — ensureVersionMatch fails closed on
+	// a mismatch or an unobtainable major on either side. DevPod
+	// workspaces have no podman-inspectable container on ssh
+	// providers, so the container-image source is skipped (empty
+	// container name) and the image-label source yields nothing by
+	// design; the guard degrades to the health endpoint, failing
+	// closed when that yields nothing too (design.md D3: no bypass
+	// for this path). The matched major it returns selects the
+	// per-major attach argv below (SBX-FR-048).
+	hostMajor, err := ensureVersionMatch(opts, "")
+	if err != nil {
+		return err
+	}
+
+	// SBX-FR-049 (task 4.3): the URL reports the same port the
+	// mismatch guard's health-endpoint source just probed
+	// (serverMajorFromHealthEndpoint resolves through serverPort
+	// too), so the attach client can never target a port the
+	// guard did not vouch for. DevPod owns the host-side
+	// forwarding and never records a resolved port, so this
+	// stays DefaultServerPort on every real DevPod run.
+	serverURL := fmt.Sprintf("http://localhost:%d", serverPort(opts))
+	// SBX-FR-048: per-major attach argv — v1 `attach <url>`,
+	// v2 global `--server <url>`.
+	return opts.ExecInteractive("opencode", buildAttachArgs(hostMajor, serverURL)...)
 }
 
 // parseDevPodVersion runs `devpod version` and parses the

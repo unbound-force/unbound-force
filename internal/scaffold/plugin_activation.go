@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
 )
 
 const (
@@ -23,10 +25,19 @@ const (
 	pluginProbeDirectoryName = "uf-review-plugin-probe"
 )
 
-type runtimeVersion struct {
-	major uint32
-	minor uint32
-	patch uint32
+// runtimeVersion re-exports the shared version type from
+// internal/runtimeversion, the sole opencode version decision point
+// (SC-FR-025, design D1). The alias keeps existing callers compiling
+// after the probe moved into the leaf package; it must stay an alias so
+// scaffold cannot re-implement detection.
+type runtimeVersion = runtimeversion.Version
+
+// parseRuntimeVersion re-exports the shared strict version parser from
+// internal/runtimeversion so existing callers (node and npm runtime
+// validation) compile unchanged. It must stay a thin delegation:
+// scaffold MUST NOT grow a second version detector (SC-FR-025).
+func parseRuntimeVersion(output []byte, allowVPrefix bool) (runtimeVersion, error) {
+	return runtimeversion.Parse(output, allowVPrefix)
 }
 
 type pluginActivationResult struct {
@@ -68,6 +79,12 @@ func activateReviewPlugins(opts *Options) pluginActivationResult {
 
 func installAndActivateReviewPlugins(opts *Options) ([]string, []byte, error) {
 	opencodeDir := filepath.Join(opts.TargetDir, ".opencode")
+	// Symlink guard (SC-FR-025): npm installs, the probe directory, and
+	// the plugin stage all live under .opencode/ — refuse a tree whose
+	// resolution escapes the target or loops before running anything.
+	if guardErr := checkWritePath(opts.TargetDir, opencodeDir); guardErr != nil {
+		return nil, nil, fmt.Errorf("activate review plugins: %w", guardErr)
+	}
 	npmPath, output, err := validatePluginRuntime(opts, opencodeDir)
 	if err != nil {
 		return nil, output, err
@@ -132,7 +149,7 @@ func validatePluginRuntime(opts *Options, workingDir string) (string, []byte, er
 		return "", nodeOutput, fmt.Errorf("malformed Node.js version (detected %q): %w; %s",
 			string(nodeOutput), err, pluginRuntimeRemediation)
 	}
-	if nodeVersion.major < 20 || nodeVersion.major > 24 {
+	if nodeVersion.Major < 20 || nodeVersion.Major > 24 {
 		return "", nodeOutput, fmt.Errorf("unsupported Node.js version (detected %q): require Node 20 through 24; %s",
 			string(nodeOutput), pluginRuntimeRemediation)
 	}
@@ -151,67 +168,11 @@ func validatePluginRuntime(opts *Options, workingDir string) (string, []byte, er
 		return "", npmOutput, fmt.Errorf("malformed npm version (detected %q): %w; %s",
 			string(npmOutput), err, pluginRuntimeRemediation)
 	}
-	if npmVersion.major < 10 || npmVersion.major > 11 {
+	if npmVersion.Major < 10 || npmVersion.Major > 11 {
 		return "", npmOutput, fmt.Errorf("unsupported npm version (detected %q): require npm 10 through 11; %s",
 			string(npmOutput), pluginRuntimeRemediation)
 	}
 	return npmPath, nil, nil
-}
-
-func parseRuntimeVersion(output []byte, allowVPrefix bool) (runtimeVersion, error) {
-	value := string(output)
-	if strings.HasSuffix(value, "\r\n") {
-		value = strings.TrimSuffix(value, "\r\n")
-	} else if strings.HasSuffix(value, "\n") {
-		value = strings.TrimSuffix(value, "\n")
-	}
-	value = trimASCIISpaceAndTab(value)
-	if allowVPrefix && strings.HasPrefix(value, "v") {
-		value = value[1:]
-	}
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return runtimeVersion{}, fmt.Errorf("version must contain exactly three ASCII decimal components")
-	}
-
-	components := [3]uint32{}
-	for index, part := range parts {
-		component, err := parseUint32VersionComponent(part)
-		if err != nil {
-			return runtimeVersion{}, fmt.Errorf("version component %d: %w", index+1, err)
-		}
-		components[index] = component
-	}
-	return runtimeVersion{major: components[0], minor: components[1], patch: components[2]}, nil
-}
-
-func trimASCIISpaceAndTab(value string) string {
-	return strings.Trim(value, " \t")
-}
-
-func parseUint32VersionComponent(value string) (uint32, error) {
-	if value == "" {
-		return 0, fmt.Errorf("component is empty")
-	}
-	if len(value) > 1 && value[0] == '0' {
-		return 0, fmt.Errorf("leading zeroes are not allowed")
-	}
-	if len(value) > 10 {
-		return 0, fmt.Errorf("component exceeds uint32")
-	}
-
-	var parsed uint32
-	for _, character := range []byte(value) {
-		if character < '0' || character > '9' {
-			return 0, fmt.Errorf("component must contain ASCII digits only")
-		}
-		digit := uint32(character - '0')
-		if parsed > (^uint32(0)-digit)/10 {
-			return 0, fmt.Errorf("component exceeds uint32")
-		}
-		parsed = parsed*10 + digit
-	}
-	return parsed, nil
 }
 
 func stageReviewPluginSources(opts *Options, stageRoot string) error {
@@ -221,10 +182,13 @@ func stageReviewPluginSources(opts *Options, stageRoot string) error {
 		ufWorkflowPluginAsset,
 		ufFinalePluginAsset,
 		"opencode/lib/agent-executor.ts",
+		"opencode/lib/agent-executor-v2.ts",
+		"opencode/lib/executor-watchdog.ts",
 		"opencode/lib/branch-classification.ts",
 		"opencode/lib/delegation-budget.ts",
 		"opencode/lib/feedback-replies.ts",
 		"opencode/lib/gh-error.ts",
+		"opencode/lib/gh-spawn.ts",
 		"opencode/lib/model-matrix.ts",
 		"opencode/lib/preflight-declared.ts",
 		"opencode/lib/progress-state.ts",
@@ -234,6 +198,7 @@ func stageReviewPluginSources(opts *Options, stageRoot string) error {
 		"opencode/lib/review-dispatch-sibling-evidence.ts",
 		"opencode/lib/review-diff.ts",
 		"opencode/lib/review-diff-manifest.ts",
+		"opencode/lib/review-matrix-disabled.ts",
 		"opencode/lib/reviewer-manifest.ts",
 		"opencode/lib/review-threads.ts",
 		"opencode/lib/run-timeout.ts",
@@ -262,6 +227,12 @@ func runReviewPluginProbe(
 	workingDir, opencodePath, probeDirectory, stageRoot string,
 	toolDefinitions bool,
 ) error {
+	// Symlink guard (SC-FR-025): the probe directory has a fixed name and
+	// can pre-exist as a symlink — refuse escapes and loops before writing
+	// the probe source through it.
+	if guardErr := checkWritePath(opts.TargetDir, probeDirectory); guardErr != nil {
+		return fmt.Errorf("probe directory: %w", guardErr)
+	}
 	if err := opts.MkdirAll(probeDirectory, 0o755); err != nil {
 		return fmt.Errorf("create provider-free probe directory: %w", err)
 	}
@@ -276,6 +247,18 @@ func runReviewPluginProbe(
 	return nil
 }
 
+// reviewPluginProbeSource renders the provider-free probe module the
+// activation flow writes under pluginProbeDirectoryName and executes
+// through `opencode debug config` before the managed plugins become
+// auto-discoverable. The staged plugins export the dual-entry
+// PluginModule object ({ ...V2Plugin.define({id, setup}), server }) that
+// works on both opencode majors, so the tool-definition phase resolves
+// hooks through the version-independent `server` entry (the
+// @opencode-ai/plugin 1.x Plugin contract): V2Plugin.define is the
+// identity function at runtime, so the spread keys stay inert data and
+// the default export object is not callable — invoking the module
+// itself throws before any tool check runs (SC-FR-029; the probe stays
+// runtime-agnostic and adds no second version detector, SC-FR-025).
 func reviewPluginProbeSource(stageRoot string, toolDefinitions bool) string {
 	invokePath := filepath.ToSlash(filepath.Join(stageRoot, "plugins", "invoke-agent", "index.ts"))
 	reviewPath := filepath.ToSlash(filepath.Join(stageRoot, "plugins", "review-dispatch", "index.ts"))
@@ -291,10 +274,10 @@ import ufFinalePlugin from %q
 		return probe + "export default async () => ({})\n"
 	}
 	return probe + `export default async (input) => {
-  const invokeHooks = await invokeAgentPlugin(input)
-  const reviewHooks = await reviewDispatchPlugin(input)
-  const workflowHooks = await ufWorkflowPlugin(input)
-  const finaleHooks = await ufFinalePlugin(input)
+  const invokeHooks = await invokeAgentPlugin.server(input)
+  const reviewHooks = await reviewDispatchPlugin.server(input)
+  const workflowHooks = await ufWorkflowPlugin.server(input)
+  const finaleHooks = await ufFinalePlugin.server(input)
   if (typeof invokeHooks.tool?.invoke_agent !== "object") {
     throw new Error("invoke-agent did not define invoke_agent")
   }
@@ -323,6 +306,12 @@ func pluginFileURL(path string) string {
 
 func atomicallyActivateReviewPlugins(opts *Options, stageRoot string) ([]string, error) {
 	pluginsDirectory := filepath.Join(opts.TargetDir, ".opencode", "plugins")
+	// Symlink guard (SC-FR-025): the per-target refresh below self-heals
+	// symlinked plugin entries (RemoveAll removes the link, never its
+	// destination), so guarding the directory itself is sufficient.
+	if guardErr := checkWritePath(opts.TargetDir, pluginsDirectory); guardErr != nil {
+		return nil, fmt.Errorf("plugin directory: %w", guardErr)
+	}
 	if err := opts.MkdirAll(pluginsDirectory, 0o755); err != nil {
 		return nil, fmt.Errorf("create plugin auto-discovery directory: %w", err)
 	}
@@ -341,73 +330,82 @@ func atomicallyActivateReviewPlugins(opts *Options, stageRoot string) ([]string,
 		source := filepath.Join(stageRoot, "plugins", plugin.name)
 		target := filepath.Join(pluginsDirectory, plugin.name)
 		if _, statErr := opts.Stat(target); statErr == nil {
-			// Check if target is a symlink - if so, always refresh for security
-			var needsRefresh bool
-			if linfo, lstatErr := opts.Lstat(target); lstatErr == nil && (linfo.Mode()&os.ModeSymlink != 0) {
-				needsRefresh = true
-			} else if opts.Force {
-				needsRefresh = true
-			} else {
-				// Read staged content - if this fails, we should error out for security
-				stagedContent, readErr := opts.ReadFile(filepath.Join(source, "index.ts"))
-				if readErr != nil {
-					return nil, fmt.Errorf("read staged %s plugin source: %w", plugin.name, readErr)
-				}
-				// Read installed content - if this fails, refresh for safety
-				installedContent, readErr2 := opts.ReadFile(filepath.Join(target, "index.ts"))
-				needsRefresh = readErr2 != nil || !bytes.Equal(stagedContent, installedContent)
+			needsRefresh, refreshErr := pluginNeedsRefresh(opts, source, target, plugin.name)
+			if refreshErr != nil {
+				return nil, refreshErr
 			}
 			if needsRefresh {
 				// Copy the staged plugin source to the target location
 				// using read+write instead of os.Rename for cross-filesystem
 				// robustness (os.Rename of directories can fail with ENOENT
 				// on some CI runner filesystem configurations).
-				srcIndex := filepath.Join(source, "index.ts")
-				content, readErr := opts.ReadFile(srcIndex)
-				if readErr != nil {
-					return nil, fmt.Errorf("read staged %s plugin source: %w", plugin.name, readErr)
+				if err := installStagedPlugin(opts, source, target, plugin.name, true); err != nil {
+					return nil, err
 				}
-				if err := opts.RemoveAll(target); err != nil {
-					return nil, fmt.Errorf("remove existing %s plugin directory: %w", plugin.name, err)
-				}
-				if err := opts.MkdirAll(target, 0o755); err != nil {
-					return nil, fmt.Errorf("create %s plugin directory: %w", plugin.name, err)
-				}
-				destIndex := filepath.Join(target, "index.ts")
-				if err := opts.WriteFile(destIndex, content, 0o644); err != nil {
-					return nil, fmt.Errorf("write installed %s plugin source: %w", plugin.name, err)
-				}
-				if err := opts.RemoveAll(source); err != nil {
-					return nil, fmt.Errorf("remove staged %s plugin source: %w", plugin.name, err)
-				}
-				activated = append(activated, mapAssetPath(plugin.asset))
-				continue
-			} else {
-				if err := opts.RemoveAll(source); err != nil {
-					return nil, fmt.Errorf("remove staged %s plugin source: %w", plugin.name, err)
-				}
-				activated = append(activated, mapAssetPath(plugin.asset))
-				continue
+			} else if err := opts.RemoveAll(source); err != nil {
+				// Target already holds the staged bytes — drop the stage.
+				return nil, fmt.Errorf("remove staged %s plugin source: %w", plugin.name, err)
 			}
+			activated = append(activated, mapAssetPath(plugin.asset))
+			continue
 		}
-		srcIndex := filepath.Join(source, "index.ts")
-		content, readErr := opts.ReadFile(srcIndex)
-		if readErr != nil {
-			return nil, fmt.Errorf("read staged %s plugin source: %w", plugin.name, readErr)
-		}
-		if err := opts.MkdirAll(target, 0o755); err != nil {
-			return nil, fmt.Errorf("create %s plugin directory: %w", plugin.name, err)
-		}
-		destIndex := filepath.Join(target, "index.ts")
-		if err := opts.WriteFile(destIndex, content, 0o644); err != nil {
-			return nil, fmt.Errorf("write installed %s plugin source: %w", plugin.name, err)
-		}
-		if err := opts.RemoveAll(source); err != nil {
-			return nil, fmt.Errorf("remove staged %s plugin source: %w", plugin.name, err)
+		if err := installStagedPlugin(opts, source, target, plugin.name, false); err != nil {
+			return nil, err
 		}
 		activated = append(activated, mapAssetPath(plugin.asset))
 	}
 	return activated, nil
+}
+
+// pluginNeedsRefresh reports whether the installed plugin directory must
+// be replaced from the staged source: a symlinked target always
+// refreshes (a hostile link must never keep its payload), --force
+// refreshes, and a staged index.ts that cannot be read fails closed
+// while one that differs from — or cannot be compared with — the
+// installed copy refreshes for safety.
+func pluginNeedsRefresh(opts *Options, source, target, name string) (bool, error) {
+	if linfo, lstatErr := opts.Lstat(target); lstatErr == nil && (linfo.Mode()&os.ModeSymlink != 0) {
+		return true, nil
+	}
+	if opts.Force {
+		return true, nil
+	}
+	// Read staged content - if this fails, we should error out for security
+	stagedContent, readErr := opts.ReadFile(filepath.Join(source, "index.ts"))
+	if readErr != nil {
+		return false, fmt.Errorf("read staged %s plugin source: %w", name, readErr)
+	}
+	// Read installed content - if this fails, refresh for safety
+	installedContent, readErr2 := opts.ReadFile(filepath.Join(target, "index.ts"))
+	return readErr2 != nil || !bytes.Equal(stagedContent, installedContent), nil
+}
+
+// installStagedPlugin copies the staged plugin source into the
+// auto-discovery directory, replacing an existing install when replace
+// is set, and removes the staged source on success. The copy uses
+// read+write instead of os.Rename for cross-filesystem robustness
+// (os.Rename of directories can fail with ENOENT on some CI runner
+// filesystem configurations).
+func installStagedPlugin(opts *Options, source, target, name string, replace bool) error {
+	content, readErr := opts.ReadFile(filepath.Join(source, "index.ts"))
+	if readErr != nil {
+		return fmt.Errorf("read staged %s plugin source: %w", name, readErr)
+	}
+	if replace {
+		if err := opts.RemoveAll(target); err != nil {
+			return fmt.Errorf("remove existing %s plugin directory: %w", name, err)
+		}
+	}
+	if err := opts.MkdirAll(target, 0o755); err != nil {
+		return fmt.Errorf("create %s plugin directory: %w", name, err)
+	}
+	if err := opts.WriteFile(filepath.Join(target, "index.ts"), content, 0o644); err != nil {
+		return fmt.Errorf("write installed %s plugin source: %w", name, err)
+	}
+	if err := opts.RemoveAll(source); err != nil {
+		return fmt.Errorf("remove staged %s plugin source: %w", name, err)
+	}
+	return nil
 }
 
 // normalizePluginActivationOptions supplies production dependencies for direct

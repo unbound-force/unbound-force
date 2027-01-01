@@ -1,5 +1,5 @@
 import type { PluginInput, PluginModule, ToolContext } from "@opencode-ai/plugin"
-import { execFile, execFileSync, execSync } from "node:child_process"
+import { execFile, execFileSync } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
@@ -96,17 +96,17 @@ import { createMockSpawn, patchBunSpawn } from "./helpers/gh-spawn-mock.js"
 // Module-level child_process mock (hoisted by vitest)
 //
 // The registry wires defaultGitExec (execFileSync) into uf-workflow and
-// uf-finale tools and execSync (gh CLI) into uf-finale; the sibling
-// acquisition path imports execFile. All three named exports must exist
-// on the mock or plugin module loading fails. Tests configure responses
-// per case via mockGit/mockGh; the beforeEach default fails closed on
-// any unconfigured invocation so unexpected shell-outs surface as test
+// uf-finale tools; uf-finale's gh subprocesses route through the same
+// execFileSync mock as argument arrays, and the sibling acquisition
+// path imports execFile. All named exports must exist on the mock or
+// plugin module loading fails. Tests configure responses per case via
+// mockGit/mockGh; the beforeEach default fails closed on any
+// unconfigured invocation so unexpected shell-outs surface as test
 // failures instead of silent undefined-return errors.
 // ---------------------------------------------------------------------------
 
 vi.mock("node:child_process", () => ({
   execFileSync: vi.fn(),
-  execSync: vi.fn(),
   execFile: vi.fn(),
 }))
 
@@ -138,12 +138,11 @@ afterEach(async () => {
 
 beforeEach(() => {
   vi.resetAllMocks()
-  vi.mocked(execFileSync).mockImplementation((() => {
-    throw new Error("unexpected execFileSync call -- configure mockGit first")
-  }) as unknown as typeof execFileSync)
-  vi.mocked(execSync).mockImplementation((() => {
-    throw new Error("unexpected execSync call -- configure mockGh first")
-  }) as unknown as typeof execSync)
+  // Fail closed: any unconfigured subprocess invocation surfaces as a
+  // loud test failure instead of returning undefined.
+  gitResponses = {}
+  ghResponses = []
+  installSubprocessRouter()
 })
 
 /** Create an empty scratch directory tracked for afterEach cleanup. */
@@ -154,6 +153,22 @@ async function makeScratch(prefix = "uf-golden-"): Promise<string> {
 }
 
 /**
+ * Golden-project review matrix (review-matrix-source-of-truth, RD-FR-067):
+ * the shared fixture plus `divisor-testing` in `advisor.code`, so the
+ * test-review plan site (speckit.testreview.md:154 — command mode `test`
+ * maps to matrix `code` via matrixMode) pins a READY plan with
+ * divisor-testing included through matrix membership. The triage advisor
+ * list keeps divisor-testing (inherited from the shared fixture) for the
+ * triage plan site (uf.triage-issue.md:190): its test-quality issue
+ * derives `categories: ["test-quality"]`, which only testing's canonical
+ * scope intersects now that the baseline reviewers flow through
+ * relevance(). Per-test fixture — test/fixtures/review-dispatch/matrix.json
+ * stays the shared, untouched baseline.
+ */
+const goldenProjectMatrix = structuredClone(matrixFixture)
+goldenProjectMatrix.advisor.code = [...goldenProjectMatrix.advisor.code, "divisor-testing"]
+
+/**
  * Scratch project carrying the review-dispatch policy files (written as
  * JSON, parsed by the JSON-backed Bun shim) and a sibling declaration
  * whose only local candidate is missing -- the deterministic
@@ -162,7 +177,7 @@ async function makeScratch(prefix = "uf-golden-"): Promise<string> {
 async function makeScratchProject(): Promise<string> {
   const directory = await makeScratch("uf-golden-project-")
   await mkdir(join(directory, ".uf"), { recursive: true })
-  await writeFile(join(directory, ".uf", "review-matrix.yaml"), JSON.stringify(matrixFixture))
+  await writeFile(join(directory, ".uf", "review-matrix.yaml"), JSON.stringify(goldenProjectMatrix))
   await writeFile(join(directory, ".uf", "reviewer-capabilities.yaml"), JSON.stringify(manifestFixture))
   await writeFile(
     join(directory, ".uf", "sibling-repos.yaml"),
@@ -283,6 +298,40 @@ function expectOk<T>(envelope: ToolResult<T>): T {
   return envelope.data as T
 }
 
+/** Responses the shared subprocess router serves for git invocations. */
+let gitResponses: Readonly<Record<string, string>> = {}
+
+/** Responses the shared subprocess router serves for gh invocations. */
+let ghResponses: ReadonlyArray<readonly [RegExp, string]> = []
+
+/**
+ * Install the one execFileSync mock both fixture helpers route through.
+ * git invocations look up the exact `git <args joined by spaces>` key in
+ * `gitResponses`; gh invocations match ordered regexes over the joined
+ * argv against `ghResponses`. Unconfigured invocations throw -- tools
+ * that probe candidates (resolve_base_ref) treat the throw as a failed
+ * candidate and continue.
+ */
+function installSubprocessRouter(): void {
+  vi.mocked(execFileSync).mockImplementation(((command: string, args: readonly string[]) => {
+    const key = `${command} ${args.join(" ")}`
+    if (command === "git") {
+      const output = gitResponses[key]
+      if (output === undefined) {
+        throw new Error(`unexpected git invocation: ${key}`)
+      }
+      return output
+    }
+    if (command === "gh") {
+      for (const [pattern, output] of ghResponses) {
+        if (pattern.test(key)) return output
+      }
+      throw new Error(`unexpected gh invocation: ${key}`)
+    }
+    throw new Error(`unexpected subprocess invocation: ${key}`)
+  }) as unknown as typeof execFileSync)
+}
+
 /**
  * Configure execFileSync responses keyed by the exact
  * `git <args joined by spaces>` invocation. Keys absent from the map
@@ -290,28 +339,18 @@ function expectOk<T>(envelope: ToolResult<T>): T {
  * throw as a failed candidate and continue.
  */
 function mockGit(responses: Readonly<Record<string, string>>): void {
-  vi.mocked(execFileSync).mockImplementation(((command: string, args: readonly string[]) => {
-    const key = `${command} ${args.join(" ")}`
-    const output = responses[key]
-    if (output === undefined) {
-      throw new Error(`unexpected git invocation: ${key}`)
-    }
-    return output
-  }) as unknown as typeof execFileSync)
+  gitResponses = responses
+  installSubprocessRouter()
 }
 
 /**
- * Configure execSync (gh / shell) responses as ordered regex-to-output
- * pairs. gh command strings embed unpredictable temp paths (PR body
- * files), so prefix regexes key the responses.
+ * Configure execFileSync responses for gh invocations as ordered
+ * regex-to-output pairs. gh command strings embed unpredictable temp
+ * paths (PR body files), so prefix regexes key the responses.
  */
 function mockGh(responses: ReadonlyArray<readonly [RegExp, string]>): void {
-  vi.mocked(execSync).mockImplementation(((command: string) => {
-    for (const [pattern, output] of responses) {
-      if (pattern.test(command)) return output
-    }
-    throw new Error(`unexpected shell invocation: ${command}`)
-  }) as unknown as typeof execSync)
+  ghResponses = responses
+  installSubprocessRouter()
 }
 
 // Shared fake git outputs.
@@ -1395,7 +1434,7 @@ describe("golden output shapes -- write_feedback_triage_artifact (uf.address-fee
     )
 
     // Write→read: the artifact reads back from disk as the rendered envelope
-    // and its payload passes the 1.1.0 zod mirror the sample set pins.
+    // and its payload passes the 1.2.0 zod mirror the sample set pins.
     const written = JSON.parse(await readFile(data.path, "utf8")) as {
       hero: string
       artifact_type: string
@@ -1404,7 +1443,7 @@ describe("golden output shapes -- write_feedback_triage_artifact (uf.address-fee
     }
     expect(written.hero).toBe("cobalt-crush")
     expect(written.artifact_type).toBe("feedback-triage")
-    expect(written.schema_version).toBe("1.1.0")
+    expect(written.schema_version).toBe("1.2.0")
     expect(FeedbackTriagePayloadSchema.safeParse(written.payload).success).toBe(true)
 
     // The cleared progress state reads back through get_progress as absent
@@ -1617,7 +1656,7 @@ describe("golden output shapes -- uf-finale registry (9 documented sites)", () =
     const registry = await loadRegistry(UfFinalePlugin, directory)
     mockGh([
       [
-        /^gh pr create --title "Add golden tests" --body-file "/,
+        /^gh pr create --title Add golden tests --body-file /,
         "https://github.com/unbound-force/unbound-force/pull/43\n",
       ],
     ])
@@ -1703,8 +1742,17 @@ describe("golden output shapes -- uf-finale registry (9 documented sites)", () =
 // review-dispatch registry -- 14 documented sites
 // ---------------------------------------------------------------------------
 
-/** plan_review_dispatch inputs for the seven documented call sites. */
-const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<string, unknown> }> = [
+/**
+ * plan_review_dispatch inputs for the seven documented call sites.
+ * expectedIncludes pins the exact included-agent set for the sites the
+ * review-matrix membership gate (RD-FR-067) reshaped; sites without it
+ * keep the generic ready-plan shape assertions only.
+ */
+const PLAN_SITES: ReadonlyArray<{
+  readonly site: string
+  readonly args: Record<string, unknown>
+  readonly expectedIncludes?: readonly string[]
+}> = [
   {
     site: "uf.unleash.md:665",
     args: {
@@ -1741,9 +1789,14 @@ const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<s
     site: "uf.triage-issue.md:190",
     args: {
       mode: "triage",
-      discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard"],
+      // The documented site passes every discovered divisor-* agent; the
+      // test-quality issue leaves only divisor-testing schedulable now that
+      // adversary and guard flow through relevance() with their canonical
+      // scopes instead of the removed always-required exemption (RD-FR-067).
+      discovered_agents: ["divisor-adversary", "divisor-architect", "divisor-guard", "divisor-testing"],
       issue: { title: "Coverage regression in the golden suite", body: null, comments: [] },
     },
+    expectedIncludes: ["divisor-testing"],
   },
   {
     site: "uf.address-feedback.md:339",
@@ -1756,11 +1809,14 @@ const PLAN_SITES: ReadonlyArray<{ readonly site: string; readonly args: Record<s
   {
     site: "speckit.testreview.md:154",
     args: {
-      // test review is restricted to divisor-testing by the review matrix.
+      // Test review runs divisor-testing only, and only when the golden
+      // project's matrix lists it for the mapped code mode (RD-FR-067) —
+      // goldenProjectMatrix adds it to advisor.code for exactly that.
       mode: "test",
       discovered_agents: ["divisor-testing"],
       changed_files: [{ path: "internal/golden/golden_test.go", additions: 30, deletions: 0 }],
     },
+    expectedIncludes: ["divisor-testing"],
   },
 ]
 
@@ -1782,7 +1838,7 @@ const CONSOLIDATE_SITES: ReadonlyArray<{
 describe("golden output shapes -- review-dispatch registry (18 documented sites)", () => {
   it.each(PLAN_SITES)(
     "plan_review_dispatch [$site] returns a ready plan with workflow_result null and empty errors",
-    async ({ args }) => {
+    async ({ args, expectedIncludes }) => {
       const directory = await makeScratchProject()
       const registry = await loadRegistry(ReviewDispatchPlugin, directory)
 
@@ -1798,7 +1854,7 @@ describe("golden output shapes -- review-dispatch registry (18 documented sites)
         augmentation_requested: boolean
         change_profile: Record<string, unknown>
         limits: Record<string, unknown>
-        entries: unknown[]
+        entries: Array<{ agent: string; decision: string }>
         omissions: unknown[]
         limit_state: unknown
         advisories: unknown[]
@@ -1815,6 +1871,14 @@ describe("golden output shapes -- review-dispatch registry (18 documented sites)
       expect(Array.isArray(plan.omissions)).toBe(true)
       expect(Array.isArray(plan.advisories)).toBe(true)
       expect(plan.mode).toBe(args.mode)
+      if (expectedIncludes !== undefined) {
+        // RD-FR-067: the golden project's matrix membership decides the
+        // included set — pin it exactly for the reshaped sites.
+        const includedAgents = [
+          ...new Set(plan.entries.filter((entry) => entry.decision === "include").map((entry) => entry.agent)),
+        ].sort()
+        expect(includedAgents).toEqual([...expectedIncludes].sort())
+      }
     },
   )
 

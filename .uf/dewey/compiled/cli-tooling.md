@@ -1,7 +1,7 @@
 ---
 topic: cli-tooling
 tier: draft
-compiled_at: 2026-12-14T09:22:54Z
+compiled_at: 2026-12-21T09:15:19Z
 compiled_by: dewey-distill-auto
 synthesis_model: gpt-6.2-sol
 sources:
@@ -11,6 +11,8 @@ sources:
   - cli-tooling-20261108T191035-jay-flowers
   - cli-tooling-20261108T213304-jay-flowers
   - cli-tooling-20261108T213305-jay-flowers
+  - test-architecture-20261108T224033-jay-flowers
+  - seam-testing-20261107T160715-jay-flowers
 ---
 
 # cli-tooling
@@ -20,6 +22,8 @@ sources:
 Use a shared `isMainModule()` helper beside `runMain` in every runnable CLI module, comparing `realpath(process.argv[1])` with `fileURLToPath(import.meta.url)` to distinguish direct execution from an import [cli-tooling-20261108T180808-jay-flowers, cli-tooling-20261108T191035-jay-flowers]. Node did not support `import.meta.main` before 24.2, so on Node 22 an entry guard based on it can silently skip execution and exit 0 without output [cli-tooling-20261108T180808-jay-flowers, cli-tooling-20261108T191035-jay-flowers].
 
 Keep a subprocess smoke test for each CLI that runs `node <cli> --help` on the CI Node version and checks for non-empty stdout and the expected exit code; Vitest tests that import and call `main()` directly do not exercise the entry guard [cli-tooling-20261108T180808-jay-flowers, cli-tooling-20261108T191035-jay-flowers]. Migrate source-text discovery in the same change as the guard: tool-inventory’s `collectClis` regex matched `import.meta.main` literals even inside comments [cli-tooling-20261108T191035-jay-flowers].
+
+Before flagging a runtime compatibility issue based on version recall, look for a seam test that executes the real entry file as a subprocess on the minimum supported runtime and asserts a specific non-zero exit code from the guarded path [seam-testing-20261107T160715-jay-flowers]. In unbound-force PR #958, the “exits 2 when the linter crashes” test in `instruction-lint.test.ts` runs `node .opencode/lib/instruction-lint.ts` directly and expects exit 2 from the catch handler inside the `import.meta.main` block [seam-testing-20261107T160715-jay-flowers]. A passing CI run of that test on the minimum supported Node version proves the block executes on that runtime [seam-testing-20261107T160715-jay-flowers]. The same subprocess pattern can verify type stripping for directly executed `.ts` entry files [seam-testing-20261107T160715-jay-flowers].
 
 ## Exit-code contracts
 
@@ -34,3 +38,7 @@ When enumerating files to read, apply the same type check at the enumeration sit
 ## Wrapper-enforced flags
 
 Prepending a flag in a wrapper, as in `exec node script --root "$PWD" "$@"`, supplies a default rather than enforcing a value when the parser lets later occurrences win [cli-tooling-20261108T213305-jay-flowers]. A caller can still pass `--root /other/tree` to redirect the scan or `--config /arbitrary.json` to disable rules the evidence is meant to report [cli-tooling-20261108T213305-jay-flowers]. To enforce the value, reject caller-supplied occurrences of the pinned flag in `"$@"` before `exec`, or make the wrapped CLI reject duplicate flags [cli-tooling-20261108T213305-jay-flowers]. Do not describe an advisory prepend as an enforced invariant in persona frontmatter comments, where reviewers and guard tests may rely on the claim [cli-tooling-20261108T213305-jay-flowers].
+
+## Hermetic merge-base testing
+
+For CLI behavior that depends on Git merge-base state, such as deltas or seam reports, create scratch Git repositories with `mkdtemp` and inject Reader and Git seams, as in the tool-inventory and instruction-lint suites in PR #959 [test-architecture-20261108T224033-jay-flowers]. Commit fixtures at the base with explicit `-c user.email` and `-c user.name` settings so the tests do not depend on global Git configuration, then mutate the working tree for head-side scenarios [test-architecture-20261108T224033-jay-flowers]. Explicitly test untracked paths returned by `git ls-files --others`: local pre-flight runs routinely encounter both uncommitted changes and untracked files [test-architecture-20261108T224033-jay-flowers].

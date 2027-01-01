@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:39:05Z
+compiled_at: 2026-12-27T23:16:01Z
 compiled_by: dewey-distill-auto
 sources:
   - ci-1
@@ -41,6 +41,8 @@ sources:
   - review-threads-20261207T043450-jay-flowers
   - test-quality-20261115T173236-jay-flowers
   - uf-workflow-20261107T191448-jay-flowers
+  - determinism-20261116T154112-jay-flowers
+  - review-thread-handoff-20261207T011530-jay-flowers
 topic: fail-fast
 synthesis_model: gpt-6.2-sol
 ---
@@ -145,6 +147,8 @@ Make re-entry gates accept the state the recovery path itself preserves. [resili
 
 For a gate tool, document both success branches and the failure-envelope branch at the call site, even if the tool is internally fail-safe. [instruction-quality-20261115T060855-jay-flowers] The `relay_spec_review_gate` calls in `uf.unleash.md` and `uf.run-pipeline-plan.md` specified only how to branch on `gate_paused`; stating that the agent must emit the envelope error and stop prevents improvisation from bypassing the gate. [instruction-quality-20261115T060855-jay-flowers]
 
+Do not rely on command prose alone to enforce a completion gate when the consuming tool deliberately records failure states as data. [determinism-20261116T154112-jay-flowers] In `/uf.address-feedback`, Section 4.6 says to end the run on `complete: false`, and Section 4.7 runs only after `complete: true` or on the skip-posting path. [determinism-20261116T154112-jay-flowers] `post_feedback_replies` computes `complete` and records the reply-comments checkpoint only when complete, but `write_feedback_triage_artifact` does not enforce the gate: its `joinFiledIssues` renders failed issue filings as nulls rather than rejecting them. [determinism-20261116T154112-jay-flowers] Move the completion gate into the consuming tool's fail-closed validation, for example by returning `invalid_input` when the replies projection is incomplete or a FILE item carries `reply: "issue_failed"`. [determinism-20261116T154112-jay-flowers] Otherwise the gate remains prose routing (DE-005 residue) that cannot be tested at the tool boundary and can drift after context compression. [determinism-20261116T154112-jay-flowers]
+
 Use a JSON-safe composer such as `jq -n --arg key "$value"` or `gh api --field` for reviewer-authored or external text; a quoted heredoc delimiter prevents shell expansion but does not JSON-escape quotes, newlines, or backslashes. [error-handling-20261108T184630-jay-flowers] If a FILE reply links a newly filed issue, do not post the reply until the issue is known to exist. [error-handling-20261108T184630-jay-flowers]
 
 When a shell block becomes a sequence of temporary-file allocation, host-tool write, and API post, give every new failure point its own outcome; API- or CLI-scoped rules do not cover the intervening write. [instruction-quality-20261110T195000-jay-flowers, instruction-quality-20261110T224517-jay-flowers, instruction-quality-20261110T233203-jay-flowers] In `uf.triage-issue` sections 4.3 and 4.4, a denied or failed write must mean no shell-write fallback and no post: report the failure, record the action as not executed in `actions_taken`, and remove the temporary file with `rm -f`. [instruction-quality-20261110T195000-jay-flowers, instruction-quality-20261110T224517-jay-flowers, instruction-quality-20261110T233203-jay-flowers] Cleanup must be reachable without entering the posting block, and artifact contracts must cover the new abort cause; alternatively, put the whole sequence in a tool that owns failure handling and cleanup. [instruction-quality-20261110T224517-jay-flowers, instruction-quality-20261110T233203-jay-flowers]
@@ -156,6 +160,8 @@ For non-idempotent creates, a timeout or unparseable success response means the 
 Agent-orchestrated retries should default to no retry and use structured fields, not natural-language errors that can drift or contain adversarial text. [review-dispatch-20261102T045328-jay-flowers] In `/uf.review-pr` finalization, retry the identical call only when the response shows a rejected payload with enumerated defects, no persisted artifact, and a null calculated assessment; keep the assessment immutable, allow at most two retries after the initial attempt, and fail closed to INCONCLUSIVE if retries are exhausted or the failure is unclassifiable. [review-dispatch-20261102T045328-jay-flowers] Resolve branch and commit provenance from frozen, prevalidated input captured before dispatch, not from the local checkout or a mutable ref. [review-dispatch-20261102T045328-jay-flowers]
 
 For review-thread resolution, account type and bot suffix are not reliable proxies for consent: a shared reviewing account such as `uf-divisor` can be typed User with MEMBER association. [review-threads-20261207T043450-jay-flowers] Derive consent inside the tool: when the authenticated operator is also `prior_review_author`, their re-review acceptance authorizes resolution of their own threads, while the human-thread guard remains fail-closed for threads authored by anyone else. [review-threads-20261207T043450-jay-flowers] Do not insert the operator's login into `automation_allowlist` to simulate ownership; keep the allowlist for automation and omit it from command call templates under DE-006. [review-threads-20261207T043450-jay-flowers]
+
+The human-thread guard must recognize automation positively by Bot type, an allowlisted login, or a `[bot]` suffix, and treat all other authors as human and requiring consent, including those with an unknown or empty `authorType`. [review-thread-handoff-20261207T011530-jay-flowers] Checking only `authorType == "User"` inverts the guard: schema drift or a missing `__typename` can make a thread automatically resolvable. [review-thread-handoff-20261207T011530-jay-flowers] Keep the Go and TS implementations and the scaffold mirror in parity, with regression cases for an empty author type. [review-thread-handoff-20261207T011530-jay-flowers]
 
 ## Testing fallback and failure handling
 

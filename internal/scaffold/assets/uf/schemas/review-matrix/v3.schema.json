@@ -63,6 +63,9 @@
     "runs": {
       "$ref": "#/$defs/runModes"
     },
+    "disabled": {
+      "$ref": "#/$defs/disabledSpec"
+    },
     "risk_augmentation": {
       "$ref": "#/$defs/riskAugmentation"
     },
@@ -83,7 +86,7 @@
       "type": "string",
       "minLength": 3,
       "maxLength": 256,
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*(?:/[A-Za-z0-9][A-Za-z0-9._-]*)*$"
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._@-]*(?:/[A-Za-z0-9][A-Za-z0-9._@-]*)*$"
     },
     "variant": {
       "type": "string",
@@ -210,6 +213,34 @@
           "$ref": "#/$defs/agentRunMap"
         }
       }
+    },
+    "disabledSpec": {
+      "description": "Reviewers suppressed from dispatch: either a flat agentName array applying to all modes, or a per-mode map of mode name to agentName array; the two shapes are mutually exclusive.",
+      "oneOf": [
+        {
+          "title": "FlatDisabled",
+          "$ref": "#/$defs/agentArray"
+        },
+        {
+          "title": "PerModeDisabled",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "code": {
+              "$ref": "#/$defs/agentArray"
+            },
+            "spec": {
+              "$ref": "#/$defs/agentArray"
+            },
+            "triage": {
+              "$ref": "#/$defs/agentArray"
+            },
+            "feedback": {
+              "$ref": "#/$defs/agentArray"
+            }
+          }
+        }
+      ]
     },
     "riskAugmentation": {
       "type": "object",

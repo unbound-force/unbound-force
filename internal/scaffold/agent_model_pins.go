@@ -5,6 +5,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -40,7 +41,11 @@ type StaleAgentModelPin struct {
 // basename does not. A deployed file whose basename has no matching
 // embedded template asset is skipped: staleness is defined only
 // relative to a known template, so user-created custom agents never
-// produce pins. The result is sorted by File.
+// produce pins. The scan covers only user-owned agent files
+// (SC-FR-017 as amended): shipped Divisor personas are tool-owned
+// (SC-FR-020) and rewritten by uf init whenever their content
+// differs, so they are excluded and never produce pins. The result
+// is sorted by File.
 //
 // The scan is read-only and fail-open (SC-FR-017). It never modifies
 // any file, and glob, read, and parse failures are skipped silently
@@ -83,16 +88,27 @@ func AgentTemplates() fs.FS {
 	return sub
 }
 
+// agentAssetPath maps a deployed agent file's basename to its
+// embedded asset path — the address space the scaffold ownership
+// predicate isToolOwned is defined over (SC-FR-020). path.Join,
+// never filepath.Join: embedded asset paths are forward-slash paths
+// on every GOOS, and the OS-native separators filepath.Join emits on
+// Windows would never match the predicate's prefixes.
+func agentAssetPath(base string) string {
+	return path.Join("opencode", "agents", base)
+}
+
 // FindStaleAgentModelPinsFS is the injectable core behind
 // FindStaleAgentModelPins: readFile supplies the contents of the
 // deployed agent files (os.ReadFile in the default scan), and
 // templates is the agent template set, rooted at the template
 // directory and keyed by the deployed file's basename (AgentTemplates
-// supplies the embedded set). The glob, fence parsing, comparison,
-// sorting, and fail-open contract are identical to
-// FindStaleAgentModelPins — this is the same scan with its inputs
+// supplies the embedded set). The user-owned scope, glob, fence
+// parsing, comparison, sorting, and fail-open contract are identical
+// to FindStaleAgentModelPins — this is the same scan with its inputs
 // injected, not a second implementation — so the uf init warning and
-// the uf doctor advisory (SC-FR-018) cannot drift apart.
+// the uf doctor advisory (SC-FR-018) cannot drift apart, and the
+// ownership exclusion below serves both surfaces at once.
 func FindStaleAgentModelPinsFS(targetDir string, readFile func(string) ([]byte, error), templates fs.FS) []StaleAgentModelPin {
 	// filepath.Join builds the deployed-file glob (never raw string
 	// concatenation) and *.md matches direct children only.
@@ -110,6 +126,18 @@ func FindStaleAgentModelPinsFS(targetDir string, readFile func(string) ([]byte, 
 		// resolved against the injected template set — never a path
 		// derived from the deployed file's location.
 		base := filepath.Base(match)
+
+		// The scan covers only user-owned agent files (SC-FR-017 as
+		// amended): shipped Divisor personas are tool-owned
+		// (SC-FR-020) and rewritten by uf init whenever their
+		// content differs, so a stale pin in them is self-healing
+		// and warning about it is noise. Ownership lives in
+		// isToolOwned, which the scaffold walk calls with embedded
+		// asset paths; agentAssetPath maps the deployed basename
+		// into that space.
+		if isToolOwned(agentAssetPath(base)) {
+			continue
+		}
 
 		// The template is resolved before reading the deployed file
 		// so custom agents (no matching template) skip without file
@@ -141,7 +169,9 @@ const maxPinnedModelRunes = 200
 // warnStaleAgentModelPins prints an advisory block listing deployed
 // agent files whose YAML frontmatter pins model while the embedded
 // template for the same basename no longer sets one (SC-FR-017).
-// Each line names the file and its pinned model value, sanitized to
+// Only user-owned agent files are listed: shipped Divisor personas
+// are tool-owned (SC-FR-020) and excluded by the shared scan. Each
+// line names the file and its pinned model value, sanitized to
 // a single line, and the block states the files are user-owned so
 // the pin must be removed by hand or kept on purpose. Nothing is
 // printed when no stale pins exist.

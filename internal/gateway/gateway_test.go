@@ -4112,7 +4112,9 @@ func TestVertexPrepareRequest_ConcurrentProactiveRefresh(t *testing.T) {
 			<-barrier // Wait for barrier release.
 			req := httptest.NewRequest("POST", "/v1/messages",
 				strings.NewReader(`{"model":"claude-sonnet-4-20250514","messages":[]}`))
-			_ = prov.PrepareRequest(req)
+			if err := prov.PrepareRequest(req); err != nil {
+				t.Errorf("PrepareRequest: %v", err)
+			}
 		}()
 	}
 

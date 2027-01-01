@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:54:23Z
+compiled_at: 2026-12-21T09:29:47Z
 compiled_by: dewey-distill-auto
 sources:
   - opsxoptional-profile-models-20261004T191022-jay-flowers
@@ -131,6 +131,9 @@ sources:
   - review-dispatch-20261125T213700-jay-flowers
   - review-dispatch-20261207T001234-jay-flowers
   - review-dispatch-20261210T212809-jay-flowers
+  - review-dispatch-20261216T185432-jay-flowers
+  - review-dispatch-20261218T203324-jay-flowers
+  - review-dispatch-20261220T022922-jay-flowers
 topic: review-dispatch
 synthesis_model: gpt-6.2-sol
 ---
@@ -153,11 +156,15 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   call mints, later calls join it, and a call after an aggregate dispatch joins the latest
   session; per-invocation minting here would shatter multi-call fan-out into N sessions
   consolidation cannot validate as one plan (design D2).
-- Run files are `run-divisor-<agent>.json`; archived runs move to `superseded/` so each plan
-  entry keeps one active run file. Finalization with provenance mints a fresh artifact
+- Run files are keyed by full plan-entry identity: sequence 1 keeps the legacy `run-<agent>.json` name so pre-change sessions stay readable and re-dispatchable, and later sequences use `run-<agent>.<sequence>.json`. [review-dispatch-20261218T203324-jay-flowers]
+  Archived runs move to `superseded/` so each plan entry keeps one active run file. Finalization with provenance mints a fresh artifact
   correlation and `persistEnvelope` retries with a fresh UUID on EEXIST (collision-safe
   publishing). Residual advisory: concurrent aggregate invocations from one session could
   interleave map re-pointing (design D6 closes it).
+- Risk augmentation can legitimately plan the same agent twice, with per-agent sequences 1 and 2; agent-only filenames let concurrent runs overwrite one another, so finalization failed closed with “included plan entry <agent>/<sequence> has no run”. [review-dispatch-20261218T203324-jay-flowers]
+  The dot that separates the sequence cannot collide with a character in an agent name, and `agentFromRunFileName` parses both filename forms. [review-dispatch-20261218T203324-jay-flowers]
+  Carry the full file stem through superseded archive names, stranded-archive restore grouping, and `dispatch_status` summaries. [review-dispatch-20261218T203324-jay-flowers]
+  Test write-to-read round trips for dispatch to consolidation, redispatch to consolidation, and stranded-archive restore to redispatch, as in PR #1604 fixing issue #1603. [review-dispatch-20261218T203324-jay-flowers]
 - The correlation contract is asymmetric: `dispatch_status` and `consolidate_dispatch` default to the latest session when `correlation_id` is omitted and can address an earlier session when it is supplied. [review-dispatch-20261102T001549-jay-flowers]
   Both `redispatch_failed_runs` and `discard_orphaned_submissions` require `correlation_id` as their first parameter, because recovery can start in a fresh parent session with no in-process dispatch state. [review-dispatch-20261102T001549-jay-flowers]
 
@@ -186,6 +193,10 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
   -> `plan_review_dispatch` -> `dispatch_review_runs` -> `consolidate_dispatch` ->
   `finalize_review_dispatch`; the parent calls tools directly instead of a cobalt-crush-dev
   driver child re-reading the 1,145-line council command.
+- `plan_review_dispatch` treats `augment` as suppress-only: `augment: false` suppresses a matrix-enabled policy, while `augment: true` is equivalent to omission. [review-dispatch-20261216T185432-jay-flowers]
+  `addAugmentation` independently gates on `matrix.risk_augmentation?.enabled !== true`, so `augment: true` cannot force augmentation when the matrix disables it, as pinned by the test “does not augment on augment: true when the matrix disables it”. [review-dispatch-20261216T185432-jay-flowers]
+  `--full` panels never augment. [review-dispatch-20261216T185432-jay-flowers]
+  The `PlanInputSchema` comment “An explicit boolean overrides the matrix for this plan” and the dispatch-advisor table row “pass a boolean only to override it for one plan” overstate the override; the `SKILL.md` wording “unless the caller passes `augment: false`” accurately describes it. [review-dispatch-20261216T185432-jay-flowers]
 - Emitter/validator single-derivation: `consolidate_dispatch` derives
   `workflow_verdict`/`workflow_result.value` via the finalizer's exact derivation function
   (per-run layer from dispatch-finalize-determinism; top-level from
@@ -310,6 +321,8 @@ byte-identically under `internal/scaffold/assets/` for `make check` drift gates)
 - YAML override merges mitigate prototype pollution (`Object.create(null)`, `hasOwn`); optional
   Zod schemas meeting YAML null need `?? undefined`. Features adding file-path inputs or policy
   loading need a Constitution V assessment — a recurring HIGH blocking finding.
+- Use `Object.hasOwn(obj, key)` for fail-closed TypeScript membership checks: `obj[key] !== undefined` also sees inherited properties, so if validation is bypassed, agent names such as toString, constructor, or __proto__ can appear listed even when `runs[mode]` has no such entry. [review-dispatch-20261220T022922-jay-flowers]
+  A Go map lookup (`_, has := m[key]`) checks only actual entries and therefore diverges from the inherited-property TypeScript check; add an inherited-key case to the malformed-shape test loop to pin own-key semantics. [review-dispatch-20261220T022922-jay-flowers]
 
 ## History
 

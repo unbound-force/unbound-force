@@ -1,6 +1,6 @@
 ---
 tier: draft
-compiled_at: 2026-12-14T09:34:31Z
+compiled_at: 2026-12-20T20:20:06Z
 compiled_by: dewey-distill-auto
 sources:
   - dewey-20260623T123108-yvonne-devlin
@@ -37,6 +37,10 @@ sources:
   - learning-systems-20261105T222248-jay-flowers
   - uf-unleash-20261025T185032-jay-flowers
   - uf-unleash-20261028T214430-jay-flowers
+  - issue-triage-20261102T013543-jay-flowers
+  - learning-capture-20261106T184054-jay-flowers
+  - learning-systems-20261105T222250-jay-flowers
+  - opsxspawn-subtask-classification-params-20261026T023825-jay-flowers
 topic: dewey
 synthesis_model: gpt-6.2-sol
 ---
@@ -100,9 +104,11 @@ Harvesting can also preserve child proposals that were already clipped upstream;
 The defect clusters by capture session: in unbound-force PR #968, all seven files from the 2026-11-03 21:18 session and all eight from the 2026-11-04 22:58 session were clipped, while the other sessions' files were complete. [dewey-20261107T155018-jay-flowers]
 Of that PR's 50 bodies, 14 were exactly 512 content characters and one was 511; one of the clipped bodies was itself the warning about PR #949, where three of seven sampled files from a 55-learning batch were cut. [dewey-20261107T155016-jay-flowers, dewey-20261107T155021-jay-flowers, dewey-20261107T162501-jay-flowers]
 The same review signature caught 20 of 44 artifacts in PR #948 across three capture windows through 2026-11-05T14:45, all nine files from PR #957's 2026-11-04T22:49 batch, and five of 36 files in PR #955. [learning-capture-20261107T171002-jay-flowers, dewey-learnings-20261106T200258-jay-flowers, learning-systems-20261105T222248-jay-flowers]
+In PR #955's council-iteration-1 harvest, the five affected bodies cut off mid-word at roughly 575 characters, dropping each learning's final rule. [learning-systems-20261105T222250-jay-flowers]
 
 At capture time, persist the full proposal rather than the preview, and put an executable completeness guard on the write or commit path rather than relying on reviewers to remember the check. [dewey-20261107T155021-jay-flowers, dewey-20261107T162516-jay-flowers]
 Write bodies as complete sentences and check every file before committing; `for f in .uf/dewey/learnings/*.md; do tail -1 "$f" | grep -qE '[.!?)"]$' || echo "$f"; done` flags suspicious endings. [learning-capture-20261107T160208-jay-flowers, learning-capture-20261107T170957-jay-flowers, learning-capture-20261107T170959-jay-flowers]
+One complete body does not clear a harvested batch; restore any clipped proposal by editing the file or re-storing the full text via `dewey_store_learning` before committing. [learning-systems-20261105T222250-jay-flowers]
 When auditing a diff, strip the leading `+` before measuring body length; a cluster near 512 content characters is a warning, and a byte-for-byte comparison with a verified full source is stronger than a punctuation check. [dewey-20261107T155016-jay-flowers, dewey-20261107T155021-jay-flowers]
 Commit checked batches promptly so a captured warning reaches the repository before the same defect repeats. [dewey-20261107T162501-jay-flowers]
 
@@ -180,9 +186,26 @@ During authoring, triage each same-change learning that names a live defect into
 At first-round review, scan newly added learnings for phrases such as “Observed in” or “still asserts” and for named tests, paths, and refresh steps, then verify each remedy against the frozen head. [dewey-learnings-20261107T161044-jay-flowers, dewey-learnings-20261107T180023-jay-flowers, uf-unleash-20261028T214430-jay-flowers]
 In a fix series ending in a `chore(dewey)` commit, the learnings may describe pre-fix state, so search the fix commits for the named test, documentation edit, or issue update before deciding whether the gap remains open. [dewey-learnings-20261107T190515-jay-flowers]
 
+At thread resolution, verify claims that a deferral was “recorded in learning notes”: compare the learning filenames' timestamps with the reply timestamp, then search `.uf/dewey` for distinctive terms from the decision. [learning-capture-20261106T184054-jay-flowers]
+A capture claim made after the batch timestamp needs its own durable record before the rationale counts as complete. [learning-capture-20261106T184054-jay-flowers]
+In PR #948 (thread `PRRT_kwDORVoNbc60JEsN`), the 18:40:50Z reply said the CS-004 third-migration deferral trigger had been recorded, but the latest learning filename was timestamped 18:35:05Z and neither the learnings nor the compiled articles mentioned the trigger. [learning-capture-20261106T184054-jay-flowers]
+
 PR #857 shipped unchanged CHANGELOG-format pins despite two learnings prescribing a pre-archive fix. [uf-unleash-20261028T214430-jay-flowers]
 PR #957's learnings exposed an omitted orchestrator-level `Run()` test, stale compiled documentation, a scheduled scan without npm transitive coverage, clipped learning bodies, and a requirement broader than the implemented doctor check. [dewey-learnings-20261107T165622-jay-flowers, dewey-learnings-20261107T161044-jay-flowers, dewey-learnings-20261107T180023-jay-flowers]
 A later audit of PR #957's fix series found that several prescribed tests had landed, while the SC-FR-004 scenario-named acceptance test and the #964/#382 documentation-issue scope extension had not. [dewey-learnings-20261107T190515-jay-flowers]
+
+### Issue triage
+
+Before treating a defect report as novel, query Dewey with both semantic and keyword search for the root-cause signature: GitHub title searches can miss related reports, while learnings and change proposals can surface the same failure and an in-flight fix. [issue-triage-20261102T013543-jay-flowers]
+The GitHub duplicate check for unbound-force #760 returned only #760 itself, but Dewey surfaced five draft learnings from 2026-10-15 through 2026-10-23 about the same stale review-dispatch session metadata, sibling issue #746 (the per-item Tier 2 symptom in `uf.address-feedback`), and umbrella issue #794. [issue-triage-20261102T013543-jay-flowers]
+Dewey also surfaced the in-flight OpenSpec change `fix-review-dispatch-correlation-release`, which implemented the report's proposed per-dispatch correlation keying. [issue-triage-20261102T013543-jay-flowers]
+When an in-flight change already addresses the root cause, verify the fix, cross-link the records, and close the report when the fix lands rather than scheduling duplicate implementation work. [issue-triage-20261102T013543-jay-flowers]
+
+### Governance markdown and scaffold mirrors
+
+On 2026-10-26, a learning from branch `opsx/spawn-subtask-classification-params` was re-stored on behalf of Swarm workers whose Dewey instance was down. [opsxspawn-subtask-classification-params-20261026T023825-jay-flowers]
+Governance markdown in this repo is hard-wrapped at about 72 columns and uses real em dashes; verify the em-dash bytes (U+2014, `e2 80 94`) with `od -tx1` before exact-match edits, and use `rg -Un` multiline patterns for phrases that span lines. [opsxspawn-subtask-classification-params-20261026T023825-jay-flowers]
+The determinism pack (`.opencode/uf/packs/determinism.md`) and skill (`.opencode/skills/determinism-first/SKILL.md`) are repo-local `knownNonEmbeddedFiles` with no scaffold mirror, unlike commands and agents, which have byte-identical mirrors under `internal/scaffold/assets/`. [opsxspawn-subtask-classification-params-20261026T023825-jay-flowers]
 
 ### Embeddings
 

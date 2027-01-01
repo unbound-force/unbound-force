@@ -120,6 +120,13 @@ type CheckResult struct {
 	Detail      string   `json:"detail,omitempty"`
 	InstallHint string   `json:"install_hint,omitempty"`
 	InstallURL  string   `json:"install_url,omitempty"`
+	// InstalledMajor is the installed opencode runtime's major version
+	// line ("1" or "2"). Only the opencode check sets it; the field
+	// names are the doctor output contract owned by SC-FR-030.
+	InstalledMajor string `json:"installed_major,omitempty"`
+	// InstalledVersion is the installed opencode runtime's exact
+	// version. Only the opencode check sets it (SC-FR-030).
+	InstalledVersion string `json:"installed_version,omitempty"`
 }
 
 // CheckGroup is a named collection of related check results.

@@ -2,6 +2,9 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -273,8 +276,22 @@ func TestApplySandboxConfig_NoConfig(t *testing.T) {
 	}
 }
 
-func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
+// isolateSandboxCmd keeps a sandbox test away from real tools and
+// the repo: PATH holds nothing, so no podman, devpod, opencode or
+// git can run, and the working directory is a fresh temp dir. The
+// container name is fixed (uf-sandbox), so on a machine with a
+// sandbox running, an unfenced test could stop it, start another,
+// or apply its patches to the repo. Returns the working directory.
+func isolateSandboxCmd(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	t.Chdir(dir)
+	t.Setenv("PATH", t.TempDir())
+	return dir
+}
+
+func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxInit(sandboxInitParams{
 		projectDir: dir,
@@ -286,7 +303,7 @@ func TestRunSandboxInit_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxCreate_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxCreate(sandboxCreateParams{
 		projectDir: dir,
@@ -300,7 +317,7 @@ func TestRunSandboxCreate_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStart_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxStart(sandboxStartParams{
 		projectDir: dir,
@@ -314,7 +331,7 @@ func TestRunSandboxStart_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStop_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxStop(sandboxStopParams{
 		projectDir: dir,
@@ -322,14 +339,84 @@ func TestRunSandboxStop_CoverageSmoke(t *testing.T) {
 	})
 }
 
-func TestRunSandboxAttach_CoverageSmoke(t *testing.T) {
-	var stdout bytes.Buffer
-	_ = runSandboxAttach(sandboxAttachParams{
-		stdout: &stdout,
-	})
+// attachFakes returns attach hooks that never run a real process:
+// opencode is "installed", no persistent workspace exists, the
+// uf-sandbox container reports running as given, and host and
+// container report matching opencode v2 majors so the pre-attach
+// version guard (SBX-FR-047) passes. The returned slice records
+// each interactive command.
+func attachFakes(running bool) (sandboxAttachParams, *[]string) {
+	var interactive []string
+	return sandboxAttachParams{
+		lookPath: func(name string) (string, error) {
+			if name == "opencode" {
+				return "/fake/bin/opencode", nil
+			}
+			return "", fmt.Errorf("%s not found", name)
+		},
+		execCmd: func(name string, args ...string) ([]byte, error) {
+			// Host major for the mismatch guard.
+			if name == "opencode" && len(args) > 0 && args[0] == "--version" {
+				return []byte("opencode 2.0.1\n"), nil
+			}
+			if name == "podman" && len(args) > 0 && args[0] == "inspect" && running {
+				return []byte("true\n"), nil
+			}
+			if name == "podman" && len(args) > 0 && args[0] == "port" && running {
+				// SBX-FR-049: Attach discovers the published port.
+				return []byte("0.0.0.0:4096\n"), nil
+			}
+			return nil, fmt.Errorf("%s %s: not found", name, strings.Join(args, " "))
+		},
+		httpDo: func(*http.Request) (*http.Response, error) {
+			// Container major for the mismatch guard (the ephemeral
+			// attach path has no resolved image, so the health
+			// endpoint is the source).
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Body:       io.NopCloser(strings.NewReader(`{"version":"2.0.1"}`)),
+			}, nil
+		},
+		execInteractive: func(name string, args ...string) error {
+			interactive = append(interactive, name+" "+strings.Join(args, " "))
+			return nil
+		},
+	}, &interactive
+}
+
+func TestRunSandboxAttach_NoSandboxRunning(t *testing.T) {
+	p, interactive := attachFakes(false)
+	p.projectDir = t.TempDir()
+	p.stdout = &bytes.Buffer{}
+	err := runSandboxAttach(p)
+	if err == nil || !strings.Contains(err.Error(), "no sandbox running") {
+		t.Fatalf("err = %v, want no sandbox running", err)
+	}
+	if len(*interactive) != 0 {
+		t.Errorf("interactive commands = %q, want none", *interactive)
+	}
+}
+
+func TestRunSandboxAttach_RunningSandbox(t *testing.T) {
+	// attachFakes reports a v2 host and a v2 container (the health
+	// endpoint is the server-major source), so the attach runs the
+	// v2 client form — the global `--server <url>` flag — because
+	// v2 removed the `attach` subcommand (SBX-FR-048, task 6.6
+	// case front-loaded by task 3.5).
+	p, interactive := attachFakes(true)
+	p.projectDir = t.TempDir()
+	p.stdout = &bytes.Buffer{}
+	if err := runSandboxAttach(p); err != nil {
+		t.Fatalf("runSandboxAttach: %v", err)
+	}
+	want := fmt.Sprintf("opencode --server http://localhost:%d", sandbox.DefaultServerPort)
+	if len(*interactive) != 1 || (*interactive)[0] != want {
+		t.Errorf("interactive commands = %q, want [%q]", *interactive, want)
+	}
 }
 
 func TestRunSandboxExtract_CoverageSmoke(t *testing.T) {
+	isolateSandboxCmd(t)
 	var stdout, stderr bytes.Buffer
 	_ = runSandboxExtract(sandboxExtractParams{
 		yes:    true,
@@ -340,7 +427,7 @@ func TestRunSandboxExtract_CoverageSmoke(t *testing.T) {
 }
 
 func TestRunSandboxStatus_CoverageSmoke(t *testing.T) {
-	dir := t.TempDir()
+	dir := isolateSandboxCmd(t)
 	var stdout bytes.Buffer
 	_ = runSandboxStatus(sandboxStatusParams{
 		projectDir: dir,
@@ -349,61 +436,150 @@ func TestRunSandboxStatus_CoverageSmoke(t *testing.T) {
 }
 
 func TestNewSandboxInitCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxInitCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"init", "--image", "alpine"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxInitCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox init error: %v", err)
 	}
 }
 
+func TestRunSandboxInit_ServeFlagsCompatibleWithV2(t *testing.T) {
+	// SBX-FR-048 (task 6.6 serve case, front-loaded by task 3.5):
+	// the devcontainer template's postStartCommand runs
+	// `opencode serve --port 4096`, which is major-agnostic — v2
+	// dropped `--pure` and `--mdns`/`--mdns-domain` from
+	// `opencode serve` (verified against v1.19.0 and
+	// @opencode/cli@2.7.0), flags this template never passed.
+	// This goes through the real production wiring
+	// (runSandboxInit → the embedded scaffold asset), pinning the
+	// shipped bytes so a future template edit cannot reintroduce
+	// a v2-removed flag. The sandbox package's InitDevcontainer
+	// tests use a local template copy, so the real asset is
+	// pinned only here. SBX-FR-051: the execCmd seam answers the
+	// template image's tag selection and digest read (no network,
+	// no host binary); the written image must be digest-pinned.
+	dir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := runSandboxInit(sandboxInitParams{
+		projectDir: dir,
+		stdout:     &stdout,
+		stderr:     &stderr,
+		execCmd: func(name string, args ...string) ([]byte, error) {
+			if name == "opencode" {
+				return []byte("opencode 2.0.1\n"), nil
+			}
+			if name == "podman" && len(args) == 5 &&
+				args[0] == "image" && args[1] == "inspect" &&
+				args[2] == "--format" && args[3] == "{{.Digest}}" {
+				// Same fake digest the sandbox package's
+				// digestExec reports; the constant is local
+				// to that package, so it is restated here.
+				return []byte("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\n"), nil
+			}
+			return []byte(""), nil
+		},
+	}); err != nil {
+		t.Fatalf("runSandboxInit: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, ".devcontainer", "devcontainer.json"))
+	if err != nil {
+		t.Fatalf("read devcontainer.json: %v", err)
+	}
+	if !strings.Contains(string(content), "opencode serve --port 4096") {
+		t.Errorf("devcontainer.json missing 'opencode serve --port 4096' in postStartCommand: %s", string(content))
+	}
+	// SBX-FR-051: the auto-selected :v2 tag is written by digest.
+	wantImage := "quay.io/unbound-force/opencode-dev@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	if !strings.Contains(string(content), `"image": "`+wantImage+`"`) {
+		t.Errorf("devcontainer.json image not digest-pinned to %s: %s", wantImage, string(content))
+	}
+	for _, removed := range []string{"--pure", "--mdns", "--mdns-domain"} {
+		if strings.Contains(string(content), removed) {
+			t.Errorf("devcontainer.json uses v2-removed flag %s", removed)
+		}
+	}
+}
+
 func TestNewSandboxCreateCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxCreateCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"create", "--image", "alpine", "--uidmap=false"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxCreateCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox create error: %v", err)
 	}
 }
 
 func TestNewSandboxStopCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxStopCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"stop"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxStopCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox stop error: %v", err)
 	}
 }
 
 func TestNewSandboxAttachCmd_ExecuteCoversRunE(t *testing.T) {
+	// Without the fence, a running uf-sandbox would make RunE run
+	// `opencode attach` from the repo and reinstall .opencode plugins.
+	isolateSandboxCmd(t)
 	cmd := newSandboxAttachCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"attach"})
-	if err := root.Execute(); err != nil {
-		t.Logf("expected sandbox attach error: %v", err)
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxAttachCmd built", ran.CommandPath())
+	}
+	if err == nil || !strings.Contains(err.Error(), "opencode not found") {
+		t.Fatalf("err = %v, want opencode not found", err)
 	}
 }
 
 func TestNewSandboxExtractCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxExtractCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"extract", "--yes"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxExtractCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox extract error: %v", err)
 	}
 }
 
 func TestNewSandboxStatusCmd_ExecuteCoversRunE(t *testing.T) {
+	isolateSandboxCmd(t)
 	cmd := newSandboxStatusCmd()
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"status"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSandboxStatusCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected sandbox status error: %v", err)
 	}
 }

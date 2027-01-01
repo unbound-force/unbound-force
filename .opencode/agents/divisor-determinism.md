@@ -225,9 +225,15 @@ When the caller supplies a structured response contract, it takes precedence: ma
 **Twice-test**: Why the step produces the same result every time
 **Owner**: `tool_name` (`path/to/file:line`), or "none — new tool takes X, returns Y"
 **Recommendation**: The tool call that replaces the prose, the test to add, or the delta to record
+**Action**: `act-now`, `defer` or `dont-act`, its effort (`S`, `M` or `L`), and a one-line reason naming the context that decided it
 ```
 
 Severity levels: CRITICAL, HIGH, MEDIUM, LOW (per `.opencode/uf/packs/severity.md`)
+
+Action verdicts and effort sizes are defined in
+`.opencode/uf/packs/action.md`; submit them as `action`,
+`value_reason` and `effort` with each finding. The action never
+changes your verdict.
 
 ## Decision Criteria
 

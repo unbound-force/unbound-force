@@ -15,6 +15,10 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
+	"github.com/unbound-force/unbound-force/internal/sandbox"
+	"github.com/unbound-force/unbound-force/internal/scaffold"
 )
 
 // --- Test helpers ---
@@ -69,6 +73,33 @@ func stubExecCmdTimeout(outputs map[string]string, errors map[string]error) func
 	return func(_ time.Duration, name string, args ...string) ([]byte, error) {
 		return inner(name, args...)
 	}
+}
+
+// stubRuntimeProbe pins the opencode runtime probe to a fixed result so
+// tests never need a real binary (Constitution Principle IV). It mirrors
+// the scaffold's stubRuntimeProbe helpers over the same seam
+// (SC-FR-025, SC-FR-030).
+func stubRuntimeProbe(result runtimeversion.Result) func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return func(lookPath func(string) (string, error), timeout time.Duration) (runtimeversion.Result, error) {
+		return result, nil
+	}
+}
+
+// stubRuntimeProbeV1 pins a v1 runtime result, the dual-period default.
+func stubRuntimeProbeV1() func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return stubRuntimeProbe(runtimeversion.Result{
+		Major:   runtimeversion.MajorV1,
+		Version: runtimeversion.Version{Major: 1, Minor: 19, Patch: 6},
+	})
+}
+
+// stubRuntimeProbeV2 pins the v2 runtime result named by SC-FR-030's
+// reporting scenario (opencode 2.6.6).
+func stubRuntimeProbeV2() func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+	return stubRuntimeProbe(runtimeversion.Result{
+		Major:   runtimeversion.MajorV2,
+		Version: runtimeversion.Version{Major: 2, Minor: 6, Patch: 6},
+	})
 }
 
 // stubEvalSymlinks returns a function that resolves paths via a map.
@@ -196,6 +227,10 @@ func TestDetectEnvironment_GoenvDetected(t *testing.T) {
 
 	env := DetectEnvironment(opts)
 
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only goenv is on PATH", len(env.Managers), env.Managers)
+	}
+
 	found := false
 	for _, m := range env.Managers {
 		if m.Kind == ManagerGoenv {
@@ -218,6 +253,10 @@ func TestDetectEnvironment_NvmDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only NVM_DIR is set", len(env.Managers), env.Managers)
+	}
 
 	found := false
 	for _, m := range env.Managers {
@@ -242,6 +281,10 @@ func TestDetectEnvironment_HomebrewDetected(t *testing.T) {
 
 	env := DetectEnvironment(opts)
 
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only brew is on PATH", len(env.Managers), env.Managers)
+	}
+
 	found := false
 	for _, m := range env.Managers {
 		if m.Kind == ManagerHomebrew {
@@ -261,6 +304,10 @@ func TestDetectEnvironment_DnfDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 1 {
+		t.Fatalf("detected %d managers (%+v), want 1: only dnf is on PATH", len(env.Managers), env.Managers)
+	}
 
 	found := false
 	for _, m := range env.Managers {
@@ -284,6 +331,10 @@ func TestDetectEnvironment_DnfNotDetected(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 0 {
+		t.Fatalf("detected %d managers (%+v), want 0: nothing is on PATH or set", len(env.Managers), env.Managers)
+	}
 
 	for _, m := range env.Managers {
 		if m.Kind == ManagerDnf {
@@ -688,6 +739,17 @@ func TestCheckScaffoldedFiles_Missing(t *testing.T) {
 			}
 			continue
 		}
+		// The website-rule advisory also reports Pass in an empty
+		// directory by design (DR-FR-001): with no constitution to
+		// scan it answers "constitution not found". Like the
+		// stale-pin advisory it carries no InstallHint, so it is
+		// exempt from both empty-dir expectations below.
+		if r.Name == staleWebsiteRuleName {
+			if r.Severity != Pass {
+				t.Errorf("%s severity = %v, want Pass in empty dir", r.Name, r.Severity)
+			}
+			continue
+		}
 		// The visibility advisory also reports Pass in an empty
 		// directory by design (SC-FR-019): this test injects no
 		// ExecCmd, so the advisory's nil guard answers "not checked"
@@ -757,6 +819,10 @@ func TestCheckScaffoldedFiles_LegacyCommandDir(t *testing.T) {
 // These tests pin the doctor surface of the advisory wired into
 // checkScaffoldedFiles: severity, name, message rendering,
 // InstallHint, group membership, and exit-code neutrality. The
+// advisory covers only user-owned agent files: shipped Divisor
+// personas are tool-owned (SC-FR-020) and excluded by the shared
+// core — pinned here by
+// TestCheckStaleAgentModelPins_ExcludesShippedPersonas. The
 // detection helper (scaffold.FindStaleAgentModelPins) and the shared
 // sanitizer (scaffold.SanitizePinnedModel) are pinned by the scaffold
 // suite in internal/scaffold/agent_model_pins_test.go and are
@@ -829,10 +895,11 @@ func TestCheckStaleAgentModelPins_StalePinWarns(t *testing.T) {
 // check as an absent optional tool.
 func TestCheckStaleAgentModelPins_NoStalePinsPasses(t *testing.T) {
 	dir := t.TempDir()
-	// divisor-guard.md matches an embedded template basename; with no
-	// model key in frontmatter there is no pin to compare.
-	createFile(t, dir, ".opencode/agents/divisor-guard.md",
-		"---\ndescription: \"Intent drift detector.\"\nmode: subagent\n---\n\n# Role\n")
+	// model-matrix-classifier.md is a user-owned embedded template
+	// basename (SC-FR-020); with no model key in frontmatter there is
+	// no pin to compare — the persona exclusion is not what passes.
+	createFile(t, dir, ".opencode/agents/model-matrix-classifier.md",
+		"---\ndescription: \"Model matrix classifier.\"\nmode: subagent\n---\n\n# Role\n")
 
 	opts := &Options{
 		TargetDir: dir,
@@ -890,6 +957,63 @@ func TestCheckStaleAgentModelPins_NonStalePinPasses(t *testing.T) {
 	if r.Message != "no stale pins" {
 		t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
 	}
+}
+
+// TestCheckStaleAgentModelPins_ExcludesShippedPersonas pins the
+// SC-FR-018 narrowing: shipped Divisor personas are tool-owned
+// (SC-FR-020) and excluded by the shared comparison core, so a
+// persona pin that the prior scope would have flagged produces no
+// warning — Pass on its own, and never named alongside a real
+// user-owned pin. uf doctor never runs the scaffold walk, so the
+// persona's stale pin is still on disk at check time; excluding it is
+// the advisory's own contract, not a side effect of a refresh.
+func TestCheckStaleAgentModelPins_ExcludesShippedPersonas(t *testing.T) {
+	t.Run("persona-only repo reports Pass", func(t *testing.T) {
+		dir := t.TempDir()
+		// Stale by the pre-narrowing definition: known embedded
+		// template basename, deployed model: pin, template that
+		// sets none.
+		createFile(t, dir, ".opencode/agents/divisor-curator.md",
+			"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
+
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+		}
+		r := checkStaleAgentModelPins(opts)
+		if r.Severity != Pass {
+			t.Errorf("advisory severity = %v, want Pass with the shipped persona excluded", r.Severity)
+		}
+		if r.Message != "no stale pins" {
+			t.Errorf("advisory message = %q, want %q", r.Message, "no stale pins")
+		}
+	})
+
+	t.Run("persona is not named alongside a user-owned pin", func(t *testing.T) {
+		dir := t.TempDir()
+		createFile(t, dir, ".opencode/agents/divisor-curator.md",
+			"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
+		// Control: the identical staleness in a user-owned agent
+		// still warns, so the persona's absence from the message is
+		// the exclusion, not a wiring bug that skipped everything.
+		createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+			"---\nmodel: provider/user-owned-model@default\n---\n\n# Role\n")
+
+		opts := &Options{
+			TargetDir: dir,
+			ReadFile:  os.ReadFile,
+		}
+		r := checkStaleAgentModelPins(opts)
+		if r.Severity != Warn {
+			t.Errorf("advisory severity = %v, want Warn for the user-owned pin", r.Severity)
+		}
+		if !strings.Contains(r.Message, "cobalt-crush-dev.md: provider/user-owned-model@default") {
+			t.Errorf("advisory message = %q, want it to name the user-owned file and pinned model", r.Message)
+		}
+		if strings.Contains(r.Message, "divisor-curator.md") {
+			t.Errorf("advisory message = %q, must not name the excluded shipped persona", r.Message)
+		}
+	})
 }
 
 // opencodeGitignoreCheckName is the CheckResult name the .opencode/.gitignore
@@ -1270,6 +1394,7 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 		ExecCmd: stubExecCmd(
 			map[string]string{
 				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
 				"replicator doctor":                      replicatorOut,
 				"podman --version":                       "podman version 5.3.1",
 				"podman info":                            "host info",
@@ -1285,6 +1410,7 @@ func TestDoctorRun_StalePinWarningDoesNotFail(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -1341,7 +1467,10 @@ func TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel(t *testing.T) {
 	content := "---\n" +
 		"model: \"evil\\nmodel\\u001b[2J" + strings.Repeat("x", 220) + "\"\n" +
 		"---\n\n# Role\n"
-	createFile(t, dir, ".opencode/agents/divisor-adversary.md", content)
+	// constitution-check.md stays user-owned (SC-FR-020), so the
+	// hostile pin reaches the advisory the persona exclusion would
+	// otherwise block.
+	createFile(t, dir, ".opencode/agents/constitution-check.md", content)
 
 	opts := &Options{
 		TargetDir: dir,
@@ -1357,7 +1486,7 @@ func TestCheckStaleAgentModelPins_SanitizesHostilePinnedModel(t *testing.T) {
 	// "evil model [2J" + 220 x runes, then truncation keeps the first
 	// sanitizedModelMaxRunes-1 content runes and appends the ellipsis.
 	collapsed := "evil model [2J"
-	want := "divisor-adversary.md: " + collapsed +
+	want := "constitution-check.md: " + collapsed +
 		strings.Repeat("x", sanitizedModelMaxRunes-len([]rune(collapsed))-1) + "…"
 	if !strings.Contains(r.Message, want) {
 		t.Errorf("advisory message = %q, want the collapsed, truncated entry %q", r.Message, want)
@@ -1412,6 +1541,466 @@ func TestCheckStaleAgentModelPins_FailOpenThroughReadFileSeam(t *testing.T) {
 	}
 	if r.Message != "no stale pins" {
 		t.Errorf("stubbed-read advisory message = %q, want %q", r.Message, "no stale pins")
+	}
+}
+
+// --- stale website rule advisory tests (DR-FR-001) ---
+//
+// These tests pin the doctor surface of the advisory wired into
+// checkScaffoldedFiles: severity (Warn, never Fail), name, message
+// rendering, InstallHint, group membership, the bounded read, and
+// exit-code neutrality.
+
+// staleWebsiteRuleConstitution is the fixture constitution carrying
+// the removed Cross-Repo Documentation bullet: the exact anchor the
+// advisory scans for, wrapped in surrounding Development Workflow text
+// so the fixture reads like a real deployed constitution.
+const staleWebsiteRuleConstitution = "# Constitution\n" +
+	"\n" +
+	"## Development Workflow\n" +
+	"\n" +
+	"- **Cross-Repo Documentation**: When a change affects user-facing\n" +
+	"  behavior, a GitHub issue MUST be created in the\n" +
+	"  `unbound-force/website` repository.\n" +
+	"- **Branching**: All changes via feature branches.\n"
+
+// TestCheckStaleWebsiteRule_StaleRuleWarns pins the primary DR-FR-001
+// scenario: a constitution still containing the anchor surfaces a Warn
+// result in the "Scaffolded Files" group naming the file and
+// recommending deletion of the Cross-Repo Documentation bullet, with an
+// InstallHint that names the hand remedy and no command that could
+// mutate the user-owned file.
+func TestCheckStaleWebsiteRule_StaleRuleWarns(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	// Through the group builder rather than the check directly: group
+	// membership in "Scaffolded Files" is part of the DR-FR-001
+	// contract.
+	group := checkScaffoldedFiles(opts)
+	if group.Name != "Scaffolded Files" {
+		t.Fatalf("group name = %q, want %q", group.Name, "Scaffolded Files")
+	}
+
+	results := make(map[string]CheckResult)
+	for _, r := range group.Results {
+		results[r.Name] = r
+	}
+	r, ok := results[staleWebsiteRuleName]
+	if !ok {
+		t.Fatalf("website-rule advisory missing from %q group results", group.Name)
+	}
+
+	if r.Severity != Warn {
+		t.Errorf("website-rule advisory severity = %v, want Warn — the advisory must never Fail (DR-FR-001)", r.Severity)
+	}
+	if !strings.Contains(r.Message, ".specify/memory/constitution.md") {
+		t.Errorf("website-rule advisory message = %q, want it to name the constitution file", r.Message)
+	}
+	if !strings.Contains(r.Message, "Cross-Repo Documentation") {
+		t.Errorf("website-rule advisory message = %q, want it to name the Cross-Repo Documentation bullet", r.Message)
+	}
+	if !strings.Contains(r.Message, "delete the bullet if unintended") {
+		t.Errorf("website-rule advisory message = %q, want it to recommend deleting the bullet if unintended", r.Message)
+	}
+	// The InstallHint must be a manual remedy: no command that could
+	// reach the file (DR-FR-001 forbids an InstallHint that
+	// auto-mutates it).
+	if !strings.Contains(r.InstallHint, "by hand") {
+		t.Errorf("website-rule advisory InstallHint = %q, want it to carry the manual remedy wording (\"by hand\")", r.InstallHint)
+	}
+	if strings.Contains(r.InstallHint, "--force") || strings.Contains(r.InstallHint, "uf config") {
+		t.Errorf("website-rule advisory InstallHint = %q, want no command that mutates the user-owned constitution", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_CleanConstitutionPasses pins the clean-repo
+// half of the advisory: a constitution without the anchor reports Pass.
+// A clean advisory must carry no InstallHint — Pass plus a hint renders
+// as the optional-absent indicator (see formatIndicator), which would
+// misrepresent a passing check as an absent optional tool.
+func TestCheckStaleWebsiteRule_CleanConstitutionPasses(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md",
+		"# Constitution\n\n## Development Workflow\n\n- **Branching**: All changes via feature branches.\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Name != staleWebsiteRuleName {
+		t.Errorf("advisory name = %q, want %q", r.Name, staleWebsiteRuleName)
+	}
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass with the rule absent", r.Severity)
+	}
+	if r.Message != "rule absent" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "rule absent")
+	}
+	if r.InstallHint != "" {
+		t.Errorf("clean advisory must not carry an InstallHint, got %q", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_MissingConstitutionPasses pins the
+// DR-FR-001 missing-file scenario: a repo with no constitution (or no
+// .specify/ at all) reports Pass without error — the advisory is a
+// content scan, not an existence gate (the group Fails a missing
+// .specify/ separately).
+func TestCheckStaleWebsiteRule_MissingConstitutionPasses(t *testing.T) {
+	dir := t.TempDir()
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass with the constitution missing", r.Severity)
+	}
+	if r.Message != "constitution not found" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "constitution not found")
+	}
+	if r.InstallHint != "" {
+		t.Errorf("missing-file advisory must not carry an InstallHint, got %q", r.InstallHint)
+	}
+}
+
+// TestCheckStaleWebsiteRule_CaseInsensitiveMatch pins design D4: the
+// anchor matches case-insensitively, so a constitution whose reference
+// was edited to a different case still warns.
+func TestCheckStaleWebsiteRule_CaseInsensitiveMatch(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md",
+		"# Constitution\n\nFile docs in the UNBOUND-FORCE/WEBSITE repository.\n")
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Errorf("advisory severity = %v, want Warn for a case-variant anchor", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_BoundedReadSkipsOversizedFile pins the
+// read bound (escalated spec-review advisory, covered by recorded
+// human decision): a constitution past constitutionScanByteCap is
+// skipped before any read — the anchor sits at byte 0 and still does
+// not warn, proving the stat gate fired. The failing stubbed ReadFile
+// proves the file was never handed to the seam: a check that skipped
+// the stat gate would read (or fail) and report a different message.
+func TestCheckStaleWebsiteRule_BoundedReadSkipsOversizedFile(t *testing.T) {
+	dir := t.TempDir()
+	content := "unbound-force/website" + strings.Repeat("x", constitutionScanByteCap)
+	createFile(t, dir, ".specify/memory/constitution.md", content)
+
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  func(string) ([]byte, error) { return nil, os.ErrNotExist },
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass past the scan cap", r.Severity)
+	}
+	if r.Message != "not scanned (file too large)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (file too large)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_PostReadBoundSkipsGrownFile pins the
+// post-read size bound (escalated spec-review advisory, covered by
+// recorded human decision): a file that stats under the cap but
+// whose read returns over it — the file grew between stat and
+// read — is skipped without scanning. The stat gate passes on the
+// small real file, and the stubbed ReadFile hands back an
+// over-cap payload with the anchor at byte 0, so a check that
+// dropped this TOCTOU defense would scan the content and Warn
+// instead of Pass.
+func TestCheckStaleWebsiteRule_PostReadBoundSkipsGrownFile(t *testing.T) {
+	dir := t.TempDir()
+	// A small real file: stat sees a regular file under the cap,
+	// so the stat gate passes and the read goes through the seam.
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		// Models a file that grew between stat and read: stat saw
+		// the small file above, the read returns over the cap.
+		ReadFile: func(string) ([]byte, error) {
+			return []byte("unbound-force/website" + strings.Repeat("x", constitutionScanByteCap)), nil
+		},
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass past the post-read cap", r.Severity)
+	}
+	if r.Message != "not scanned (file too large)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (file too large)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_DirectoryInPlaceOfFilePasses pins the
+// is-a-directory branch of the bound (escalated spec-review advisory):
+// a directory sitting where the constitution should be is skipped
+// without a read attempt — os.ReadFile on a directory errors, and the
+// advisory must neither panic nor Fail.
+func TestCheckStaleWebsiteRule_DirectoryInPlaceOfFilePasses(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, ".specify", "memory", "constitution.md"), 0755); err != nil {
+		t.Fatalf("mkdir constitution.md directory: %v", err)
+	}
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Pass {
+		t.Errorf("advisory severity = %v, want Pass for a directory in place of the file", r.Severity)
+	}
+	if r.Message != "not scanned (not a regular file)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (not a regular file)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_FailOpenThroughReadFileSeam pins the
+// doctor ReadFile seam the advisory honors — the same injection every
+// other content-reading check uses: a stubbed opts.ReadFile that fails
+// every read — permission-denied among the real errors it models —
+// fails the scan open to Pass. The Warn-to-Pass flip between real and
+// stubbed reads over the same repo is the proof the stub is actually
+// consulted: a check that bypassed the seam would keep reading the
+// stale constitution from disk and stay Warn. Mirrors the stale-pin
+// seam test.
+func TestCheckStaleWebsiteRule_FailOpenThroughReadFileSeam(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	// Baseline under real reads: the advisory must see the anchor and
+	// Warn — otherwise the stubbed run below could pass vacuously.
+	realOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	if r := checkStaleWebsiteRule(realOpts); r.Severity != Warn {
+		t.Fatalf("real-read advisory severity = %v, want Warn over the stale fixture", r.Severity)
+	}
+
+	// Stubbed reads: every read fails; the scan fails open and the
+	// observable result flips to Pass.
+	stubbedOpts := &Options{
+		TargetDir: dir,
+		ReadFile:  func(string) ([]byte, error) { return nil, os.ErrPermission },
+	}
+	r := checkStaleWebsiteRule(stubbedOpts)
+	if r.Severity != Pass {
+		t.Errorf("stubbed-read advisory severity = %v, want Pass (fail-open through the ReadFile seam)", r.Severity)
+	}
+	if r.Message != "not scanned (unreadable)" {
+		t.Errorf("advisory message = %q, want %q", r.Message, "not scanned (unreadable)")
+	}
+}
+
+// TestCheckStaleWebsiteRule_NilReadFileFallsBackToRealReads pins
+// the documented nil fallback in checkStaleWebsiteRule: direct
+// check calls with a zero-value Options still read the real
+// filesystem (defaults() fills opts.ReadFile for production
+// callers). Every other website-rule test sets ReadFile
+// explicitly, so without this pin removing the fallback would
+// pass the suite while panicking for zero-value callers.
+func TestCheckStaleWebsiteRule_NilReadFileFallsBackToRealReads(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	// Zero-value Options beyond TargetDir: ReadFile is nil, so the
+	// check must fall back to os.ReadFile and read the stale
+	// fixture from disk.
+	r := checkStaleWebsiteRule(&Options{TargetDir: dir})
+	if r.Severity != Warn {
+		t.Errorf("advisory severity = %v, want Warn through the nil-ReadFile fallback", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_BinaryContentIsByteSafe pins the
+// never-panic property of the scan (escalated spec-review advisory):
+// invalid UTF-8, NUL bytes, and terminal escapes flow through the
+// case-insensitive byte-substring match without interpretation — a
+// binary file without the anchor reports Pass, and the same bytes with
+// the anchor spliced in still Warn. Go strings are arbitrary bytes, so
+// the string-typed createFile helper preserves the content exactly.
+func TestCheckStaleWebsiteRule_BinaryContentIsByteSafe(t *testing.T) {
+	dir := t.TempDir()
+	binary := "\x00\xff\xfe\x00\x1b[2J\x80\x00"
+
+	createFile(t, dir, ".specify/memory/constitution.md", binary)
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	if r := checkStaleWebsiteRule(opts); r.Severity != Pass {
+		t.Errorf("clean-binary advisory severity = %v, want Pass", r.Severity)
+	}
+
+	createFile(t, dir, ".specify/memory/constitution.md", binary+"UNBOUND-force/website")
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Errorf("binary-with-anchor advisory severity = %v, want Warn", r.Severity)
+	}
+}
+
+// TestCheckStaleWebsiteRule_AdvisoryCopyCarriesNoClarificationMarker
+// pins task 2.3: the advisory copy MUST NOT contain a bracketed phrase
+// beginning with the two-word needs-clarification phrase in any of its
+// three grammar forms. The needle is assembled by concatenation so this
+// test file never carries a well-formed marker itself. Only the Warn
+// branch carries advisory prose; every Pass-branch message is pinned
+// verbatim (no brackets) by the branch tests above, so their
+// exact-value assertions double as marker absence.
+func TestCheckStaleWebsiteRule_AdvisoryCopyCarriesNoClarificationMarker(t *testing.T) {
+	dir := t.TempDir()
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+
+	opts := &Options{
+		TargetDir: dir,
+		ReadFile:  os.ReadFile,
+	}
+	r := checkStaleWebsiteRule(opts)
+	if r.Severity != Warn {
+		t.Fatalf("advisory severity = %v, want Warn over the stale fixture", r.Severity)
+	}
+
+	markerNeedle := "[" + "needs clarification"
+	for _, field := range []string{r.Message, r.InstallHint} {
+		if strings.Contains(strings.ToLower(field), markerNeedle) {
+			t.Errorf("advisory copy carries a clarification marker: %q", field)
+		}
+	}
+}
+
+// TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail pins the
+// exit-code-neutrality scenario of DR-FR-001: a repo whose only warning
+// is the stale website rule completes Run with a nil error and zero
+// failures, so CI pipelines treating doctor Fail as a gate stay green.
+func TestDoctorRun_StaleWebsiteRuleWarningDoesNotFail(t *testing.T) {
+	dir := t.TempDir()
+
+	// Same scaffolded-file and stub setup as
+	// TestDoctorRun_StalePinWarningDoesNotFail, with one change: the
+	// constitution carries the stale rule, so the website-rule advisory
+	// is the warning under test and nothing else in the repo content
+	// can fail the run. The agent file sets no model pin, so the
+	// stale-pin advisory stays Pass.
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+		"---\n"+
+			"description: \"Adaptive implementation engine.\"\n"+
+			"mode: subagent\n"+
+			"---\n\n# Role\n")
+	createFile(t, dir, ".opencode/commands/test.md", "# Command")
+	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+	createFile(t, dir, ".specify/config.yaml", "# config")
+	createFile(t, dir, ".specify/memory/constitution.md", staleWebsiteRuleConstitution)
+	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
+	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
+	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	// The roster keeps the deployed .opencode/.gitignore (SC-FR-019):
+	// without it the visibility advisory fails the run, and this test
+	// pins a repo whose only warning is the stale website rule.
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
+		t.Fatalf("mkdir .uf/replicator: %v", err)
+	}
+
+	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", so the advisory passes and the website-rule
+	// warning stays the report's only Warn.
+	visibilityProbeErr := genuineExitOneError(t)
+
+	var buf bytes.Buffer
+	opts := Options{
+		TargetDir: dir,
+		Format:    "text",
+		Stdout:    &buf,
+		LookPath: stubLookPath(map[string]string{
+			"go":         "/usr/local/go/bin/go",
+			"opencode":   "/usr/local/bin/opencode",
+			"gaze":       "/usr/local/bin/gaze",
+			"replicator": "/usr/local/bin/replicator",
+			"podman":     "/usr/local/bin/podman",
+		}),
+		ExecCmd: stubExecCmd(
+			map[string]string{
+				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
+				"replicator doctor":                      replicatorOut,
+				"podman --version":                       "podman version 5.3.1",
+				"podman info":                            "host info",
+				"podman machine list --format {{.Name}}": "podman-machine-default",
+			},
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
+		),
+		ExecCmdTimeout: stubExecCmdTimeout(
+			map[string]string{
+				"replicator doctor": replicatorOut,
+			},
+			nil,
+		),
+		RuntimeProbe: stubRuntimeProbeV1(),
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	report, err := Run(opts)
+	if report == nil {
+		t.Fatal("Run returned nil report")
+	}
+	if err != nil {
+		t.Fatalf("Run returned error from a stale-website-rule warning alone: %v", err)
+	}
+	if report.Summary.Failed != 0 {
+		t.Errorf("expected 0 failures, got %d", report.Summary.Failed)
+	}
+
+	// The assertions above must hold against a warning that is
+	// actually present in the report, not its absence.
+	var advisory CheckResult
+	found := false
+	for _, g := range report.Groups {
+		if g.Name != "Scaffolded Files" {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name == staleWebsiteRuleName {
+				advisory = r
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("website-rule advisory missing from Scaffolded Files group in report")
+	}
+	if advisory.Severity != Warn {
+		t.Errorf("website-rule advisory severity = %v, want Warn", advisory.Severity)
+	}
+	if !strings.Contains(advisory.Message, ".specify/memory/constitution.md") {
+		t.Errorf("website-rule advisory message = %q, want it to name the constitution file", advisory.Message)
 	}
 }
 
@@ -1661,7 +2250,12 @@ func TestCheckSkillIntegrity(t *testing.T) {
 	}
 }
 
-func TestDoctorRun(t *testing.T) {
+// runMinimalDoctor runs the full doctor over a minimal scaffolded tree
+// with the standard v1 stub set, failing the test when Run returns no
+// report. The full-run scenario suites (group ordering, InstallHint
+// hygiene) share this base so a new Options seam lands in one place.
+func runMinimalDoctor(t *testing.T) (*Report, error) {
+	t.Helper()
 	dir := t.TempDir()
 
 	// Create minimal scaffolded files.
@@ -1687,6 +2281,7 @@ func TestDoctorRun(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -1696,16 +2291,20 @@ func TestDoctorRun(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
-	// Some required tools are missing (e.g., gaze), so expect
-	// failures (swarm not found causes Fail in Swarm Plugin group).
-	if err == nil {
-		t.Log("Run returned nil error (all checks passed or only warnings)")
+	return report, err
+}
+
+func TestDoctorRun(t *testing.T) {
+	report, err := runMinimalDoctor(t)
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
-	// Verify 9 groups in correct order.
+	// Verify 10 groups in correct order.
 	expectedGroups := []string{
 		"Detected Environment",
 		"Core Tools",
+		"Sandbox",
 		"Replicator",
 		"Dewey Knowledge Layer",
 		"Configuration",
@@ -1738,7 +2337,12 @@ func TestDoctorRun(t *testing.T) {
 	}
 }
 
-func TestDoctorRun_AllPass(t *testing.T) {
+// allPassDoctorOpts builds the Options a green full run needs: the
+// complete scaffold roster (including the SC-FR-019 .opencode/.gitignore
+// the visibility advisory probes), the v1 runtime probe stub, and the
+// stub lookpath/exec set every core and replicator check answers.
+func allPassDoctorOpts(t *testing.T) Options {
+	t.Helper()
 	dir := t.TempDir()
 
 	// Create all scaffolded files.
@@ -1757,16 +2361,15 @@ func TestDoctorRun_AllPass(t *testing.T) {
 		t.Fatalf("mkdir .uf/replicator: %v", err)
 	}
 
-	replicatorOut := "✓ OK\n"
-
 	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
 	// fires during Run: a genuine exit-1 error answers check-ignore's
 	// "no rule matches", keeping the advisory a Pass so every check in
 	// the report stays green.
 	visibilityProbeErr := genuineExitOneError(t)
+	replicatorOut := "✓ OK\n"
 
 	var buf bytes.Buffer
-	opts := Options{
+	return Options{
 		TargetDir: dir,
 		Format:    "text",
 		Stdout:    &buf,
@@ -1780,6 +2383,7 @@ func TestDoctorRun_AllPass(t *testing.T) {
 		ExecCmd: stubExecCmd(
 			map[string]string{
 				"go version":                             "go version go1.24.3 darwin/arm64",
+				"opencode --version":                     "opencode 1.8.3\n",
 				"replicator doctor":                      replicatorOut,
 				"podman --version":                       "podman version 5.3.1",
 				"podman info":                            "host info",
@@ -1795,10 +2399,62 @@ func TestDoctorRun_AllPass(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
 	}
+}
+
+// findCheckGroup returns the named group within groups, or nil when the
+// report does not carry it.
+func findCheckGroup(groups []CheckGroup, name string) *CheckGroup {
+	for i := range groups {
+		if groups[i].Name == name {
+			return &groups[i]
+		}
+	}
+	return nil
+}
+
+// findCheckResult returns the named result within group, or nil when the
+// group does not carry it.
+func findCheckResult(group *CheckGroup, name string) *CheckResult {
+	if group == nil {
+		return nil
+	}
+	for i := range group.Results {
+		if group.Results[i].Name == name {
+			return &group.Results[i]
+		}
+	}
+	return nil
+}
+
+// assertOpenCodeNamedFields asserts the SC-FR-030 output contract on a
+// group's opencode check: the installed major and exact version surface
+// as named fields, and the message states them so the text output
+// renders them.
+func assertOpenCodeNamedFields(t *testing.T, group *CheckGroup, wantMajor, wantVersion string) {
+	t.Helper()
+	oc := findCheckResult(group, "opencode")
+	if oc == nil {
+		t.Fatal("opencode result not found in Core Tools")
+	}
+	if oc.InstalledMajor != wantMajor {
+		t.Errorf("opencode installed_major = %q, want %q", oc.InstalledMajor, wantMajor)
+	}
+	if oc.InstalledVersion != wantVersion {
+		t.Errorf("opencode installed_version = %q, want %q", oc.InstalledVersion, wantVersion)
+	}
+	wantMsg := fmt.Sprintf("v%s (%s)", wantMajor, wantVersion)
+	if !strings.Contains(oc.Message, wantMsg) {
+		t.Errorf("opencode message = %q, want it to contain %q", oc.Message, wantMsg)
+	}
+}
+
+func TestDoctorRun_AllPass(t *testing.T) {
+	opts := allPassDoctorOpts(t)
 
 	report, err := Run(opts)
 	if report == nil {
@@ -1810,6 +2466,11 @@ func TestDoctorRun_AllPass(t *testing.T) {
 	if report.Summary.Failed != 0 {
 		t.Errorf("expected 0 failures, got %d", report.Summary.Failed)
 	}
+
+	// SC-FR-030: the opencode check carries the installed major and
+	// exact version as named fields, and its message states them so
+	// the text output renders them.
+	assertOpenCodeNamedFields(t, findCheckGroup(report.Groups, "Core Tools"), "1", "1.19.6")
 }
 
 func TestExitCode(t *testing.T) {
@@ -1876,14 +2537,13 @@ func TestDoctorRun_NonGitDir(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report in non-git dir")
 	}
-	// Expect error since required tools are missing.
-	if err == nil {
-		t.Log("Run returned nil error in non-git dir")
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// All checks should still execute.
-	if len(report.Groups) != 9 {
-		t.Errorf("expected 9 groups, got %d", len(report.Groups))
+	if len(report.Groups) != 10 {
+		t.Errorf("expected 10 groups, got %d", len(report.Groups))
 	}
 }
 
@@ -1907,9 +2567,8 @@ func TestDoctorRun_DirFlag(t *testing.T) {
 	if report == nil {
 		t.Fatal("Run returned nil report")
 	}
-	// Expect error since required tools are missing.
-	if err == nil {
-		t.Log("Run returned nil error with --dir flag")
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// AGENTS.md should be found in the specified dir.
@@ -2735,6 +3394,10 @@ func TestDetectEnvironment_MultipleManagers(t *testing.T) {
 	}
 
 	env := DetectEnvironment(opts)
+
+	if len(env.Managers) != 7 {
+		t.Fatalf("detected %d managers (%+v), want 7: one per manager on PATH or set", len(env.Managers), env.Managers)
+	}
 
 	// Should detect all managers.
 	kinds := make(map[ManagerKind]bool)
@@ -3589,6 +4252,7 @@ func TestCheckOllama_InstalledWithModel(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -3631,6 +4295,7 @@ func TestCheckOllama_InstalledWithoutModel(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -3659,7 +4324,7 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 	opts := &Options{
 		TargetDir: dir,
 		LookPath: stubLookPath(map[string]string{
-			"go":       "/usr/local/bin/go",
+			"go":       "/usr/local/go/bin/go",
 			"opencode": "/usr/local/bin/opencode",
 		}),
 		ExecCmd: stubExecCmd(
@@ -3668,6 +4333,7 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 			},
 			nil,
 		),
+		RuntimeProbe: stubRuntimeProbeV1(),
 		EvalSymlinks: stubEvalSymlinks(nil),
 		Getenv:       stubGetenv(map[string]string{}),
 		ReadFile:     os.ReadFile,
@@ -3694,39 +4360,9 @@ func TestCheckOllama_NotInstalled(t *testing.T) {
 // for FR-006: all doctor InstallHint fields must reference `uf`
 // or `unbound-force`, not bare `unbound `.
 func TestDoctorHints_NoBareUnboundReferences(t *testing.T) {
-	dir := t.TempDir()
-
-	// Create minimal scaffolded files so all check groups execute.
-	createFile(t, dir, ".opencode/agents/test.md", "---\ndescription: test\n---\n# Agent")
-	createFile(t, dir, ".opencode/commands/test.md", "# Command")
-	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
-	createFile(t, dir, ".specify/config.yaml", "# config")
-	createFile(t, dir, "AGENTS.md", "# Agents")
-	createFile(t, dir, "opencode.json", `{"mcpServers":{}}`)
-
-	var buf bytes.Buffer
-	opts := Options{
-		TargetDir: dir,
-		Format:    "text",
-		Stdout:    &buf,
-		LookPath: stubLookPath(map[string]string{
-			"go":       "/usr/local/go/bin/go",
-			"opencode": "/usr/local/bin/opencode",
-		}),
-		ExecCmd: stubExecCmd(
-			map[string]string{
-				"go version": "go version go1.24.3 darwin/arm64",
-			},
-			nil,
-		),
-		EvalSymlinks: stubEvalSymlinks(nil),
-		Getenv:       stubGetenv(map[string]string{}),
-		ReadFile:     os.ReadFile,
-	}
-
-	report, _ := Run(opts)
-	if report == nil {
-		t.Fatal("Run returned nil report")
+	report, err := runMinimalDoctor(t)
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	// Check all InstallHint fields across all groups.
@@ -3757,6 +4393,292 @@ func TestDoctorHints_NoBareUnboundReferences(t *testing.T) {
 					r.Name, r.InstallHint)
 			}
 		}
+	}
+}
+
+// --- OpenCode major reporting tests (SC-FR-030) ---
+
+func TestCheckOpenCodeMajor_ReportsInstalledMajorAndVersion(t *testing.T) {
+	tests := []struct {
+		name            string
+		probe           func(func(string) (string, error), time.Duration) (runtimeversion.Result, error)
+		wantMajor       string
+		wantVersion     string
+		wantMessagePart string
+	}{
+		{
+			name:            "v1 runtime",
+			probe:           stubRuntimeProbeV1(),
+			wantMajor:       "1",
+			wantVersion:     "1.19.6",
+			wantMessagePart: "v1 (1.19.6)",
+		},
+		{
+			name:            "v2 runtime",
+			probe:           stubRuntimeProbeV2(),
+			wantMajor:       "2",
+			wantVersion:     "2.6.6",
+			wantMessagePart: "v2 (2.6.6)",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// Capture the timeout the check hands the probe: an unset
+			// configured bound must pass the helper's 5s default
+			// through unchanged (SC-FR-025).
+			var gotTimeout time.Duration
+			opts := &Options{
+				LookPath: stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+				RuntimeProbe: func(lp func(string) (string, error), d time.Duration) (runtimeversion.Result, error) {
+					gotTimeout = d
+					return tt.probe(lp, d)
+				},
+			}
+			base := CheckResult{
+				Name:     "opencode",
+				Severity: Pass,
+				Message:  "installed",
+				Detail:   "/usr/local/bin/opencode",
+			}
+
+			result := checkOpenCodeMajor(opts, base)
+
+			if result.Severity != Pass {
+				t.Errorf("severity = %v, want Pass: a reported major is never a gate", result.Severity)
+			}
+			if result.InstalledMajor != tt.wantMajor {
+				t.Errorf("InstalledMajor = %q, want %q", result.InstalledMajor, tt.wantMajor)
+			}
+			if result.InstalledVersion != tt.wantVersion {
+				t.Errorf("InstalledVersion = %q, want %q", result.InstalledVersion, tt.wantVersion)
+			}
+			if !strings.Contains(result.Message, tt.wantMessagePart) {
+				t.Errorf("message = %q, want it to contain %q", result.Message, tt.wantMessagePart)
+			}
+			if gotTimeout != runtimeversion.DefaultTimeout {
+				t.Errorf("probe timeout = %v, want the %v default", gotTimeout, runtimeversion.DefaultTimeout)
+			}
+		})
+	}
+}
+
+func TestCheckOpenCodeMajor_ProbeFailureWarnsWithoutFields(t *testing.T) {
+	probeErr := errors.New("probe refused")
+	opts := &Options{
+		LookPath: stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+			return runtimeversion.Result{}, probeErr
+		},
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed via mise",
+		Detail:   "/usr/local/bin/opencode",
+	}
+
+	result := checkOpenCodeMajor(opts, base)
+
+	if result.Severity != Warn {
+		t.Errorf("severity = %v, want Warn", result.Severity)
+	}
+	if !strings.Contains(result.Message, "major could not be verified") {
+		t.Errorf("message = %q, want it to contain %q", result.Message, "major could not be verified")
+	}
+	if !strings.Contains(result.Message, probeErr.Error()) {
+		t.Errorf("message = %q, want it to contain the probe error %q", result.Message, probeErr.Error())
+	}
+	// An unverifiable major must not leak guessed named fields.
+	if result.InstalledMajor != "" {
+		t.Errorf("InstalledMajor = %q, want empty on probe failure", result.InstalledMajor)
+	}
+	if result.InstalledVersion != "" {
+		t.Errorf("InstalledVersion = %q, want empty on probe failure", result.InstalledVersion)
+	}
+}
+
+func TestCheckOpenCodeMajor_InvalidConfiguredTimeoutFails(t *testing.T) {
+	tests := []struct {
+		name       string
+		configured string
+	}{
+		{name: "above range", configured: "70"},
+		{name: "non-numeric", configured: "fast"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			probeCalls := 0
+			opts := &Options{
+				ProbeTimeoutSeconds: tt.configured,
+				RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+					probeCalls++
+					return runtimeversion.Result{Major: runtimeversion.MajorV2}, nil
+				},
+			}
+			base := CheckResult{
+				Name:     "opencode",
+				Severity: Pass,
+				Message:  "installed",
+				Detail:   "/usr/local/bin/opencode",
+			}
+
+			result := checkOpenCodeMajor(opts, base)
+
+			if result.Severity != Fail {
+				t.Errorf("severity = %v, want Fail", result.Severity)
+			}
+			if !strings.Contains(result.Message, tt.configured) {
+				t.Errorf("message = %q, want it to name the configured value %q", result.Message, tt.configured)
+			}
+			if !strings.Contains(result.Message, "1 to 60 seconds") {
+				t.Errorf("message = %q, want it to state the accepted bounds", result.Message)
+			}
+			// Fail fast: the probe must never run on an invalid bound.
+			if probeCalls != 0 {
+				t.Errorf("probe ran %d time(s), want 0", probeCalls)
+			}
+			if result.InstalledMajor != "" || result.InstalledVersion != "" {
+				t.Errorf("named fields = (%q, %q), want empty on invalid timeout", result.InstalledMajor, result.InstalledVersion)
+			}
+		})
+	}
+}
+
+func TestCheckOpenCodeMajor_MissingBinarySkipsProbe(t *testing.T) {
+	probeCalls := 0
+	opts := &Options{
+		TargetDir: t.TempDir(),
+		LookPath:  stubLookPathSimple(map[string]bool{}),
+		ExecCmd:   stubExecCmd(nil, nil),
+		RuntimeProbe: func(func(string) (string, error), time.Duration) (runtimeversion.Result, error) {
+			probeCalls++
+			return runtimeversion.Result{Major: runtimeversion.MajorV2}, nil
+		},
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	env := DetectEnvironment(opts)
+	group := checkCoreTools(opts, env)
+
+	var oc *CheckResult
+	for i := range group.Results {
+		if group.Results[i].Name == "opencode" {
+			oc = &group.Results[i]
+		}
+	}
+	if oc == nil {
+		t.Fatal("opencode result not found in Core Tools")
+	}
+	if oc.Severity != Fail {
+		t.Errorf("severity = %v, want Fail", oc.Severity)
+	}
+	if oc.Message != "not found" {
+		t.Errorf("message = %q, want %q", oc.Message, "not found")
+	}
+	if oc.InstalledMajor != "" || oc.InstalledVersion != "" {
+		t.Errorf("named fields = (%q, %q), want empty: a missing binary reports no major", oc.InstalledMajor, oc.InstalledVersion)
+	}
+	if probeCalls != 0 {
+		t.Errorf("probe ran %d time(s), want 0", probeCalls)
+	}
+}
+
+func TestCheckOpenCodeMajor_JSONNamedFields(t *testing.T) {
+	opts := &Options{
+		LookPath:     stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		ExecCmd:      stubExecCmd(nil, nil),
+		RuntimeProbe: stubRuntimeProbeV2(),
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed",
+		Detail:   "/usr/local/bin/opencode",
+	}
+	group := CheckGroup{Name: "Core Tools", Results: []CheckResult{checkOpenCodeMajor(opts, base)}}
+
+	// Serialize exactly as `uf doctor --format json` does.
+	report := &Report{
+		Environment: DetectedEnvironment{Managers: []ManagerInfo{}, Platform: "test"},
+		Groups:      []CheckGroup{group},
+		Summary:     computeSummary([]CheckGroup{group}),
+	}
+	var buf bytes.Buffer
+	if err := FormatJSON(report, &buf); err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+
+	// The named fields are the machine contract (SC-FR-030): assert
+	// them on the raw payload, not only via struct round-trip.
+	for _, want := range []string{`"installed_major": "2"`, `"installed_version": "2.6.6"`} {
+		if !strings.Contains(buf.String(), want) {
+			t.Errorf("JSON payload missing %s: %s", want, buf.String())
+		}
+	}
+
+	// Parse the serialized output back and locate the result by walking
+	// group name then result name — the lookup path a JSON consumer
+	// keys on.
+	var parsed Report
+	if err := json.Unmarshal(buf.Bytes(), &parsed); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+
+	var oc *CheckResult
+	coreGroupFound := false
+	for i := range parsed.Groups {
+		if parsed.Groups[i].Name != "Core Tools" {
+			continue
+		}
+		coreGroupFound = true
+		for j := range parsed.Groups[i].Results {
+			if parsed.Groups[i].Results[j].Name == "opencode" {
+				oc = &parsed.Groups[i].Results[j]
+			}
+		}
+	}
+	if !coreGroupFound {
+		t.Fatal("Core Tools group not found in serialized JSON output")
+	}
+	if oc == nil {
+		t.Fatal("opencode result not found in serialized Core Tools group results")
+	}
+	if oc.InstalledMajor != "2" {
+		t.Errorf("installed_major = %q, want %q", oc.InstalledMajor, "2")
+	}
+	if oc.InstalledVersion != "2.6.6" {
+		t.Errorf("installed_version = %q, want %q", oc.InstalledVersion, "2.6.6")
+	}
+}
+
+func TestCheckOpenCodeMajor_TextOutputStatesMajor(t *testing.T) {
+	opts := &Options{
+		LookPath:     stubLookPath(map[string]string{"opencode": "/usr/local/bin/opencode"}),
+		RuntimeProbe: stubRuntimeProbeV2(),
+	}
+	base := CheckResult{
+		Name:     "opencode",
+		Severity: Pass,
+		Message:  "installed",
+		Detail:   "/usr/local/bin/opencode",
+	}
+	group := CheckGroup{Name: "Core Tools", Results: []CheckResult{checkOpenCodeMajor(opts, base)}}
+	report := &Report{
+		Environment: DetectedEnvironment{Managers: []ManagerInfo{}, Platform: "test"},
+		Groups:      []CheckGroup{group},
+		Summary:     computeSummary([]CheckGroup{group}),
+	}
+
+	var buf bytes.Buffer
+	if err := FormatText(report, &buf); err != nil {
+		t.Fatalf("FormatText: %v", err)
+	}
+
+	// SC-FR-030: the text output states which major is installed.
+	if !strings.Contains(buf.String(), "v2 (2.6.6)") {
+		t.Errorf("text output = %q, want it to state %q", buf.String(), "v2 (2.6.6)")
 	}
 }
 
@@ -5366,9 +6288,12 @@ func TestCheckPythonTools_NotIncludedForGoProject(t *testing.T) {
 		ReadFile:     os.ReadFile,
 	}
 
-	report, _ := Run(opts)
+	report, err := Run(opts)
 	if report == nil {
 		t.Fatal("Run returned nil report")
+	}
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	for _, g := range report.Groups {
@@ -5405,9 +6330,12 @@ func TestCheckPythonTools_IncludedForPythonProject(t *testing.T) {
 		ReadFile:     os.ReadFile,
 	}
 
-	report, _ := Run(opts)
+	report, err := Run(opts)
 	if report == nil {
 		t.Fatal("Run returned nil report")
+	}
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
 	}
 
 	found := false
@@ -5590,5 +6518,1158 @@ func TestGenericInstallCmd_ReplicatorFixed(t *testing.T) {
 	}
 	if !strings.Contains(got, "https://github.com/unbound-force/replicator/releases") {
 		t.Errorf("genericInstallCmd(replicator) = %q, want download URL", got)
+	}
+}
+
+// --- Review matrix check (specs/038 User Story 3: FR-011, FR-017, FR-020) ---
+
+// matrixBase is the minimal schema-valid review matrix: version,
+// profiles, and defaults are the only keys the v3 schema requires. Every
+// fixture below is matrixBase plus advisor and disabled blocks, so
+// advisor membership and disabled coverage stay the only variables under
+// test and each seed remains a valid matrix on its own terms.
+const matrixBase = `version: 3
+profiles:
+  lightweight: {}
+  standard: {}
+  heavy: {}
+defaults:
+  code: standard
+  spec: standard
+  triage: standard
+  feedback: standard
+`
+
+// matrixAdvisorsAllShipped lists every shipped review-capable persona
+// (divisor-adversary, divisor-architect, divisor-curator, divisor-guard,
+// divisor-sre, divisor-testing) in all four dispatch modes: the healthy
+// state the check must clear.
+const matrixAdvisorsAllShipped = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// matrixAdvisorsMissingTesting lists five shipped reviewers (all but
+// divisor-testing) in all four modes: the stale-matrix state FR-011
+// exists to surface, one advisory per dispatch mode.
+const matrixAdvisorsMissingTesting = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+`
+
+// matrixAdvisorsMissingFeedbackMode lists all six shipped reviewers in
+// code, spec, and triage, and omits the feedback key entirely. The v3
+// schema's advisorModes declares the four mode properties but requires
+// none, so the seed stays schema-valid — and per the T010 materialization
+// decision (data-model transition 2) the absent feedback list counts as
+// missing every shipped reviewer, so doctor must flag the mode exactly
+// like a present list that lacks them.
+const matrixAdvisorsMissingFeedbackMode = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// matrixAdvisorsGazeTestingInTwoModes lists divisor-gaze-testing — the
+// superseding reviewer of divisor-testing (FR-020) — in code and spec,
+// and omits divisor-testing everywhere. The pair suppresses the
+// missing-reviewer advisory for code and spec; triage and feedback list
+// no superseder, so the advisory still fires there.
+const matrixAdvisorsGazeTestingInTwoModes = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-gaze-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-gaze-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre]
+`
+
+// matrixAdvisorsMissingSecurityInCode lists all six shipped reviewers in
+// spec, triage, and feedback, but drops divisor-adversary and
+// divisor-sre — the two security-class personas — from code. Combined
+// with a per-mode disabled entry for divisor-sre it exercises the
+// missing-not-disabled advisory (divisor-adversary) and the
+// disabled-security warning (divisor-sre) in the same mode.
+const matrixAdvisorsMissingSecurityInCode = `advisor:
+  code: [divisor-architect, divisor-curator, divisor-guard, divisor-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  triage: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+  feedback: [divisor-adversary, divisor-architect, divisor-curator, divisor-guard, divisor-sre, divisor-testing]
+`
+
+// matrixAdvisorsSeamMergeSeed is the stale-matrix seed the task T046
+// doctor seam test feeds to the real init merge before doctor reads
+// the result: four shipped reviewers listed in every mode, the
+// superseding reviewer divisor-gaze-testing closing the code list,
+// and divisor-curator disabled for triage. divisor-curator and
+// divisor-testing are missing everywhere, so the merge must adopt
+// each of them into the modes its suppression does not cover — and
+// doctor must then clear the merged file to a single Pass: curator
+// is listed where adopted and disabled in triage, testing is listed
+// where adopted and superseded in code (FR-020).
+const matrixAdvisorsSeamMergeSeed = `advisor:
+  code: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre, divisor-gaze-testing]
+  spec: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+  triage: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+  feedback: [divisor-adversary, divisor-architect, divisor-guard, divisor-sre]
+disabled:
+  triage: [divisor-curator]
+`
+
+// Disabled-key blocks appended to the advisor fixtures above.
+const (
+	// Flat disabled list: suppresses the listed agent in every mode.
+	matrixDisabledTestingFlat   = "disabled: [divisor-testing]\n"
+	matrixDisabledAdversaryFlat = "disabled: [divisor-adversary]\n"
+	// Per-mode disabled map: suppresses only in the named mode.
+	matrixDisabledTestingCodeOnly = "disabled:\n  code: [divisor-testing]\n"
+	matrixDisabledSreCodeOnly     = "disabled:\n  code: [divisor-sre]\n"
+	// Invalid disabled entries (FR-011 second sentence): a well-formed
+	// name the current release does not ship (fails the enrollment
+	// pass) and a non-list value (fails the schema pass).
+	matrixDisabledRetired = "disabled: [divisor-retired]\n"
+	matrixDisabledNonList = "disabled: \"divisor-curator\"\n"
+)
+
+// matrixAdvisoryPayload mirrors the machine-parseable Detail fields the
+// review matrix advisories carry (specs/038 data-model "Doctor Advisory"
+// payload, pinned by FR-019).
+type matrixAdvisoryPayload struct {
+	Reviewer string `json:"reviewer"`
+	Mode     string `json:"mode"`
+}
+
+// matrixGroupOf seeds a review matrix into a fresh temp dir, runs
+// checkReviewMatrix over it with the injected file reader, and fails the
+// test when the check skips the group.
+func matrixGroupOf(t *testing.T, matrix string) *CheckGroup {
+	t.Helper()
+	dir := t.TempDir()
+	createFile(t, dir, ".uf/review-matrix.yaml", matrix)
+	group := checkReviewMatrix(&Options{TargetDir: dir, ReadFile: os.ReadFile})
+	if group == nil {
+		t.Fatal("checkReviewMatrix returned nil group for a present review matrix")
+	}
+	return group
+}
+
+// matrixWarnResults returns the group's Warn results — the advisory set.
+func matrixWarnResults(group *CheckGroup) []CheckResult {
+	var warns []CheckResult
+	for _, r := range group.Results {
+		if r.Severity == Warn {
+			warns = append(warns, r)
+		}
+	}
+	return warns
+}
+
+// decodeMatrixAdvisory decodes one advisory result's machine-parseable
+// Detail payload (FR-019 pin).
+func decodeMatrixAdvisory(t *testing.T, r CheckResult) matrixAdvisoryPayload {
+	t.Helper()
+	var payload matrixAdvisoryPayload
+	if err := json.Unmarshal([]byte(r.Detail), &payload); err != nil {
+		t.Fatalf("advisory %q carries Detail %q that is not the machine-parseable payload: %v",
+			r.Name, r.Detail, err)
+	}
+	return payload
+}
+
+// matrixMissingMessage renders the FR-011 advisory message the data
+// model pins, duplicated here (not shared with the implementation) so
+// the payload shape cannot regress silently (FR-019).
+func matrixMissingMessage(reviewer, mode string) string {
+	return fmt.Sprintf("shipped reviewer '%s' missing from '%s' advisor and not disabled — re-run 'uf init' or add to disabled[%s]",
+		reviewer, mode, mode)
+}
+
+// TestCheckReviewMatrix_MissingReviewerAdvisoryPerMode pins FR-011's
+// core advisory: a shipped reviewer missing from every mode with no
+// disabled entry warns exactly once per dispatch mode, with the pinned
+// message and machine-parseable payload (task T030).
+func TestCheckReviewMatrix_MissingReviewerAdvisoryPerMode(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting)
+
+	if len(group.Results) != 4 {
+		t.Fatalf("missing divisor-testing with no disabled entry must produce exactly one advisory per mode (4), got %d: %v",
+			len(group.Results), group.Results)
+	}
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 4 {
+		t.Fatalf("all four results must be warnings, got %v", group.Results)
+	}
+
+	// Modes arrive in ReviewModes order (code, spec, triage, feedback)
+	// and reviewers in sorted order, so the advisory sequence is
+	// deterministic and pinnable.
+	wantModes := []string{"code", "spec", "triage", "feedback"}
+	for i, r := range advisories {
+		if r.Name != "divisor-testing" {
+			t.Errorf("advisory %d name = %q, want divisor-testing", i, r.Name)
+		}
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Reviewer != "divisor-testing" {
+			t.Errorf("advisory %d payload reviewer = %q, want divisor-testing", i, payload.Reviewer)
+		}
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want the pinned FR-011 message %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_AllShippedListedPasses pins FR-011's silent
+// path: a matrix listing every shipped reviewer clears to a single Pass
+// result (task T030, "no advisory when already listed").
+func TestCheckReviewMatrix_AllShippedListedPasses(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped)
+
+	if len(group.Results) != 1 {
+		t.Fatalf("healthy matrix must produce exactly one Pass result, got %d: %v",
+			len(group.Results), group.Results)
+	}
+	result := group.Results[0]
+	if result.Severity != Pass {
+		t.Errorf("healthy matrix severity = %v, want Pass", result.Severity)
+	}
+	if result.Name != ".uf/review-matrix.yaml" {
+		t.Errorf("healthy result name = %q, want .uf/review-matrix.yaml", result.Name)
+	}
+	if result.Message == "" {
+		t.Error("healthy result message must be non-empty")
+	}
+}
+
+// TestCheckReviewMatrix_FlatDisabledSuppressesAdvisory pins FR-011's
+// disabled suppression for the flat shape: a globally disabled reviewer
+// produces no missing-reviewer advisory in any mode (task T030).
+func TestCheckReviewMatrix_FlatDisabledSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledTestingFlat)
+
+	if warns := matrixWarnResults(group); len(warns) != 0 {
+		t.Fatalf("flat disabled entry must suppress the missing-reviewer advisory in every mode, got %d: %v",
+			len(warns), warns)
+	}
+	if len(group.Results) != 1 || group.Results[0].Severity != Pass {
+		t.Fatalf("suppressed-by-disabled matrix must clear to one Pass result, got %v", group.Results)
+	}
+}
+
+// TestCheckReviewMatrix_PerModeDisabledSuppressesAdvisory pins FR-011's
+// disabled suppression for the per-mode shape: only the covered mode
+// stays silent while the other three still warn (task T030).
+func TestCheckReviewMatrix_PerModeDisabledSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledTestingCodeOnly)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 3 {
+		t.Fatalf("per-mode disabled entry must suppress only the code advisory, got %d: %v",
+			len(advisories), advisories)
+	}
+	wantModes := []string{"spec", "triage", "feedback"}
+	for i, r := range advisories {
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q (code must stay suppressed)", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_AbsentAdvisorListTreatedAsMissing pins the
+// consistency decision shared with the T010 materialization correction:
+// a mode whose advisor list is absent (schema-valid) is vacuously
+// missing every shipped reviewer, so the advisory fires for all of them
+// in that mode — never read as "nothing to check".
+func TestCheckReviewMatrix_AbsentAdvisorListTreatedAsMissing(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingFeedbackMode)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 6 {
+		t.Fatalf("absent feedback list must warn for all six shipped reviewers, got %d: %v",
+			len(advisories), advisories)
+	}
+	sortedShipped := []string{
+		"divisor-adversary", "divisor-architect", "divisor-curator",
+		"divisor-guard", "divisor-sre", "divisor-testing",
+	}
+	for i, r := range advisories {
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Reviewer != sortedShipped[i] {
+			t.Errorf("advisory %d payload reviewer = %q, want %q (sorted order)", i, payload.Reviewer, sortedShipped[i])
+		}
+		if payload.Mode != "feedback" {
+			t.Errorf("advisory %d payload mode = %q, want feedback", i, payload.Mode)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_SupersedingReviewerSuppressesAdvisory pins
+// FR-020 on the doctor side: a mode listing the superseding reviewer
+// (divisor-gaze-testing) stays silent for the superseded reviewer
+// (divisor-testing), while modes without the superseder still receive
+// the advisory (task T051).
+func TestCheckReviewMatrix_SupersedingReviewerSuppressesAdvisory(t *testing.T) {
+	group := matrixGroupOf(t, matrixBase+matrixAdvisorsGazeTestingInTwoModes)
+
+	advisories := matrixWarnResults(group)
+	if len(advisories) != 2 {
+		t.Fatalf("superseder-listed modes must stay silent; only triage and feedback may warn, got %d: %v",
+			len(advisories), advisories)
+	}
+	wantModes := []string{"triage", "feedback"}
+	for i, r := range advisories {
+		if r.Name != "divisor-testing" {
+			t.Errorf("advisory %d name = %q, want divisor-testing", i, r.Name)
+		}
+		payload := decodeMatrixAdvisory(t, r)
+		if payload.Mode != wantModes[i] {
+			t.Errorf("advisory %d payload mode = %q, want %q (code and spec list the superseder)", i, payload.Mode, wantModes[i])
+		}
+		if want := matrixMissingMessage("divisor-testing", wantModes[i]); r.Message != want {
+			t.Errorf("advisory %d message = %q, want %q", i, r.Message, want)
+		}
+	}
+}
+
+// TestCheckReviewMatrix_InitMergedMatrixClearsToPass pins the doctor
+// seam of task T046(c): the bytes uf init's merge actually writes —
+// produced here through the same exported engine the init path calls
+// (scaffold.MergeReviewMatrix), so appends have landed and the
+// suppression block survived the re-encode — must satisfy
+// checkReviewMatrix with a single Pass result. The seed carries all
+// three suppression kinds at once: adoption (curator and testing
+// appended into the modes that lack them), disabled (curator
+// suppressed for triage), and superseding (testing suppressed for
+// code by the listed divisor-gaze-testing, FR-020). The unmerged
+// seed still warns, so the contrast leg proves the Pass comes from
+// what the merge wrote, not from a lax check.
+func TestCheckReviewMatrix_InitMergedMatrixClearsToPass(t *testing.T) {
+	seed := matrixBase + matrixAdvisorsSeamMergeSeed
+
+	if seedWarns := matrixWarnResults(matrixGroupOf(t, seed)); len(seedWarns) == 0 {
+		t.Fatal("unmerged seed must warn for the missing reviewers, or the merge leg below proves nothing")
+	}
+
+	mergeRes, err := scaffold.MergeReviewMatrix([]byte(seed))
+	if err != nil {
+		t.Fatalf("merge the stale seed: %v", err)
+	}
+	if !mergeRes.Changed {
+		t.Fatal("seed must produce a writing merge: divisor-curator and divisor-testing are adoptable in modes their suppressions do not cover")
+	}
+
+	group := matrixGroupOf(t, string(mergeRes.Merged))
+	if warns := matrixWarnResults(group); len(warns) != 0 {
+		t.Fatalf("init-merged matrix must clear the missing-reviewer advisories (disabled honored for curator in triage, superseding honored for testing in code), got %d: %v",
+			len(warns), warns)
+	}
+	if len(group.Results) != 1 || group.Results[0].Severity != Pass {
+		t.Fatalf("init-merged matrix must clear to one Pass result, got %v", group.Results)
+	}
+}
+
+// TestCheckReviewMatrix_SecurityClassDisabledWarns pins FR-017: a
+// disabled security-class reviewer (scopes include "security" —
+// currently divisor-adversary and divisor-sre) always emits a distinct
+// warning, flat or per-mode, even though its missing-reviewer advisory
+// stays suppressed (task T045).
+func TestCheckReviewMatrix_SecurityClassDisabledWarns(t *testing.T) {
+	t.Run("flat disabled warns in every mode", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledAdversaryFlat)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 4 {
+			t.Fatalf("flat-disabled security-class reviewer must warn once per mode, got %d: %v",
+				len(advisories), advisories)
+		}
+		wantModes := []string{"code", "spec", "triage", "feedback"}
+		for i, r := range advisories {
+			if r.Name != "divisor-adversary" {
+				t.Errorf("warning %d name = %q, want divisor-adversary", i, r.Name)
+			}
+			payload := decodeMatrixAdvisory(t, r)
+			if payload.Mode != wantModes[i] {
+				t.Errorf("warning %d payload mode = %q, want %q", i, payload.Mode, wantModes[i])
+			}
+			want := fmt.Sprintf("security-class reviewer '%s' is disabled for '%s' — security review coverage is off for that mode; remove '%s' from disabled[%s] to restore it",
+				"divisor-adversary", wantModes[i], "divisor-adversary", wantModes[i])
+			if r.Message != want {
+				t.Errorf("warning %d message = %q, want %q", i, r.Message, want)
+			}
+		}
+	})
+
+	t.Run("per-mode disabled warns for that mode", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledSreCodeOnly)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 1 {
+			t.Fatalf("per-mode disabled security-class reviewer must warn once, got %d: %v",
+				len(advisories), advisories)
+		}
+		payload := decodeMatrixAdvisory(t, advisories[0])
+		if payload.Reviewer != "divisor-sre" || payload.Mode != "code" {
+			t.Errorf("warning payload = %+v, want reviewer divisor-sre in mode code", payload)
+		}
+	})
+
+	t.Run("warns even though the missing advisory is suppressed", func(t *testing.T) {
+		// divisor-adversary is missing from code and not disabled, so
+		// its FR-011 advisory fires. divisor-sre is disabled in code
+		// (and missing there too), so its missing-reviewer advisory is
+		// suppressed — but the FR-017 warning still fires, keeping a
+		// disabled security layer never invisible.
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingSecurityInCode+matrixDisabledSreCodeOnly)
+		advisories := matrixWarnResults(group)
+		if len(advisories) != 2 {
+			t.Fatalf("want one missing-reviewer advisory (divisor-adversary) plus one security warning (divisor-sre), got %d: %v",
+				len(advisories), advisories)
+		}
+		first := decodeMatrixAdvisory(t, advisories[0])
+		if first.Reviewer != "divisor-adversary" || first.Mode != "code" {
+			t.Errorf("first advisory payload = %+v, want divisor-adversary in code", first)
+		}
+		if want := matrixMissingMessage("divisor-adversary", "code"); advisories[0].Message != want {
+			t.Errorf("first advisory message = %q, want %q", advisories[0].Message, want)
+		}
+		second := decodeMatrixAdvisory(t, advisories[1])
+		if second.Reviewer != "divisor-sre" || second.Mode != "code" {
+			t.Errorf("second advisory payload = %+v, want divisor-sre in code", second)
+		}
+		if !strings.Contains(advisories[1].Message, "security-class reviewer 'divisor-sre' is disabled for 'code'") {
+			t.Errorf("second advisory message = %q, want the FR-017 disabled-security warning", advisories[1].Message)
+		}
+	})
+}
+
+// TestCheckReviewMatrix_InvalidDisabledEmitsValidationAdvisory pins the
+// FR-011 invalid-disabled branch: a matrix whose disabled entry fails
+// validation yields one advisory carrying the validation error and
+// naming the offending entry, stands in for the missing-reviewer check,
+// and never crashes (task T053).
+func TestCheckReviewMatrix_InvalidDisabledEmitsValidationAdvisory(t *testing.T) {
+	t.Run("unknown agent fails the enrollment pass", func(t *testing.T) {
+		// divisor-testing is missing from every mode, so without the
+		// validation gate four missing-reviewer advisories would fire;
+		// the invalid disabled entry must replace the whole
+		// missing-reviewer check instead (FR-011 second sentence).
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsMissingTesting+matrixDisabledRetired)
+		if len(group.Results) != 1 {
+			t.Fatalf("invalid disabled entry must replace the missing-reviewer check with exactly one result, got %d: %v",
+				len(group.Results), group.Results)
+		}
+		result := group.Results[0]
+		if result.Severity != Fail {
+			t.Errorf("validation advisory severity = %v, want Fail", result.Severity)
+		}
+		if !strings.Contains(result.Message, "unknown shipped reviewer: 'divisor-retired'") {
+			t.Errorf("validation advisory message = %q, want it to carry the enrollment error naming 'divisor-retired'", result.Message)
+		}
+		if !strings.Contains(result.Message, "invalid review matrix") {
+			t.Errorf("validation advisory message = %q, want the validation context prefix", result.Message)
+		}
+	})
+
+	t.Run("non-list disabled fails the schema pass", func(t *testing.T) {
+		group := matrixGroupOf(t, matrixBase+matrixAdvisorsAllShipped+matrixDisabledNonList)
+		if len(group.Results) != 1 {
+			t.Fatalf("non-list disabled entry must produce exactly one validation advisory, got %d: %v",
+				len(group.Results), group.Results)
+		}
+		result := group.Results[0]
+		if result.Severity != Fail {
+			t.Errorf("validation advisory severity = %v, want Fail", result.Severity)
+		}
+		if !strings.Contains(result.Message, "invalid review matrix") {
+			t.Errorf("validation advisory message = %q, want the validation context prefix", result.Message)
+		}
+		if !strings.Contains(result.Message, "disabled") {
+			t.Errorf("validation advisory message = %q, want it to name the disabled entry", result.Message)
+		}
+	})
+}
+
+// TestCheckReviewMatrix_AbsentMatrixSkipsGroup pins the T027 absent-file
+// decision: a repo without .uf/review-matrix.yaml never scaffolded one,
+// so the check skips (returns nil) rather than emitting
+// every-reviewer-missing noise — the Scaffolded Files group already
+// fails unscaffolded repos, mirroring checkReviewPlugins'
+// nil-on-absent-manifest contract. The zero-value ReadFile also
+// exercises the check's os.ReadFile fallback.
+func TestCheckReviewMatrix_AbsentMatrixSkipsGroup(t *testing.T) {
+	dir := t.TempDir()
+	group := checkReviewMatrix(&Options{TargetDir: dir})
+	if group != nil {
+		t.Fatalf("checkReviewMatrix must return nil for an absent review matrix, got group %q with %d results",
+			group.Name, len(group.Results))
+	}
+}
+
+// TestDoctorRun_ReviewMatrixGroupWired pins the Run wiring: the group
+// appears in a full doctor run only when the deployed matrix exists,
+// carries the missing-reviewer advisories, and the rendered JSON output
+// preserves the machine-parseable payload end to end (FR-019).
+func TestDoctorRun_ReviewMatrixGroupWired(t *testing.T) {
+	// Minimal Run rig (TestDoctorRun_NonGitDir pattern): an
+	// unscaffolded dir where every conditional group stays absent, so
+	// the seeded review matrix is the only marker.
+	dir := t.TempDir()
+	createFile(t, dir, ".uf/review-matrix.yaml", matrixBase+matrixAdvisorsMissingTesting)
+
+	var buf bytes.Buffer
+	opts := Options{
+		TargetDir:    dir,
+		Format:       "json",
+		Stdout:       &buf,
+		LookPath:     stubLookPathSimple(map[string]bool{}),
+		ExecCmd:      stubExecCmd(nil, nil),
+		EvalSymlinks: stubEvalSymlinks(nil),
+		Getenv:       stubGetenv(map[string]string{}),
+		ReadFile:     os.ReadFile,
+	}
+
+	report, err := Run(opts)
+	if report == nil {
+		t.Fatal("Run returned nil report")
+	}
+	// The unscaffolded dir also fails unrelated groups.
+	if (err != nil) != (report.Summary.Failed > 0) {
+		t.Errorf("Run error = %v with %d failed check(s), want an error exactly when a check fails", err, report.Summary.Failed)
+	}
+
+	var group *CheckGroup
+	for i := range report.Groups {
+		if report.Groups[i].Name == "Review Matrix" {
+			group = &report.Groups[i]
+		}
+	}
+	if group == nil {
+		t.Fatal("Run report lacks the Review Matrix group (wiring into appendConditionalGroups is missing)")
+	}
+	if advisories := matrixWarnResults(group); len(advisories) != 4 {
+		t.Fatalf("wired group must carry the four missing-reviewer advisories, got %d: %v",
+			len(advisories), group.Results)
+	}
+
+	// FR-019 end-to-end leg: the rendered JSON output carries the
+	// machine-parseable advisory payload, so prose-only governance
+	// cannot regress it silently.
+	if err := FormatJSON(report, &buf); err != nil {
+		t.Fatalf("FormatJSON: %v", err)
+	}
+	var rendered struct {
+		Groups []struct {
+			Name    string `json:"name"`
+			Results []struct {
+				Name     string `json:"name"`
+				Severity string `json:"severity"`
+				Message  string `json:"message"`
+				Detail   string `json:"detail"`
+			} `json:"results"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(buf.Bytes(), &rendered); err != nil {
+		t.Fatalf("rendered report is not valid JSON: %v", err)
+	}
+	var renderedAdvisories int
+	wantModes := []string{"code", "spec", "triage", "feedback"}
+	for _, g := range rendered.Groups {
+		if g.Name != "Review Matrix" {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name != "divisor-testing" {
+				continue
+			}
+			if renderedAdvisories >= len(wantModes) {
+				t.Fatalf("rendered report carries more divisor-testing advisories than the expected four")
+			}
+			if r.Severity != "warn" {
+				t.Errorf("rendered advisory severity = %q, want warn", r.Severity)
+			}
+			var payload matrixAdvisoryPayload
+			if err := json.Unmarshal([]byte(r.Detail), &payload); err != nil {
+				t.Fatalf("rendered advisory detail %q is not the machine-parseable payload: %v", r.Detail, err)
+			}
+			if payload.Reviewer != "divisor-testing" || payload.Mode != wantModes[renderedAdvisories] {
+				t.Errorf("rendered advisory payload = %+v, want divisor-testing in %q", payload, wantModes[renderedAdvisories])
+			}
+			if want := matrixMissingMessage("divisor-testing", wantModes[renderedAdvisories]); r.Message != want {
+				t.Errorf("rendered advisory message = %q, want %q", r.Message, want)
+			}
+			renderedAdvisories++
+		}
+	}
+	if renderedAdvisories != len(wantModes) {
+		t.Errorf("rendered JSON report carries %d divisor-testing advisories in the Review Matrix group, want %d",
+			renderedAdvisories, len(wantModes))
+	}
+}
+
+func TestCheckPodmanRuntimeDarwin(t *testing.T) {
+	const list, info = "podman machine list --format {{.Name}}", "podman info"
+	noMachine := CheckResult{Name: "podman runtime", Severity: Fail, Message: "no Podman machine found",
+		InstallHint: "podman machine init && podman machine start"}
+	for name, tt := range map[string]struct {
+		machines string
+		errs     map[string]error
+		want     CheckResult
+	}{
+		"list fails":  {"", map[string]error{list: errors.New("exit status 125")}, noMachine},
+		"no machine":  {"\n", nil, noMachine},
+		"not running": {"podman-machine-default*\n", map[string]error{info: errors.New("exit status 125")}, CheckResult{Name: "podman runtime", Severity: Fail, Message: "Podman machine may not be running", InstallHint: "podman machine start"}},
+		"running":     {"podman-machine-default*\n", nil, CheckResult{Name: "podman runtime", Severity: Pass, Message: "running"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			opts := &Options{GOOS: "darwin", ExecCmd: stubExecCmd(map[string]string{list: tt.machines, info: "host:"}, tt.errs)}
+			got := checkPodmanRuntimeDarwin(opts)
+			if got != tt.want {
+				t.Errorf("result = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCheckSandboxVersion_MappingAndSeverity(t *testing.T) {
+	// SBX-FR-050: the check reports the mapping `uf sandbox`
+	// resolves at start time (v1 → :v1, v2 → :v2) through the
+	// sandbox package's own helpers, and Warns — never Fails — on
+	// every degraded path, so a Warn cannot change doctor's exit
+	// code by itself. The Run-level exit-code and --format json
+	// serialization matrix lives below in
+	// TestDoctorRun_SandboxVersion_SeverityAndExitCode and
+	// TestDoctorRun_SandboxVersion_JSONSerialization; this pins the
+	// check's own contract through its injected seams.
+	const version = "opencode --version"
+	tests := []struct {
+		name string
+		opts *Options
+		want CheckResult
+	}{
+		{
+			name: "v1 host maps to :v1",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 1.8.3\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v1 → sandbox image :v1 (%s)", sandbox.DefaultImageV1),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "v2 host maps to :v2",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 2.0.1\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "missing opencode warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{}),
+				ExecCmd:  stubExecCmd(nil, nil),
+			},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+		},
+		{
+			name: "version command failure warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(nil, map[string]error{version: errors.New("exit status 1")}),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version could not be verified",
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name: "unparseable output warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode x.y.z\n"}, nil),
+			},
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+				Detail:   `invalid opencode version output: "opencode x.y.z"`,
+			},
+		},
+		{
+			name: "unmapped major warns",
+			opts: &Options{
+				LookPath: stubLookPathSimple(map[string]bool{"opencode": true}),
+				ExecCmd:  stubExecCmd(map[string]string{version: "opencode 3.0.0\n"}, nil),
+			},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+				InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := checkSandboxVersion(tt.opts)
+			if got != tt.want {
+				t.Errorf("result = %+v, want %+v", got, tt.want)
+			}
+		})
+	}
+}
+
+// sandboxVersionRunRig builds the TestDoctorRun_AllPass scaffold with the
+// opencode seams parameterized, so each SBX-FR-050 scenario varies only the
+// host-opencode signals the sandbox-version check consumes: opencodeFound
+// toggles the LookPath entry, versionOutput stubs `opencode --version`
+// (empty leaves the command unstubbed — nothing calls it when the binary
+// is absent), and toolSeverities threads the config doctor.tools override
+// into Options (nil keeps opencode required in Core Tools, matching the
+// default configuration). Everything else mirrors AllPass, so the Sandbox
+// group's result is the run's only moving part.
+func sandboxVersionRunRig(t *testing.T, opencodeFound bool, versionOutput string, toolSeverities map[string]string) Options {
+	t.Helper()
+	dir := t.TempDir()
+
+	createFile(t, dir, ".opencode/agents/test.md", "---\ndescription: test\n---\n# Agent")
+	createFile(t, dir, ".opencode/commands/test.md", "# Command")
+	createFile(t, dir, ".opencode/uf/packs/go.md", "# Go")
+	createFile(t, dir, ".specify/config.yaml", "# config")
+	createFile(t, dir, "AGENTS.md", completeAGENTSmd())
+	createFile(t, dir, "opencode.json", `{"mcp":{"replicator":{"type":"local","command":["replicator","serve"],"enabled":true}}}`)
+	createFile(t, dir, ".opencode/dcp.jsonc", `{"compress":{"protectTags":true}}`)
+	createFile(t, dir, ".opencode/.gitignore", opencodeGitignoreCanonicalFixture)
+	if err := os.MkdirAll(filepath.Join(dir, ".uf", "replicator"), 0755); err != nil {
+		t.Fatalf("mkdir .uf/replicator: %v", err)
+	}
+
+	replicatorOut := "✓ OK\n"
+
+	// Once .opencode/.gitignore exists the SC-FR-019 visibility probe
+	// fires during Run: a genuine exit-1 error answers check-ignore's
+	// "no rule matches", keeping the advisory a Pass so the Sandbox
+	// group's result stays the run's only variable (the AllPass note).
+	visibilityProbeErr := genuineExitOneError(t)
+
+	lookPath := map[string]string{
+		"go":         "/usr/local/go/bin/go",
+		"gaze":       "/usr/local/bin/gaze",
+		"replicator": "/usr/local/bin/replicator",
+		"podman":     "/usr/local/bin/podman",
+	}
+	if opencodeFound {
+		lookPath["opencode"] = "/usr/local/bin/opencode"
+	}
+
+	outputs := map[string]string{
+		"go version":                             "go version go1.24.3 darwin/arm64",
+		"replicator doctor":                      replicatorOut,
+		"podman --version":                       "podman version 5.3.1",
+		"podman info":                            "host info",
+		"podman machine list --format {{.Name}}": "podman-machine-default",
+	}
+	if versionOutput != "" {
+		outputs["opencode --version"] = versionOutput
+	}
+
+	var buf bytes.Buffer
+	return Options{
+		TargetDir: dir,
+		Format:    "text",
+		Stdout:    &buf,
+		LookPath:  stubLookPath(lookPath),
+		ExecCmd: stubExecCmd(
+			outputs,
+			map[string]error{
+				opencodeGitignoreProbeCmd(dir): visibilityProbeErr,
+			},
+		),
+		ExecCmdTimeout: stubExecCmdTimeout(
+			map[string]string{
+				"replicator doctor": replicatorOut,
+			},
+			nil,
+		),
+		EvalSymlinks:   stubEvalSymlinks(nil),
+		Getenv:         stubGetenv(map[string]string{}),
+		ReadFile:       os.ReadFile,
+		ToolSeverities: toolSeverities,
+	}
+}
+
+// findSandboxVersionResult returns the single `sandbox version`
+// CheckResult from a Run report. Failing the test when the Sandbox group
+// or its result is missing or duplicated keeps the exit-code assertions
+// from passing vacuously on an absent check.
+func findSandboxVersionResult(t *testing.T, report *Report) CheckResult {
+	t.Helper()
+	var found []CheckResult
+	for _, g := range report.Groups {
+		if g.Name != sandboxGroupName {
+			continue
+		}
+		for _, r := range g.Results {
+			if r.Name == sandboxVersionName {
+				found = append(found, r)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("report carries %d %q results in the %q group, want exactly 1",
+			len(found), sandboxVersionName, sandboxGroupName)
+	}
+	return found[0]
+}
+
+// TestDoctorRun_SandboxVersion_SeverityAndExitCode pins SBX-FR-050's
+// Run-level matrix: the check the Sandbox group wires into Run reports
+// the host major and its mapped image tag (v1 → :v1, v2 → :v2) as Pass,
+// and Warn — never Fail — when opencode is absent, when the version
+// output is unparseable, or when the major has no mapped tag. A Warn
+// never changes doctor's exit code: Run returns an error only when a
+// check reports Fail, so every Warn row must leave the run error-free
+// with zero failures. The missing-opencode rows isolate that contract
+// both ways: doctor.tools downgrades the Core Tools opencode check to
+// optional so the sandbox-version Warn is the run's only degraded
+// result (the scenario's "for this check alone"), and under default
+// severities the non-zero exit a missing binary produces must belong
+// to the Core Tools opencode check alone — never to `sandbox version`.
+func TestDoctorRun_SandboxVersion_SeverityAndExitCode(t *testing.T) {
+	tests := []struct {
+		name            string
+		opencodeFound   bool
+		versionOutput   string
+		toolSeverities  map[string]string
+		want            CheckResult
+		wantRunErr      bool
+		wantFailedNames []string
+	}{
+		{
+			name:          "v1 host reports v1 mapping",
+			opencodeFound: true,
+			versionOutput: "opencode 1.8.3\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v1 → sandbox image :v1 (%s)", sandbox.DefaultImageV1),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name:          "v2 host reports v2 mapping",
+			opencodeFound: true,
+			versionOutput: "opencode 2.0.1\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Pass,
+				Message:  fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+				Detail:   "/usr/local/bin/opencode",
+			},
+		},
+		{
+			name:           "missing opencode warns without failing doctor",
+			opencodeFound:  false,
+			toolSeverities: map[string]string{"opencode": "optional"},
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+		},
+		{
+			name:          "unparseable version output warns",
+			opencodeFound: true,
+			versionOutput: "opencode x.y.z\n",
+			want: CheckResult{
+				Name:     sandboxVersionName,
+				Severity: Warn,
+				Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+				Detail:   `invalid opencode version output: "opencode x.y.z"`,
+			},
+		},
+		{
+			name:          "unmapped major warns",
+			opencodeFound: true,
+			versionOutput: "opencode 3.0.0\n",
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+				InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+			},
+		},
+		{
+			name:          "missing opencode under default severities attributes the exit to core tools",
+			opencodeFound: false,
+			want: CheckResult{
+				Name:        sandboxVersionName,
+				Severity:    Warn,
+				Message:     "opencode not found — cannot detect the host opencode major",
+				InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+				InstallURL:  "https://opencode.ai/docs",
+			},
+			wantRunErr:      true,
+			wantFailedNames: []string{"opencode"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := sandboxVersionRunRig(t, tt.opencodeFound, tt.versionOutput, tt.toolSeverities)
+
+			report, err := Run(opts)
+			if report == nil {
+				t.Fatal("Run returned nil report")
+			}
+			if (err != nil) != tt.wantRunErr {
+				t.Errorf("Run error = %v, want error presence = %v", err, tt.wantRunErr)
+			}
+
+			got := findSandboxVersionResult(t, report)
+			if got != tt.want {
+				t.Errorf("sandbox-version result = %+v, want %+v", got, tt.want)
+			}
+
+			if tt.wantRunErr {
+				// The exit code is non-zero, but only the Core Tools
+				// opencode check may own a Fail — the sandbox-version
+				// Warn must not add one of its own.
+				var failed []CheckResult
+				for _, g := range report.Groups {
+					for _, r := range g.Results {
+						if r.Severity == Fail {
+							failed = append(failed, r)
+						}
+					}
+				}
+				matches := len(failed) == len(tt.wantFailedNames)
+				if matches {
+					for _, wantName := range tt.wantFailedNames {
+						present := false
+						for _, r := range failed {
+							if r.Name == wantName {
+								present = true
+								break
+							}
+						}
+						if !present {
+							matches = false
+							break
+						}
+					}
+				}
+				if !matches {
+					names := make([]string, 0, len(failed))
+					for _, r := range failed {
+						names = append(names, r.Name)
+					}
+					t.Errorf("failed checks = %v, want exactly %v", names, tt.wantFailedNames)
+				}
+				return
+			}
+
+			// A Warn (or Pass) from the sandbox-version check must not
+			// change the exit code: no check may report Fail.
+			if report.Summary.Failed != 0 {
+				t.Errorf("expected 0 failures so the Warn leaves the exit code 0, got %d", report.Summary.Failed)
+			}
+		})
+	}
+}
+
+// TestDoctorRun_SandboxVersion_JSONSerialization pins SBX-FR-050's
+// `uf doctor --format json` machine contract: the check serializes as a
+// result object carrying `name` ("sandbox version"), lowercase
+// `severity` ("pass" or "warn"), and `message`, with `detail`,
+// `install_hint`, and `install_url` omitted when empty — and the run
+// still exits 0. Each row pins one outcome's exact key set, so an
+// optional field that regresses to always-present (or a required field
+// that goes missing) fails the test.
+func TestDoctorRun_SandboxVersion_JSONSerialization(t *testing.T) {
+	tests := []struct {
+		name            string
+		opencodeFound   bool
+		versionOutput   string
+		toolSeverities  map[string]string
+		wantSeverity    string
+		wantMessage     string
+		wantDetail      string
+		wantInstallHint string
+		wantInstallURL  string
+	}{
+		{
+			name:          "v2 host serializes pass with detail and no hints",
+			opencodeFound: true,
+			versionOutput: "opencode 2.0.1\n",
+			wantSeverity:  "pass",
+			wantMessage:   fmt.Sprintf("host opencode v2 → sandbox image :v2 (%s)", sandbox.DefaultImageV2),
+			wantDetail:    "/usr/local/bin/opencode",
+		},
+		{
+			name:          "unparseable output serializes warn with detail",
+			opencodeFound: true,
+			versionOutput: "opencode x.y.z\n",
+			wantSeverity:  "warn",
+			wantMessage:   "opencode version output could not be parsed — cannot map to a sandbox image tag",
+			wantDetail:    `invalid opencode version output: "opencode x.y.z"`,
+		},
+		{
+			name:            "unmapped major serializes warn with install hint only",
+			opencodeFound:   true,
+			versionOutput:   "opencode 3.0.0\n",
+			wantSeverity:    "warn",
+			wantMessage:     "host opencode v3 has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)",
+			wantInstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+		},
+		{
+			name:            "missing opencode serializes warn with hint and url",
+			opencodeFound:   false,
+			toolSeverities:  map[string]string{"opencode": "optional"},
+			wantSeverity:    "warn",
+			wantMessage:     "opencode not found — cannot detect the host opencode major",
+			wantInstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+			wantInstallURL:  "https://opencode.ai/docs",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := sandboxVersionRunRig(t, tt.opencodeFound, tt.versionOutput, tt.toolSeverities)
+			opts.Format = "json"
+
+			report, err := Run(opts)
+			if report == nil {
+				t.Fatal("Run returned nil report")
+			}
+			// The JSON scenario requires exit 0 alongside the payload.
+			if err != nil {
+				t.Fatalf("Run returned error: %v", err)
+			}
+			if report.Summary.Failed != 0 {
+				t.Fatalf("expected 0 failures so doctor exits 0, got %d", report.Summary.Failed)
+			}
+
+			var buf bytes.Buffer
+			if err := FormatJSON(report, &buf); err != nil {
+				t.Fatalf("FormatJSON: %v", err)
+			}
+
+			var rendered struct {
+				Groups []struct {
+					Name    string            `json:"name"`
+					Results []json.RawMessage `json:"results"`
+				} `json:"groups"`
+			}
+			if err := json.Unmarshal(buf.Bytes(), &rendered); err != nil {
+				t.Fatalf("rendered report is not valid JSON: %v", err)
+			}
+
+			var resultRaw json.RawMessage
+			found := false
+			for _, g := range rendered.Groups {
+				if g.Name != sandboxGroupName {
+					continue
+				}
+				if len(g.Results) != 1 {
+					t.Fatalf("%q group carries %d results, want exactly 1", sandboxGroupName, len(g.Results))
+				}
+				resultRaw = g.Results[0]
+				found = true
+			}
+			if !found {
+				t.Fatalf("rendered report lacks the %q group", sandboxGroupName)
+			}
+
+			// Exact key set: the three required fields plus each
+			// optional field only when the row expects a value.
+			var fields map[string]json.RawMessage
+			if err := json.Unmarshal(resultRaw, &fields); err != nil {
+				t.Fatalf("rendered result is not a JSON object: %v", err)
+			}
+			wantKeys := map[string]bool{
+				"name":     true,
+				"severity": true,
+				"message":  true,
+			}
+			if tt.wantDetail != "" {
+				wantKeys["detail"] = true
+			}
+			if tt.wantInstallHint != "" {
+				wantKeys["install_hint"] = true
+			}
+			if tt.wantInstallURL != "" {
+				wantKeys["install_url"] = true
+			}
+			keysMatch := len(fields) == len(wantKeys)
+			if keysMatch {
+				for key := range wantKeys {
+					if _, ok := fields[key]; !ok {
+						keysMatch = false
+						break
+					}
+				}
+			}
+			if !keysMatch {
+				got := make([]string, 0, len(fields))
+				for key := range fields {
+					got = append(got, key)
+				}
+				t.Errorf("serialized result keys = %v, want exactly %v (empty optional fields must be omitted)", got, wantKeys)
+			}
+
+			var serialized struct {
+				Name        string `json:"name"`
+				Severity    string `json:"severity"`
+				Message     string `json:"message"`
+				Detail      string `json:"detail"`
+				InstallHint string `json:"install_hint"`
+				InstallURL  string `json:"install_url"`
+			}
+			if err := json.Unmarshal(resultRaw, &serialized); err != nil {
+				t.Fatalf("rendered result does not unmarshal: %v", err)
+			}
+			if serialized.Name != sandboxVersionName {
+				t.Errorf("serialized name = %q, want %q", serialized.Name, sandboxVersionName)
+			}
+			if serialized.Severity != tt.wantSeverity {
+				t.Errorf("serialized severity = %q, want %q", serialized.Severity, tt.wantSeverity)
+			}
+			if serialized.Message != tt.wantMessage {
+				t.Errorf("serialized message = %q, want %q", serialized.Message, tt.wantMessage)
+			}
+			if serialized.Detail != tt.wantDetail {
+				t.Errorf("serialized detail = %q, want %q", serialized.Detail, tt.wantDetail)
+			}
+			if serialized.InstallHint != tt.wantInstallHint {
+				t.Errorf("serialized install_hint = %q, want %q", serialized.InstallHint, tt.wantInstallHint)
+			}
+			if serialized.InstallURL != tt.wantInstallURL {
+				t.Errorf("serialized install_url = %q, want %q", serialized.InstallURL, tt.wantInstallURL)
+			}
+		})
 	}
 }

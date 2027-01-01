@@ -36,6 +36,16 @@ type SetupConfig struct {
 	PackageManager string                `yaml:"package_manager" json:"package_manager"`
 	Skip           []string              `yaml:"skip"            json:"skip"`
 	Tools          map[string]ToolConfig `yaml:"tools"           json:"tools"`
+	// NpmTimeoutSeconds bounds each npm network step of the opencode
+	// v2 install path (SETUP-FR-002) as a raw string: empty means
+	// the 120-second default, and a value outside the accepted
+	// 1-to-900-second range fails fast when the v2 install path
+	// starts, before any network step. A string keeps non-numeric
+	// values nameable in the fail-fast error instead of dying in
+	// YAML decode; goccy/go-yaml coerces bare numbers ("150", "7.5")
+	// into the string field (the same rationale as
+	// ScaffoldConfig.ProbeTimeoutSeconds).
+	NpmTimeoutSeconds string `yaml:"npm_timeout_seconds" json:"npm_timeout_seconds"`
 }
 
 // ToolConfig defines per-tool install method overrides.
@@ -47,6 +57,15 @@ type ToolConfig struct {
 // ScaffoldConfig controls what `uf init` deploys.
 type ScaffoldConfig struct {
 	Language string `yaml:"language" json:"language"`
+	// ProbeTimeoutSeconds bounds the opencode version probe
+	// (SC-FR-025) as a raw string: empty means the 5-second
+	// default, and values outside the accepted 1-to-60-second
+	// range fail fast via runtimeversion.ParseTimeout before any
+	// probe or emission. A string keeps non-numeric values
+	// nameable in the fail-fast error instead of dying in YAML
+	// decode; goccy/go-yaml coerces bare numbers ("10", "7.5")
+	// into the string field.
+	ProbeTimeoutSeconds string `yaml:"probe_timeout_seconds" json:"probe_timeout_seconds"`
 }
 
 // EmbeddingConfig controls the embedding model used by Dewey.
@@ -182,10 +201,23 @@ func merge(base, overlay Config) Config {
 			result.Setup.Tools[k] = v
 		}
 	}
+	// The raw npm bound merges whenever it is set — including values
+	// that later fail the v2 install path's range check, so its
+	// fail-fast error can name the operator's own value
+	// (SETUP-FR-002).
+	if overlay.Setup.NpmTimeoutSeconds != "" {
+		result.Setup.NpmTimeoutSeconds = overlay.Setup.NpmTimeoutSeconds
+	}
 
 	// Scaffold
 	if overlay.Scaffold.Language != "" {
 		result.Scaffold.Language = overlay.Scaffold.Language
+	}
+	// The raw probe bound merges whenever it is set — including values
+	// that later fail ParseTimeout's range check, so the scaffold gate's
+	// fail-fast error can name the operator's own value (SC-FR-025).
+	if overlay.Scaffold.ProbeTimeoutSeconds != "" {
+		result.Scaffold.ProbeTimeoutSeconds = overlay.Scaffold.ProbeTimeoutSeconds
 	}
 
 	// Embedding
@@ -319,8 +351,16 @@ func Defaults() Config {
 		Sandbox: SandboxConfig{
 			Runtime: "auto",
 			Backend: "auto",
-			Image:   "quay.io/unbound-force/opencode-dev:latest",
-			IDE:     "none",
+			// Image must stay empty by default (SBX-FR-045): the
+			// cmd layer copies a non-empty cfg.Sandbox.Image into
+			// sandbox Options before DefaultConfig runs, so a
+			// compiled-in value here would masquerade as explicit
+			// user config on every run and bypass host-major
+			// auto-selection. The graceful-degrade :latest fallback
+			// (when opencode is missing) lives in
+			// sandbox.DefaultConfig, not in the config layer.
+			Image: "",
+			IDE:   "none",
 			Resources: ResourcesConfig{
 				Memory: "8g",
 				CPUs:   "4",

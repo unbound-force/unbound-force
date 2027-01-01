@@ -25,6 +25,12 @@ evidence. `contract-only` never uses the network. `clone-on-review`
 disables credential prompts and records `offline-cache` when a
 verified existing candidate is used after fetch or clone failure.
 
+Relative paths must resolve inside the project or, for a stealth
+checkout with a symlinked `.uf`, inside the checkout's own overlay
+`<parent-of-checkout>/.uf/<checkout-name>`. Declared URLs are HTTPS,
+but the origin check also accepts GitHub's SSH form of the same
+repository, so an `insteadOf` rewrite to SSH works.
+
 Positive and negative fixtures exercise the structural schema.
 Dedicated Go and TypeScript tests cover semantic uniqueness, byte
 bounds, acquisition, and rendering behavior that JSON Schema cannot

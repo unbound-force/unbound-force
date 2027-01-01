@@ -70,6 +70,7 @@ describe("provider-free scratch-repository smoke test", () => {
       expect(Object.keys(dispatchHooks.tool).sort()).toEqual([
         "acquire_sibling_evidence",
         "assess_prior_review_staleness",
+        "assess_quality_gates",
         "build_review_prompts",
         "capture_review_diff",
         "consolidate_dispatch",
@@ -78,6 +79,7 @@ describe("provider-free scratch-repository smoke test", () => {
         "dispatch_review_runs",
         "dispatch_status",
         "fetch_failed_run_logs",
+        "fetch_gaze_ci_report",
         "fetch_pr_checks",
         "fetch_pr_review_context",
         "finalize_review_dispatch",
@@ -113,11 +115,23 @@ describe("provider-free scratch-repository smoke test", () => {
         },
         {} as never,
       )
-      const plan = JSON.parse(output) as { plan_version: number; status: string; entries: Array<{ agent: string; decision: string }> }
+      const plan = JSON.parse(output) as {
+        plan_version: number
+        status: string
+        entries: Array<{ agent: string; decision: string; reason_code: string }>
+      }
       expect(plan.plan_version).toBe(1)
       expect(plan.status).toBe("ready")
+      // review-matrix-source-of-truth (RD-FR-067): the guard.md
+      // documentation-category diff scope-matches guard but not adversary,
+      // whose hard-coded baseline exemption is gone — the exact included
+      // set is guard alone.
       const includedAgents = [...new Set(plan.entries.filter((entry) => entry.decision === "include").map((entry) => entry.agent))].sort()
-      expect(includedAgents).toEqual(["divisor-adversary", "divisor-guard"])
+      expect(includedAgents).toEqual(["divisor-guard"])
+      // Adversary stays matrix-listed for code, so its skip is an honest
+      // relevance scope-miss — never the membership gate's not-in-matrix.
+      const adversaryEntry = plan.entries.find((entry) => entry.agent === "divisor-adversary")
+      expect(adversaryEntry).toMatchObject({ decision: "skip", reason_code: "scope-miss" })
     })
   })
 

@@ -113,12 +113,16 @@ function scriptClient(options: ScriptOptions) {
       return { data: true }
     },
     children: async () => ({ data: [] }),
-    messages: async () => {
+    // A probe reads the latest message (limit 1) first; a wider window
+    // re-reads the same instant, so only limit-1 reads advance the script.
+    messages: async (request: { query?: { limit?: number } }) => {
       calls.probes++
       if (options.failMessagesFromCall !== undefined && calls.probes >= options.failMessagesFromCall) {
         return { data: undefined }
       }
-      index = Math.min(index + 1, options.script.length - 1)
+      if ((request.query?.limit ?? 1) === 1) {
+        index = Math.min(index + 1, options.script.length - 1)
+      }
       return { data: [options.script[index]] }
     },
   }
@@ -183,9 +187,14 @@ function treeScriptClient(options: TreeScriptOptions) {
       const ids = options.sessions[request.path.id]?.children ?? []
       return { data: ids.map((id, index) => ({ id, time: { created: index } })) }
     },
-    messages: async (request: { path: { id: string } }) => {
-      calls.probed.push(request.path.id)
+    // As in scriptClient, only a probe's limit-1 read advances a script;
+    // a wider window re-reads the same instant.
+    messages: async (request: { path: { id: string }; query?: { limit?: number } }) => {
       const script = options.sessions[request.path.id]?.script
+      if ((request.query?.limit ?? 1) !== 1) {
+        return { data: script === undefined || script.length === 0 ? [] : [script[indices.get(request.path.id) ?? 0]] }
+      }
+      calls.probed.push(request.path.id)
       if (script === undefined || script.length === 0) {
         return { data: [] }
       }
@@ -705,5 +714,86 @@ describe("executeAgentSession final-text success guard (DELEG-FR-003, design D3)
     // message stays inside the error-sanitization bound.
     expect(result.error?.message).not.toContain("TAIL_SENTINEL")
     expect(result.error?.message.length).toBeLessThanOrEqual(MAX_ERROR_LENGTH)
+  })
+})
+
+describe("executeAgentSession abort-cause precedence (first cause wins)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // The unique parent id keeps this describe hermetic against the
+  // process-wide deadline and probe registries (Symbol.for keys)
+  // other executor tests share.
+  it("keeps the wall-clock timeout cause when the parent aborts after expiry", async () => {
+    const controller = new AbortController()
+    const fake = scriptClient({
+      script: [compaction("p-c1"), compaction("p-c2"), userTextMessage("p-quiet", "waiting")],
+    })
+    const pending = executeAgentSession(
+      {
+        client: fake.client,
+        sessionID: "precedence-parent",
+        directory: DIRECTORY,
+        parentAbort: controller.signal,
+        timeoutMilliseconds: 10_000,
+        idlePollMilliseconds: POLL_MS,
+      },
+      "cobalt-crush-dev",
+      "prompt",
+      { providerID: "p", modelID: "m", combined: "p/m" },
+      undefined,
+      false,
+      PROVENANCE,
+    )
+    // Advance until just before the wall clock expires: the watchdog
+    // is armed and the child session exists, but no cause is set yet.
+    await vi.advanceTimersByTimeAsync(9_999)
+    // The wall-clock timer callback is synchronous: the cause is set
+    // before any microtask runs, which opens the race window the
+    // guard exists for.
+    vi.advanceTimersByTime(1)
+    controller.abort(new Error("parent stop"))
+    const result = await pending
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("timeout")
+    expect(result.error?.code).not.toBe("cancelled")
+    expect(result.timeout).toMatchObject({ kind: "wall_clock", storm_session_id: null })
+    expect(fake.calls.aborts).toBe(1)
+  })
+
+  it("keeps the storm cause when the parent aborts after the threshold fired", async () => {
+    const controller = new AbortController()
+    const fake = scriptClient({
+      script: [compaction("s-c1"), compaction("s-c2"), compaction("s-c3")],
+    })
+    const pending = executeAgentSession(
+      {
+        client: fake.client,
+        sessionID: "precedence-parent",
+        directory: DIRECTORY,
+        parentAbort: controller.signal,
+        timeoutMilliseconds: 60_000,
+        idlePollMilliseconds: POLL_MS,
+      },
+      "cobalt-crush-dev",
+      "prompt",
+      { providerID: "p", modelID: "m", combined: "p/m" },
+      undefined,
+      false,
+      PROVENANCE,
+    )
+    await vi.advanceTimersByTimeAsync(5_000)
+    controller.abort(new Error("parent stop"))
+    const result = await pending
+    expect(result.error?.code).toBe("context_thrash")
+    expect(result.error?.code).not.toBe("cancelled")
+    expect(result.error?.retryable).toBe(true)
+    expect(result.timeout).toMatchObject({ kind: "storm", storm_session_id: "storm-child" })
+    expect(fake.calls.aborts).toBe(1)
   })
 })

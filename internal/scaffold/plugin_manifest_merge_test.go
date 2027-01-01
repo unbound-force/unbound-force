@@ -39,6 +39,21 @@ func loadShippedPluginManifest(t *testing.T) ([]byte, pluginManifestFields) {
 func TestPreservePluginRuntimeDependencies_Cases(t *testing.T) {
 	shipped, pins := loadShippedPluginManifest(t)
 
+	// shippedPlusUser expands the shipped runtime pins with a target's
+	// user-added packages: the merge always restores every shipped pin —
+	// the pinned v2 SDK included (SC-FR-026; declared in both
+	// manifests) — beside them.
+	shippedPlusUser := func(user map[string]string) map[string]string {
+		want := make(map[string]string, len(pins.Dependencies)+len(user))
+		for name, version := range pins.Dependencies {
+			want[name] = version
+		}
+		for name, version := range user {
+			want[name] = version
+		}
+		return want
+	}
+
 	tests := []struct {
 		name      string
 		existing  string
@@ -49,22 +64,23 @@ func TestPreservePluginRuntimeDependencies_Cases(t *testing.T) {
 		{name: "non-string dependency value", existing: `{"dependencies": {"left-pad": 1}}`, unchanged: true},
 		{name: "no dependencies", existing: `{"name": "x"}`, unchanged: true},
 		{name: "empty dependencies", existing: `{"dependencies": {}}`, unchanged: true},
-		{name: "only shipped pins", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0"}}`, unchanged: true},
+		{name: "only shipped pins", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0", "@opencode/plugin": "2.6.6"}}`, unchanged: true},
+		{name: "v2 pin added for v1-only installs", existing: `{"dependencies": {"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0"}}`, want: map[string]string{"zod": "4.6.6", "@opencode-ai/plugin": "1.19.0", "@opencode/plugin": pins.Dependencies["@opencode/plugin"]}},
 		{name: "drifted shipped pin only", existing: `{"dependencies": {"zod": "4.2.0"}}`, unchanged: true},
 		{
 			name:     "user package kept and shipped pins restored",
 			existing: `{"dependencies": {"left-pad": "1.3.0"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "left-pad": "1.3.0", "zod": pins.Dependencies["zod"]},
+			want:     shippedPlusUser(map[string]string{"left-pad": "1.3.0"}),
 		},
 		{
 			name:     "drifted pin bumped beside user package",
 			existing: `{"dependencies": {"zod": "4.2.0", "@opencode-ai/plugin": "0.1.0", "my-plugin": "^2.0.0"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "my-plugin": "^2.0.0", "zod": pins.Dependencies["zod"]},
+			want:     shippedPlusUser(map[string]string{"my-plugin": "^2.0.0"}),
 		},
 		{
 			name:     "range characters stay literal",
 			existing: `{"dependencies": {"a-tool": ">=1.0.0 <2"}}`,
-			want:     map[string]string{"@opencode-ai/plugin": pins.Dependencies["@opencode-ai/plugin"], "a-tool": ">=1.0.0 <2", "zod": pins.Dependencies["zod"]},
+			want:     shippedPlusUser(map[string]string{"a-tool": ">=1.0.0 <2"}),
 		},
 	}
 	for _, tt := range tests {
@@ -120,7 +136,19 @@ func TestPreservePluginRuntimeDependencies_AnchorMiss(t *testing.T) {
 	}
 }
 
-func TestMergePluginManifest_RestoresRepositoryManifest(t *testing.T) {
+// assertRepositoryManifestFixedPoint asserts that a manifest merge applied
+// to this repository's committed .opencode/package.json reproduces it
+// byte-for-byte: both manifests declare the pinned v2 plugin SDK
+// (SC-FR-026; canonical placement by upstream Phase 1), so
+// injectMirrorOnlyRuntimePin is a no-op on the repository manifest and the
+// fixed point is the repository manifest itself — the mirror diverges
+// from canonical only by its devDependencies block (D2a). The byte
+// comparison also contains the silent overrides-anchor passthrough in
+// preservePluginDevDependencies: an anchor-shape change returns the
+// shipped manifest without the repository's devDependencies and fails
+// here.
+func assertRepositoryManifestFixedPoint(t *testing.T, merge func(shipped, existing []byte) []byte) {
+	t.Helper()
 	root := findProjectRoot(t)
 	if root == "" {
 		t.Fatal("project root not found")
@@ -130,9 +158,14 @@ func TestMergePluginManifest_RestoresRepositoryManifest(t *testing.T) {
 		t.Fatalf("read repository manifest: %v", err)
 	}
 	shipped, _ := loadShippedPluginManifest(t)
-	if got := mergePluginManifest(shipped, repo); !bytes.Equal(got, repo) {
-		t.Errorf("merged manifest differs from the repository manifest:\n%s", got)
+	want := injectMirrorOnlyRuntimePin(repo)
+	if got := merge(shipped, repo); !bytes.Equal(got, want) {
+		t.Errorf("merged manifest differs from the repository manifest itself (the pinned v2 SDK is declared in both manifests):\n%s", got)
 	}
+}
+
+func TestMergePluginManifest_RestoresRepositoryManifest(t *testing.T) {
+	assertRepositoryManifestFixedPoint(t, mergePluginManifest)
 }
 
 func TestMergePluginManifest_KeepsRuntimeAndDevDependencies(t *testing.T) {

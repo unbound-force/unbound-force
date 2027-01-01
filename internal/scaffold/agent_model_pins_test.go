@@ -19,6 +19,14 @@ import (
 // stdlib-only assertions. The embedded asset state the comparison
 // depends on (no agent template pins model:) is pinned separately by
 // TestTemplateAgentModelPin_NoEmbeddedTemplatePinsModel.
+//
+// The scan covers only user-owned agent files (SC-FR-017 as
+// amended): shipped Divisor personas are tool-owned (SC-FR-020) and
+// excluded from the scan — pinned by
+// TestWarnStaleAgentModelPins_ShippedPersonaExcluded — so every
+// stale-pin fixture below pins model: under a user-owned template
+// basename (cobalt-crush-dev.md, constitution-check.md, or
+// model-matrix-classifier.md).
 
 // TestWarnStaleAgentModelPins_StalePin pins the primary SC-FR-017
 // scenario: a deployed agent file whose frontmatter pins model while
@@ -71,13 +79,59 @@ func TestWarnStaleAgentModelPins_StalePin(t *testing.T) {
 	assertFileContent(t, dir, ".opencode/agents/cobalt-crush-dev.md", content)
 }
 
+// TestWarnStaleAgentModelPins_ShippedPersonaExcluded pins the
+// SC-FR-017 narrowing: a shipped Divisor persona whose deployed
+// frontmatter pins model while its embedded template sets none is
+// NOT reported, because the persona is tool-owned (SC-FR-020) and
+// rewritten by uf init whenever its content differs — the pin is
+// self-healing, so a warning would be noise. The user-owned control
+// in the same repo still reports, so the exclusion cannot pass
+// vacuously through a wiring bug that skipped every file.
+//
+// The direct scan and the uf doctor advisory that reuses it are the
+// surfaces where the exclusion is observable: uf doctor never runs
+// the scaffold walk, so the persona's pin is still on disk at check
+// time, and under uf init the walk refreshes personas before this
+// advisory runs, so a persona's pin is already gone by scan time
+// there.
+func TestWarnStaleAgentModelPins_ShippedPersonaExcluded(t *testing.T) {
+	dir := t.TempDir()
+	// Stale by every pre-narrowing measure: known embedded template
+	// basename, deployed model: pin, template that sets none.
+	createFile(t, dir, ".opencode/agents/divisor-curator.md",
+		"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
+	// Control: the identical staleness in a user-owned agent.
+	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
+		"---\nmodel: provider/user-owned-model@default\n---\n\n# Role\n")
+
+	pins := FindStaleAgentModelPins(dir)
+	if len(pins) != 1 {
+		t.Fatalf("expected exactly the user-owned pin, got %d: %+v", len(pins), pins)
+	}
+	if pins[0].File != "cobalt-crush-dev.md" || pins[0].Model != "provider/user-owned-model@default" {
+		t.Errorf("pin = %+v, want {File: cobalt-crush-dev.md, Model: provider/user-owned-model@default}", pins[0])
+	}
+
+	var buf bytes.Buffer
+	warnStaleAgentModelPins(&buf, dir)
+	output := buf.String()
+	if strings.Contains(output, "divisor-curator.md") {
+		t.Errorf("shipped persona must not appear in the stale-pin warning, got: %s", output)
+	}
+	if !strings.Contains(output, "cobalt-crush-dev.md: provider/user-owned-model@default") {
+		t.Errorf("expected the user-owned pin line in the warning, got: %s", output)
+	}
+}
+
 // TestFindStaleAgentModelPins_MultiplePinsSortedByFile pins the
 // collection contract for several stale pins: every pinning file is
 // reported exactly once, ordered by file name, and the warning prints
-// one line per pin.
+// one line per pin. Both fixtures are user-owned template basenames,
+// so sorting — not the shipped-persona exclusion — is what the test
+// pins.
 func TestFindStaleAgentModelPins_MultiplePinsSortedByFile(t *testing.T) {
 	dir := t.TempDir()
-	createFile(t, dir, ".opencode/agents/divisor-guard.md",
+	createFile(t, dir, ".opencode/agents/model-matrix-classifier.md",
 		"---\nmodel: openrouter/gpt-oss-120b@default\n---\n\n# Role\n")
 	createFile(t, dir, ".opencode/agents/cobalt-crush-dev.md",
 		"---\nmodel: google-vertex-anthropic/claude-opus-4-6@default\n---\n\n# Role\n")
@@ -89,8 +143,8 @@ func TestFindStaleAgentModelPins_MultiplePinsSortedByFile(t *testing.T) {
 	if pins[0].File != "cobalt-crush-dev.md" || pins[0].Model != "google-vertex-anthropic/claude-opus-4-6@default" {
 		t.Errorf("pins[0] = %+v, want {File: cobalt-crush-dev.md, Model: google-vertex-anthropic/claude-opus-4-6@default}", pins[0])
 	}
-	if pins[1].File != "divisor-guard.md" || pins[1].Model != "openrouter/gpt-oss-120b@default" {
-		t.Errorf("pins[1] = %+v, want {File: divisor-guard.md, Model: openrouter/gpt-oss-120b@default}", pins[1])
+	if pins[1].File != "model-matrix-classifier.md" || pins[1].Model != "openrouter/gpt-oss-120b@default" {
+		t.Errorf("pins[1] = %+v, want {File: model-matrix-classifier.md, Model: openrouter/gpt-oss-120b@default}", pins[1])
 	}
 
 	var buf bytes.Buffer
@@ -104,12 +158,15 @@ func TestFindStaleAgentModelPins_MultiplePinsSortedByFile(t *testing.T) {
 }
 
 // TestWarnStaleAgentModelPins_NoPins pins the no-pins half of the
-// no-warning scenario: a deployed agent file whose frontmatter sets no
-// model key produces no warning.
+// no-warning scenario: a deployed user-owned agent file whose
+// frontmatter sets no model key produces no warning.
 func TestWarnStaleAgentModelPins_NoPins(t *testing.T) {
 	dir := t.TempDir()
-	createFile(t, dir, ".opencode/agents/divisor-guard.md",
-		"---\ndescription: \"Intent drift detector.\"\nmode: subagent\n---\n\n# Role\n")
+	// constitution-check.md is a user-owned embedded template
+	// basename, so the absent model key — not the persona exclusion —
+	// is what produces no warning.
+	createFile(t, dir, ".opencode/agents/constitution-check.md",
+		"---\ndescription: \"Constitution alignment checker.\"\nmode: subagent\n---\n\n# Role\n")
 
 	if pins := FindStaleAgentModelPins(dir); len(pins) != 0 {
 		t.Errorf("expected no stale pins, got %+v", pins)
@@ -377,8 +434,11 @@ func TestWarnStaleAgentModelPins_CustomAgentSkipped(t *testing.T) {
 // the YAML between the frontmatter fences is parsed.
 func TestWarnStaleAgentModelPins_BodyProseModelMention(t *testing.T) {
 	dir := t.TempDir()
-	createFile(t, dir, ".opencode/agents/divisor-herald.md",
-		"---\ndescription: \"Announcement writer.\"\nmode: subagent\n---\n\n"+
+	// model-matrix-classifier.md stays user-owned (SC-FR-020), so the
+	// body-prose mention — not the persona exclusion — is what
+	// produces no pin here.
+	createFile(t, dir, ".opencode/agents/model-matrix-classifier.md",
+		"---\ndescription: \"Model selection classifier.\"\nmode: subagent\n---\n\n"+
 			"Set model: in the model matrix, never here.\n"+
 			"An agent must not pin model: directly.\n")
 
@@ -416,7 +476,10 @@ func TestWarnStaleAgentModelPins_NonPinModelValues(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			content := "---\ndescription: \"Agent.\"\n" + tc.frontmatter + "---\n\n# Role\n"
-			createFile(t, dir, ".opencode/agents/divisor-scribe.md", content)
+			// constitution-check.md stays user-owned (SC-FR-020), so
+			// each case's non-pin value — not the persona exclusion —
+			// is what produces no warning.
+			createFile(t, dir, ".opencode/agents/constitution-check.md", content)
 
 			if pins := FindStaleAgentModelPins(dir); len(pins) != 0 {
 				t.Errorf("expected no stale pin, got %+v", pins)
@@ -450,7 +513,10 @@ func TestWarnStaleAgentModelPins_FailOpenOnMalformedFiles(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			createFile(t, dir, ".opencode/agents/divisor-scribe.md", tc.content)
+			// model-matrix-classifier.md stays user-owned
+			// (SC-FR-020), so the malformed content — not the
+			// persona exclusion — is what fails the file open.
+			createFile(t, dir, ".opencode/agents/model-matrix-classifier.md", tc.content)
 
 			if pins := FindStaleAgentModelPins(dir); len(pins) != 0 {
 				t.Errorf("expected no stale pins, got %+v", pins)
@@ -475,12 +541,14 @@ func TestWarnStaleAgentModelPins_UnreadableFileFailsOpen(t *testing.T) {
 		t.Skip("running as root; permission bits do not apply")
 	}
 	dir := t.TempDir()
-	// The file pins model under a known template basename, so it would
-	// warn if it were readable: the absent warning proves the read
-	// failure was skipped silently.
-	createFile(t, dir, ".opencode/agents/divisor-scribe.md",
+	// The file pins model under a user-owned template basename
+	// (constitution-check.md stays user-owned per SC-FR-020), so it
+	// would warn if it were readable: the absent warning proves the
+	// read failure was skipped silently, not skipped by the persona
+	// exclusion.
+	createFile(t, dir, ".opencode/agents/constitution-check.md",
 		"---\nmodel: provider/model-id@default\n---\n\n# Role\n")
-	agentPath := filepath.Join(dir, ".opencode", "agents", "divisor-scribe.md")
+	agentPath := filepath.Join(dir, ".opencode", "agents", "constitution-check.md")
 	if err := os.Chmod(agentPath, 0); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}
@@ -598,7 +666,10 @@ func TestWarnStaleAgentModelPins_SanitizesPinnedModelValue(t *testing.T) {
 	content := "---\n" +
 		"model: \"evil\\nmodel\\u001b[2J" + strings.Repeat("x", 220) + "\"\n" +
 		"---\n\n# Role\n"
-	createFile(t, dir, ".opencode/agents/divisor-adversary.md", content)
+	// model-matrix-classifier.md stays user-owned (SC-FR-020), so the
+	// hostile pin reaches the warning path the persona exclusion
+	// would otherwise block.
+	createFile(t, dir, ".opencode/agents/model-matrix-classifier.md", content)
 
 	var buf bytes.Buffer
 	warnStaleAgentModelPins(&buf, dir)
@@ -608,18 +679,18 @@ func TestWarnStaleAgentModelPins_SanitizesPinnedModelValue(t *testing.T) {
 	// the first maxPinnedModelRunes-1 content runes and appends the
 	// ellipsis.
 	collapsed := "evil model [2J"
-	want := "    divisor-adversary.md: " + collapsed +
+	want := "    model-matrix-classifier.md: " + collapsed +
 		strings.Repeat("x", maxPinnedModelRunes-len([]rune(collapsed))-1) + "…"
 
 	var valueLine string
 	for _, line := range strings.Split(buf.String(), "\n") {
-		if strings.HasPrefix(line, "    divisor-adversary.md: ") {
+		if strings.HasPrefix(line, "    model-matrix-classifier.md: ") {
 			valueLine = line
 			break
 		}
 	}
 	if valueLine == "" {
-		t.Fatalf("expected a sanitized value line for divisor-adversary.md, got:\n%s", buf.String())
+		t.Fatalf("expected a sanitized value line for model-matrix-classifier.md, got:\n%s", buf.String())
 	}
 	if valueLine != want {
 		t.Errorf("sanitized value line = %q, want %q", valueLine, want)

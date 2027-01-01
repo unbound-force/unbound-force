@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/unbound-force/unbound-force/internal/config"
@@ -92,9 +93,48 @@ type initParams struct {
 	lang          string
 	version       string
 	stdout        io.Writer
+	accept        []string // record these edited files and do nothing else
+	strict        bool     // fail unless the supported tool versions are installed
+	// checkTools verifies the tool versions for strict (default:
+	// scaffold.CheckSupportedTools).
+	checkTools func(scaffold.CustomizationOptions) error
+	// refresh updates the customized Speckit and OpenSpec files after
+	// scaffolding (default: scaffold.RefreshCustomizations).
+	refresh func(scaffold.CustomizationOptions) (bool, error)
+}
+
+// partial reports whether a mode that does not deploy every file is set.
+func (p initParams) partial() bool {
+	return p.overridesOnly || p.divisorOnly || p.check || p.stealth
+}
+
+// strictConflict returns an error when --strict is combined with a mode
+// that does not refresh the Speckit and OpenSpec files.
+func (p initParams) strictConflict() error {
+	if !p.strict {
+		return nil
+	}
+	for _, c := range []struct {
+		flag string
+		set  bool
+	}{
+		{"--accept", len(p.accept) > 0},
+		{"--divisor", p.divisorOnly},
+		{"--overrides", p.overridesOnly},
+		{"--stealth", p.stealth},
+		{"--check", p.check},
+	} {
+		if c.set {
+			return fmt.Errorf("--strict cannot be combined with %s", c.flag)
+		}
+	}
+	return nil
 }
 
 func runInit(p initParams) error {
+	if err := p.strictConflict(); err != nil {
+		return err
+	}
 	// Overrides-only mode is mutually exclusive with the other init
 	// modes (design D5): --divisor, --force, --check, and --stealth
 	// (whose skip surfaces would make --overrides a silent no-op).
@@ -116,6 +156,33 @@ func runInit(p initParams) error {
 			}
 		}
 	}
+	if len(p.accept) > 0 {
+		if p.force || p.partial() {
+			return errors.New("--accept cannot be combined with other init modes")
+		}
+		if err := scaffold.AcceptCustomizations(p.targetDir, p.accept); err != nil {
+			return fmt.Errorf("accept edits: %w", err)
+		}
+		_, _ = fmt.Fprintf(p.stdout, "accepted: %s\n", strings.Join(p.accept, ", "))
+		return nil
+	}
+	customizations := scaffold.CustomizationOptions{
+		TargetDir: p.targetDir,
+		Version:   p.version,
+		Force:     p.force,
+		Strict:    p.strict,
+		Stdout:    p.stdout,
+	}
+	if p.strict {
+		checkTools := p.checkTools
+		if checkTools == nil {
+			checkTools = scaffold.CheckSupportedTools
+		}
+		// Before scaffolding, so a mismatch changes no file.
+		if err := checkTools(customizations); err != nil {
+			return fmt.Errorf("--strict: %w", err)
+		}
+	}
 	lang := p.lang
 	// If --lang was not provided, check config for a language preference.
 	if lang == "" {
@@ -135,6 +202,16 @@ func runInit(p initParams) error {
 		Version:       p.version,
 		Stdout:        p.stdout,
 	})
+	// The partial modes do not deploy these files, and stealth must not
+	// change tracked ones.
+	if err != nil || p.partial() {
+		return err
+	}
+	refresh := p.refresh
+	if refresh == nil {
+		refresh = scaffold.RefreshCustomizations
+	}
+	_, err = refresh(customizations)
 	return err
 }
 
@@ -160,10 +237,12 @@ OpenCode commands and agents, Divisor review personas and
 convention packs, and OpenSpec schema files needed for both
 strategic and tactical specification workflows.
 
-User-owned files (templates, scripts, agents, config) are
-skipped if they already exist. Tool-owned files (speckit
-commands, OpenSpec schema, convention packs) are updated if
-their content has changed.
+User-owned files (templates, scripts, config, and agent
+files other than shipped Divisor personas) are skipped if
+they already exist. Tool-owned files (speckit commands,
+OpenSpec schema, convention packs, shipped Divisor personas
+opencode/agents/divisor-*.md) are updated if their content
+has changed.
 
 Use --divisor to deploy only The Divisor review agents,
 the /uf.review-council command, and convention packs.
@@ -173,6 +252,24 @@ pack selection (auto-detected from go.mod, package.json,
 etc. if not provided).
 
 Use --force to overwrite all files regardless of ownership.
+
+When the Speckit or OpenSpec files are older than the installed
+tools, or our customizations changed, init replaces them. Each uf
+release ships customized files for one Speckit and one OpenSpec
+version. With exactly those installed, init copies the files. With
+others it regenerates them and applies /uf.init through OpenCode,
+which takes several minutes and needs a model, and checks the result
+before changing the repo. It exits non-zero if that fails.
+.uf/init.lock.json records the result; commit it. While it matches,
+nothing is refreshed.
+
+Use --strict in automation: init then exits non-zero, before changing
+any file, unless the supported Speckit and OpenSpec versions are
+installed, and never runs a model. It cannot be combined with
+--accept, --divisor, --overrides, --stealth, or --check.
+
+Use --accept <path> to keep an edited Speckit or OpenSpec file: a
+refresh, even with --force, does not overwrite it.
 
 Use --stealth to scaffold locally without modifying tracked files or
 leaving the working tree dirty: scaffolded files are hidden from git via
@@ -193,6 +290,8 @@ are never modified. It cannot be combined with --divisor,
 			stealth, _ := cmd.Flags().GetBool("stealth")
 			check, _ := cmd.Flags().GetBool("check")
 			lang, _ := cmd.Flags().GetString("lang")
+			accept, _ := cmd.Flags().GetStringSlice("accept")
+			strict, _ := cmd.Flags().GetBool("strict")
 			cwd, err := os.Getwd()
 			if err != nil {
 				return fmt.Errorf("get working directory: %w", err)
@@ -207,10 +306,14 @@ are never modified. It cannot be combined with --divisor,
 				lang:          lang,
 				version:       version,
 				stdout:        cmd.OutOrStdout(),
+				accept:        accept,
+				strict:        strict,
 			})
 		},
 	}
+	cmd.Flags().StringSlice("accept", nil, "Record an edited Speckit or OpenSpec file as intended (repeatable; does nothing else)")
 	cmd.Flags().Bool("force", false, "Overwrite all existing files")
+	cmd.Flags().Bool("strict", false, "Fail before any change unless the supported Speckit and OpenSpec versions are installed; never run a model")
 	cmd.Flags().Bool("divisor", false, "Deploy only Divisor review agents and convention packs")
 	cmd.Flags().Bool("stealth", false, "Scaffold locally without modifying tracked files or dirtying git (local-only)")
 	cmd.Flags().Bool("check", false, "Verify git-cleanliness without writing (requires --stealth)")
@@ -240,6 +343,10 @@ func runDoctor(p doctorParams) error {
 		opts.SkipChecks = cfg.Doctor.Skip
 		opts.ToolSeverities = cfg.Doctor.Tools
 		opts.EmbeddingModel = cfg.Embedding.Model
+		// The opencode version probe honors the shared probe bound
+		// (SC-FR-025): one knob for the same helper across commands.
+		// The opencode check parses it fail-closed.
+		opts.ProbeTimeoutSeconds = cfg.Scaffold.ProbeTimeoutSeconds
 	}
 
 	report, err := doctor.Run(opts)
@@ -301,28 +408,37 @@ Exit code 1 when any check fails.`,
 
 // setupParams holds testable parameters for the setup command.
 type setupParams struct {
-	targetDir string
-	dryRun    bool
-	yesFlag   bool
-	stdout    io.Writer
-	stderr    io.Writer
+	targetDir          string
+	dryRun             bool
+	yesFlag            bool
+	opencodeMajor      string
+	opencodeMajorGiven bool
+	stdout             io.Writer
+	stderr             io.Writer
 }
 
 // runSetup executes the setup command with testable parameters.
 func runSetup(p setupParams) error {
 	cfg, _ := config.Load(config.LoadOptions{ProjectDir: p.targetDir})
 	opts := setup.Options{
-		TargetDir: p.targetDir,
-		DryRun:    p.dryRun,
-		YesFlag:   p.yesFlag,
-		Stdout:    p.stdout,
-		Stderr:    p.stderr,
-		Version:   version,
+		TargetDir:          p.targetDir,
+		DryRun:             p.dryRun,
+		YesFlag:            p.yesFlag,
+		Stdout:             p.stdout,
+		Stderr:             p.stderr,
+		Version:            version,
+		OpencodeMajor:      p.opencodeMajor,
+		OpencodeMajorGiven: p.opencodeMajorGiven,
 	}
 	if cfg != nil {
 		opts.PackageManager = cfg.Setup.PackageManager
 		opts.SkipTools = cfg.Setup.Skip
 		opts.ToolMethods = cfg.Setup.Tools
+		opts.NpmTimeoutSeconds = cfg.Setup.NpmTimeoutSeconds
+		// The opencode version probe behind the post-install major
+		// report honors the shared probe bound (SC-FR-025): one knob
+		// for the same helper across commands, as in runDoctor.
+		opts.ProbeTimeoutSeconds = cfg.Scaffold.ProbeTimeoutSeconds
 		opts.EmbeddingModel = cfg.Embedding.Model
 		opts.EmbeddingDimensions = cfg.Embedding.Dimensions
 	}
@@ -339,7 +455,10 @@ in opencode.json, and scaffold project files. Idempotent -- safe
 to run multiple times.
 
 Use --dry-run to preview actions without executing.
-Use --yes to skip confirmation prompts for curl|bash installs.`,
+Use --yes to skip confirmation prompts for curl|bash installs.
+Use --opencode v2 to install the pinned opencode v2 runtime from
+npm with integrity verification (opt-in; version-manager pins are
+always honored).`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			dryRun, _ := cmd.Flags().GetBool("dry-run")
 			yesFlag, _ := cmd.Flags().GetBool("yes")
@@ -353,17 +472,29 @@ Use --yes to skip confirmation prompts for curl|bash installs.`,
 				dir = cwd
 			}
 
+			// Only a provided --opencode flag is validated by the
+			// setup package; an absent flag means the default (v1)
+			// install path (SETUP-FR-002, FR-019).
+			opencodeMajor := ""
+			opencodeMajorGiven := cmd.Flags().Changed("opencode")
+			if opencodeMajorGiven {
+				opencodeMajor, _ = cmd.Flags().GetString("opencode")
+			}
+
 			return runSetup(setupParams{
-				targetDir: dir,
-				dryRun:    dryRun,
-				yesFlag:   yesFlag,
-				stdout:    cmd.OutOrStdout(),
-				stderr:    cmd.ErrOrStderr(),
+				targetDir:          dir,
+				dryRun:             dryRun,
+				yesFlag:            yesFlag,
+				opencodeMajor:      opencodeMajor,
+				opencodeMajorGiven: opencodeMajorGiven,
+				stdout:             cmd.OutOrStdout(),
+				stderr:             cmd.ErrOrStderr(),
 			})
 		},
 	}
 	cmd.Flags().String("dir", ".", "Target directory for setup")
 	cmd.Flags().Bool("dry-run", false, "Print actions without executing")
 	cmd.Flags().Bool("yes", false, "Skip confirmation prompts")
+	cmd.Flags().String("opencode", "", "OpenCode major to install: v1 or v2 (v2 is opt-in; absent means the default v1 path)")
 	return cmd
 }

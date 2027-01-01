@@ -1,0 +1,11 @@
+# gaze configuration (https://github.com/unbound-force/gaze).
+#
+# The CRAP Gate in .github/workflows/ci_local.yml (Gaze's reusable gate)
+# fails a pull request that adds a function scoring over these
+# thresholds, or makes a function worse on a metric now over them.
+# gaze's default is 30; 15 keeps the gate as strict as the whole-repo
+# CRAPload and GazeCRAPload limits it replaced, which count functions
+# scoring 15 or more. `make crap-gate` reads them too.
+baseline:
+  new_function_threshold: 15
+  new_function_gaze_crap_threshold: 15

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest"
-import { execSync } from "node:child_process"
+import { execFileSync } from "node:child_process"
 import {
   readFileSync,
   existsSync,
@@ -47,7 +47,7 @@ import {
 // ---------------------------------------------------------------------------
 
 vi.mock("node:child_process", () => ({
-  execSync: vi.fn(),
+  execFileSync: vi.fn(),
 }))
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -85,10 +85,24 @@ async function invokeTool<T = unknown>(
 }
 
 /**
+ * Rebuild the flat command string the argument-array matchers key on:
+ * execFileSync("gh", ["pr", "view", ...]) becomes "gh pr view ...".
+ * Joining loses the old execSync shell quoting, so matchers key on
+ * argv tokens, never on quoted strings.
+ */
+function flatCommand(command: unknown, args: unknown): string {
+  const parts = Array.isArray(args)
+    ? (args as readonly unknown[]).map(String)
+    : []
+  return [String(command), ...parts].join(" ")
+}
+
+/**
  * Install a routed Bun.spawn mock for the duration of `run` and restore the
  * original global afterwards. The uf-finale poller reaches `gh pr checks`
  * through Bun.spawn (FCP-FR-001), so its fixtures live here rather than on
- * execSync — the merge-conflict pre-check still uses execSync.
+ * execFileSync — the merge-conflict pre-check still uses the execFileSync
+ * mock.
  */
 async function withGhSpawn<T>(
   responses: MockSpawnResponses,
@@ -1037,11 +1051,11 @@ interface PrContextForkData {
  *
  * The injected GitExec answers exactly `remote get-url --push origin` with
  * `originPushUrl`; passing null makes that call throw, modeling a checkout
- * with no origin remote (D4 git-failure fallback). The execSync mock fails
- * `gh pr view` (no existing PR) and serves `repoViewOutput` to the combined
- * `gh repo view ... --json isFork,parent` call; passing null for the output
- * makes that call throw (gh failure). Every repo view command string is
- * captured so tests can pin the exact command form — the explicit
+ * with no origin remote (D4 git-failure fallback). The execFileSync mock
+ * fails `gh pr view` (no existing PR) and serves `repoViewOutput` to the
+ * combined `gh repo view ... --json isFork,parent` call; passing null for
+ * the output makes that call throw (gh failure). Every repo view command
+ * is captured so tests can pin the exact argv form — the explicit
  * owner/name slug, the no-argument fallback, or the absence of a leaked
  * credential (typescript pack TC-002: no network, no real gh, no real
  * repository).
@@ -1066,8 +1080,8 @@ async function runForkDetectionCase(
     throw new Error("skip git commands")
   }
   const repoViewCommands: string[] = []
-  vi.mocked(execSync).mockImplementation((cmd) => {
-    const cmdStr = String(cmd)
+  vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+    const cmdStr = flatCommand(command, args)
     if (cmdStr.includes("gh pr view --json number,url,title")) {
       throw new Error("no PR for this branch")
     }
@@ -1081,8 +1095,8 @@ async function runForkDetectionCase(
       }
       return repoViewOutput
     }
-    throw new Error(`unexpected execSync call: ${cmdStr}`)
-  })
+    throw new Error(`unexpected gh call: ${cmdStr}`)
+  }) as unknown as typeof execFileSync)
   vi.mocked(readFileSync).mockImplementation(() => {
     throw new Error("ENOENT")
   })
@@ -1098,8 +1112,8 @@ describe("uf_finale_pr_context", () => {
     const mockExec: GitExec = () => {
       throw new Error("not needed")
     }
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      const cmdStr = String(cmd)
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
       if (cmdStr.includes("gh pr view --json number,url,title")) {
         return JSON.stringify({
           number: 42,
@@ -1108,7 +1122,7 @@ describe("uf_finale_pr_context", () => {
         })
       }
       throw new Error("not called")
-    })
+    }) as unknown as typeof execFileSync)
     vi.mocked(readFileSync).mockImplementation(() => {
       throw new Error("ENOENT")
     })
@@ -1131,7 +1145,7 @@ describe("uf_finale_pr_context", () => {
     const mockExec: GitExec = () => {
       throw new Error("not needed")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("no PR for this branch")
     })
     vi.mocked(readFileSync).mockImplementation(() => {
@@ -1240,8 +1254,8 @@ describe("uf_finale_pr_context", () => {
     ])
     // The credential never reaches a command string (D1, SC-002/SC-003).
     const commands = vi
-      .mocked(execSync)
-      .mock.calls.map((call) => String(call[0]))
+      .mocked(execFileSync)
+      .mock.calls.map((call) => flatCommand(call[0], call[1]))
     for (const command of commands) {
       expect(command).not.toContain("secret-token")
       expect(command).not.toContain("oauth2:")
@@ -1261,8 +1275,8 @@ describe("uf_finale_pr_context", () => {
       "gh repo view jflowers/unbound-force --json isFork,parent",
     ])
     const commands = vi
-      .mocked(execSync)
-      .mock.calls.map((call) => String(call[0]))
+      .mocked(execFileSync)
+      .mock.calls.map((call) => flatCommand(call[0], call[1]))
     for (const command of commands) {
       expect(command).not.toContain("hunter2")
     }
@@ -1342,8 +1356,8 @@ describe("uf_finale_pr_context", () => {
     // of the metacharacters into a command string.
     expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
     const commands = vi
-      .mocked(execSync)
-      .mock.calls.map((call) => String(call[0]))
+      .mocked(execFileSync)
+      .mock.calls.map((call) => flatCommand(call[0], call[1]))
     for (const command of commands) {
       expect(command).not.toContain(";")
       expect(command).not.toContain("echo pwned")
@@ -1363,8 +1377,8 @@ describe("uf_finale_pr_context", () => {
     }
     expect(repoViewCommands).toEqual(["gh repo view --json isFork,parent"])
     const commands = vi
-      .mocked(execSync)
-      .mock.calls.map((call) => String(call[0]))
+      .mocked(execFileSync)
+      .mock.calls.map((call) => flatCommand(call[0], call[1]))
     for (const command of commands) {
       expect(command).not.toContain("..")
     }
@@ -1470,8 +1484,8 @@ describe("uf_finale_pr_context", () => {
       expect(result.data?.forkParent).toBeNull()
     }
     const commands = vi
-      .mocked(execSync)
-      .mock.calls.map((call) => String(call[0]))
+      .mocked(execFileSync)
+      .mock.calls.map((call) => flatCommand(call[0], call[1]))
     for (const command of commands) {
       expect(command).not.toContain("evil")
     }
@@ -1497,7 +1511,7 @@ describe("uf_finale_pr_context", () => {
     const mockExec: GitExec = () => {
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1527,7 +1541,7 @@ describe("uf_finale_pr_context", () => {
     const mockExec: GitExec = () => {
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1566,7 +1580,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "quick/fix-typo"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1635,7 +1649,7 @@ describe("uf_finale_pr_context", () => {
       throw enoent
     })
     vi.mocked(mkdirSync).mockImplementation(() => {})
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
 
@@ -1746,7 +1760,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "quick/fix-typo"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1782,7 +1796,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "opsx/some-change"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1819,7 +1833,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "opsx/some-change"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1856,7 +1870,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "opsx/some-change"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation((pathArg) => {
@@ -1893,7 +1907,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "opsx/my-change"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
 
@@ -1981,7 +1995,7 @@ describe("uf_finale_pr_context", () => {
     const mockExec: GitExec = () => {
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip")
     })
     vi.mocked(readFileSync).mockImplementation(() => {
@@ -2023,7 +2037,7 @@ describe("uf_finale_pr_context", () => {
       if (cmd.includes("--abbrev-ref HEAD")) return "feature/x"
       throw new Error("skip")
     }
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("skip gh")
     })
     vi.mocked(readFileSync).mockImplementation(() => {
@@ -2056,7 +2070,7 @@ describe("uf_finale_create_pr", () => {
     vi.mocked(mkdtempSync).mockReturnValue("/tmp/uf-finale-test123")
     vi.mocked(writeFileSync).mockImplementation(() => {})
     vi.mocked(rmSync).mockImplementation(() => {})
-    vi.mocked(execSync).mockReturnValue(
+    vi.mocked(execFileSync).mockReturnValue(
       "https://github.com/owner/repo/pull/42\n",
     )
 
@@ -2090,7 +2104,7 @@ describe("uf_finale_create_pr", () => {
     vi.mocked(mkdtempSync).mockReturnValue("/tmp/uf-finale-fork")
     vi.mocked(writeFileSync).mockImplementation(() => {})
     vi.mocked(rmSync).mockImplementation(() => {})
-    vi.mocked(execSync).mockReturnValue(
+    vi.mocked(execFileSync).mockReturnValue(
       "https://github.com/upstream/repo/pull/99\n",
     )
 
@@ -2108,8 +2122,8 @@ describe("uf_finale_create_pr", () => {
       expect(result.data?.number).toBe(99)
     }
     // Verify the command included --repo flag
-    const cmdArg = vi.mocked(execSync).mock.calls[0][0] as string
-    expect(cmdArg).toContain("--repo upstream/repo")
+    const createArgs = vi.mocked(execFileSync).mock.calls[0][1] as readonly string[]
+    expect(createArgs.join(" ")).toContain("--repo upstream/repo")
   })
 
   it("returns INVALID_TARGET_REPO for malformed targetRepo", async () => {
@@ -2125,7 +2139,7 @@ describe("uf_finale_create_pr", () => {
       expect(result.message).toContain("Invalid targetRepo format")
     }
     // Verify gh was never called
-    expect(execSync).not.toHaveBeenCalled()
+    expect(execFileSync).not.toHaveBeenCalled()
   })
 
   it("returns failure when gh pr create fails", async () => {
@@ -2133,7 +2147,7 @@ describe("uf_finale_create_pr", () => {
     vi.mocked(mkdtempSync).mockReturnValue("/tmp/uf-finale-fail")
     vi.mocked(writeFileSync).mockImplementation(() => {})
     vi.mocked(rmSync).mockImplementation(() => {})
-    vi.mocked(execSync).mockImplementation(() => {
+    vi.mocked(execFileSync).mockImplementation(() => {
       throw new Error("gh: not authenticated")
     })
 
@@ -2194,7 +2208,7 @@ describe("uf_finale_create_pr", () => {
     vi.mocked(mkdtempSync).mockReturnValue("/tmp/uf-finale-nourl")
     vi.mocked(writeFileSync).mockImplementation(() => {})
     vi.mocked(rmSync).mockImplementation(() => {})
-    vi.mocked(execSync).mockReturnValue("PR created successfully\n")
+    vi.mocked(execFileSync).mockReturnValue("PR created successfully\n")
 
     const result = await invokeTool<{ number: number; url: string }>(
       createUfFinaleCreatePrTool(mockExec, "/fake"),
@@ -2214,18 +2228,18 @@ describe("uf_finale_create_pr", () => {
 // ---------------------------------------------------------------------------
 
 describe("uf_finale_ci_poll", () => {
-  /** execSync answers the merge-conflict pre-check only; checks use Bun.spawn. */
+  /** execFileSync answers the merge-conflict pre-check only; checks use Bun.spawn. */
   function mockMergeablePrView(): void {
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      const cmdStr = String(cmd)
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
       if (cmdStr.includes("gh pr view")) {
         return JSON.stringify({
           mergeable: "MERGEABLE",
           mergeStateStatus: "CLEAN",
         })
       }
-      throw new Error(`unexpected shell invocation: ${cmdStr}`)
-    })
+      throw new Error(`unexpected gh call: ${cmdStr}`)
+    }) as unknown as typeof execFileSync)
   }
 
   it("returns pass when all checks bucket as pass", async () => {
@@ -2429,8 +2443,8 @@ describe("uf_finale_ci_poll", () => {
 
   it("returns conflict when PR has merge conflicts", async () => {
     const mockExec: GitExec = () => ""
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      const cmdStr = String(cmd)
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
       if (cmdStr.includes("gh pr view")) {
         return JSON.stringify({
           mergeable: "CONFLICTING",
@@ -2438,7 +2452,7 @@ describe("uf_finale_ci_poll", () => {
         })
       }
       throw new Error("should not reach checks")
-    })
+    }) as unknown as typeof execFileSync)
 
     const result = await invokeTool<{
       status: string
@@ -2688,6 +2702,48 @@ describe("uf_finale_ci_poll", () => {
     }
   })
 
+  it("returns CI_POLL_TIMEOUT at the default 15-minute watch when timeoutMinutes is omitted (#1577)", async () => {
+    vi.useFakeTimers()
+    try {
+      const mockExec: GitExec = () => ""
+      mockMergeablePrView()
+      const result = await withSequentialSpawn(
+        [
+          {
+            stdout: JSON.stringify([
+              { name: "CI", state: "PENDING", bucket: "pending", link: "https://ci/1" },
+            ]),
+            stderr: "",
+            exitCode: 8,
+          },
+        ],
+        async () => {
+          // No timeoutMinutes: this is the path every real /uf.finale
+          // step-7 call takes (uf.finale.md passes {prNumber} only), so the
+          // default (`args.timeoutMinutes ?? 15`) governs the watch. The
+          // /uf.run-pipeline-plan wall clock (1_500_000 ms) is sized against
+          // this 15-minute default; a default bump without a wall-clock bump
+          // recurs #1577.
+          const promise = invokeTool(
+            createUfFinaleCiPollTool(mockExec, "/fake"),
+            { prNumber: 42 },
+          )
+          await vi.advanceTimersByTimeAsync(15 * 60_000)
+          return await promise
+        },
+      )
+
+      expect(result.status).toBe("error")
+      if (result.status === "error") {
+        expect(result.code).toBe("CI_POLL_TIMEOUT")
+        expect(result.retryable).toBe(true)
+        expect(result.message).toContain("did not complete within 15 minutes")
+      }
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("classifies an aborted/hung invocation as GH_CLI_ERROR", async () => {
     const mockExec: GitExec = () => ""
     mockMergeablePrView()
@@ -2733,7 +2789,7 @@ describe("uf_finale_ci_poll", () => {
     }
 
     try {
-      vi.mocked(execSync).mockImplementation(() => {
+      vi.mocked(execFileSync).mockImplementation(() => {
         throw new Error("skip")
       })
 
@@ -2765,7 +2821,7 @@ describe("uf_finale_ci_poll", () => {
     }
 
     try {
-      vi.mocked(execSync).mockImplementation(() => {
+      vi.mocked(execFileSync).mockImplementation(() => {
         throw new Error("skip")
       })
 
@@ -2787,12 +2843,13 @@ describe("uf_finale_ci_poll", () => {
 
   it("returns GH_CLI_ERROR with stringified non-Error poll error", async () => {
     const mockExec: GitExec = () => ""
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      if (String(cmd).includes("gh pr view")) {
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
+      if (cmdStr.includes("gh pr view")) {
         throw new Error("skip merge check")
       }
-      throw new Error(`unexpected shell invocation: ${String(cmd)}`)
-    })
+      throw new Error(`unexpected gh call: ${cmdStr}`)
+    }) as unknown as typeof execFileSync)
     const spawn = vi.fn((): never => {
       // Throw a non-Error to exercise the String(pollErr) branch
       throw "non-error poll failure" // eslint-disable-line no-throw-literal
@@ -3023,8 +3080,8 @@ describe("terminal-write regression (Requirement 1)", () => {
       throw new Error("skip")
     }
     await expectNoTerminalWrites(async () => {
-      vi.mocked(execSync).mockImplementation((cmd) => {
-        const cmdStr = String(cmd)
+      vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+        const cmdStr = flatCommand(command, args)
         if (cmdStr.includes("gh pr view --json number,url,title")) {
           return JSON.stringify({
             number: 42,
@@ -3042,7 +3099,7 @@ describe("terminal-write regression (Requirement 1)", () => {
           })
         }
         throw new Error(`unexpected: ${cmdStr}`)
-      })
+      }) as unknown as typeof execFileSync)
       vi.mocked(readFileSync).mockImplementation((pathArg) => {
         const p = String(pathArg)
         if (p.includes("PULL_REQUEST_TEMPLATE.md")) {
@@ -3067,7 +3124,7 @@ describe("terminal-write regression (Requirement 1)", () => {
       vi.mocked(mkdtempSync).mockReturnValue("/tmp/uf-finale-regression")
       vi.mocked(writeFileSync).mockImplementation(() => {})
       vi.mocked(rmSync).mockImplementation(() => {})
-      vi.mocked(execSync)
+      vi.mocked(execFileSync)
         .mockReturnValueOnce("https://github.com/owner/repo/pull/42\n")
         .mockImplementationOnce(() => {
           throw new Error("gh: not authenticated")
@@ -3085,15 +3142,16 @@ describe("terminal-write regression (Requirement 1)", () => {
 
   it("uf_finale_ci_poll writes nothing to the terminal (pass/fail/error)", async () => {
     const mockExec: GitExec = () => ""
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      if (String(cmd).includes("gh pr view")) {
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
+      if (cmdStr.includes("gh pr view")) {
         return JSON.stringify({
           mergeable: "MERGEABLE",
           mergeStateStatus: "CLEAN",
         })
       }
-      throw new Error(`unexpected shell invocation: ${String(cmd)}`)
-    })
+      throw new Error(`unexpected gh call: ${cmdStr}`)
+    }) as unknown as typeof execFileSync)
 
     await expectNoTerminalWrites(async () => {
       await withGhSpawn(
@@ -3146,15 +3204,16 @@ describe("terminal-write regression (Requirement 1)", () => {
 
   it("uf_finale_ci_poll writes nothing to the terminal (pending/timeout)", async () => {
     const mockExec: GitExec = () => ""
-    vi.mocked(execSync).mockImplementation((cmd) => {
-      if (String(cmd).includes("gh pr view")) {
+    vi.mocked(execFileSync).mockImplementation(((command: unknown, args: unknown) => {
+      const cmdStr = flatCommand(command, args)
+      if (cmdStr.includes("gh pr view")) {
         return JSON.stringify({
           mergeable: "MERGEABLE",
           mergeStateStatus: "CLEAN",
         })
       }
-      throw new Error(`unexpected shell invocation: ${String(cmd)}`)
-    })
+      throw new Error(`unexpected gh call: ${cmdStr}`)
+    }) as unknown as typeof execFileSync)
 
     await expectNoTerminalWrites(async () => {
       vi.useFakeTimers()

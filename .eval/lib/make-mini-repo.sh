@@ -39,7 +39,10 @@ commit() {
 
 # Copy one overlay directory into the work tree and run its hook.
 apply() {
-  rsync -a --exclude .commit --exclude .hook.sh --exclude .branch "$1/" ./
+  # 0-base is a step name, never content: a flat variant that carries
+  # one must not have the directory itself land in the work tree when
+  # the overlay is applied as the feature commit.
+  rsync -a --exclude .commit --exclude .hook.sh --exclude .branch --exclude 0-base "$1/" ./
   if [ -f "$1/.hook.sh" ]; then
     bash "$1/.hook.sh"
   fi

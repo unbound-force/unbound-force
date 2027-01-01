@@ -476,7 +476,7 @@ describe("finalize review dispatch persistence", () => {
       hero: "the-divisor",
       version: "1.0.0",
       artifact_type: "review-dispatch",
-      schema_version: "1.0.0",
+      schema_version: "1.2.0",
       context: {
         branch: "feature/review-fanout",
         commit: COMMIT,

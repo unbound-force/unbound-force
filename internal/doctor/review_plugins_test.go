@@ -10,13 +10,16 @@ import (
 )
 
 // reviewPluginManifestFixture mirrors the scaffolded .opencode/package.json
-// declared dependencies (design D13): two runtime deps, no dev deps.
+// declared dependencies (design D13): three runtime deps — both plugin SDK
+// pins (@opencode-ai/plugin v1 and @opencode/plugin v2, SC-FR-030) and zod —
+// and no dev deps.
 const reviewPluginManifestFixture = `{
   "name": "unbound-force-opencode-plugins",
   "private": true,
   "type": "module",
   "dependencies": {
     "@opencode-ai/plugin": "1.19.0",
+    "@opencode/plugin": "2.6.6",
     "zod": "4.6.6"
   }
 }`
@@ -25,6 +28,7 @@ const reviewPluginManifestFixture = `{
 // node_modules; they match reviewPluginManifestFixture's pins.
 var reviewPluginInstalledVersions = map[string]string{
 	"@opencode-ai/plugin": "1.19.0",
+	"@opencode/plugin":    "2.6.6",
 	"zod":                 "4.6.6",
 }
 
@@ -81,68 +85,6 @@ func reviewPluginDoctorOpts(dir string, lookPath map[string]string, execCmd map[
 	}
 }
 
-func TestParseExactSemver_AcceptsAnchoredASCII(t *testing.T) {
-	tests := []struct {
-		name         string
-		output       string
-		allowVPrefix bool
-		wantMajor    uint32
-		wantMinor    uint32
-		wantPatch    uint32
-	}{
-		{name: "node v prefix", output: "v20.0.0", allowVPrefix: true, wantMajor: 20},
-		{name: "node without v prefix", output: "24.1.2\n", allowVPrefix: true, wantMajor: 24, wantMinor: 1, wantPatch: 2},
-		{name: "npm CRLF and edge trim", output: "\t 11.6.2 \t\r\n", wantMajor: 11, wantMinor: 6, wantPatch: 2},
-		{name: "uint32 boundary", output: "24.4294967295.0", allowVPrefix: true, wantMajor: 24, wantMinor: 4294967295},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got, err := parseExactSemver(tt.output, tt.allowVPrefix)
-			if err != nil {
-				t.Fatalf("parseExactSemver(%q) error: %v", tt.output, err)
-			}
-			if got.Major != tt.wantMajor || got.Minor != tt.wantMinor || got.Patch != tt.wantPatch {
-				t.Errorf("parseExactSemver(%q) = %+v, want %d.%d.%d", tt.output, got, tt.wantMajor, tt.wantMinor, tt.wantPatch)
-			}
-		})
-	}
-}
-
-func TestParseExactSemver_RejectsMalformedAndOverflow(t *testing.T) {
-	tests := []struct {
-		name         string
-		output       string
-		allowVPrefix bool
-	}{
-		{name: "explicit npm v prefix", output: "v10.11.0"},
-		{name: "major leading zero", output: "020.1.1", allowVPrefix: true},
-		{name: "minor leading zero", output: "20.01.1", allowVPrefix: true},
-		{name: "patch leading zero", output: "20.1.01", allowVPrefix: true},
-		{name: "Unicode digits", output: "２０.1.1", allowVPrefix: true},
-		{name: "positive sign", output: "+20.1.1", allowVPrefix: true},
-		{name: "negative sign", output: "-20.1.1", allowVPrefix: true},
-		{name: "embedded space", output: "20. 1.1", allowVPrefix: true},
-		{name: "embedded tab", output: "20.\t1.1", allowVPrefix: true},
-		{name: "prerelease", output: "20.1.1-rc.1", allowVPrefix: true},
-		{name: "build metadata", output: "20.1.1+build", allowVPrefix: true},
-		{name: "bare carriage return", output: "20.1.1\r", allowVPrefix: true},
-		{name: "two terminal line feeds", output: "20.1.1\n\n", allowVPrefix: true},
-		{name: "extra line", output: "20.1.1\nextra", allowVPrefix: true},
-		{name: "uint32 overflow", output: "20.4294967296.0", allowVPrefix: true},
-		{name: "four components", output: "20.1.1.1", allowVPrefix: true},
-		{name: "two components", output: "20.1", allowVPrefix: true},
-		{name: "uppercase V prefix", output: "V20.1.1", allowVPrefix: true},
-		{name: "empty", output: "", allowVPrefix: true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			if got, err := parseExactSemver(tt.output, tt.allowVPrefix); err == nil {
-				t.Errorf("parseExactSemver(%q) = %+v, want error", tt.output, got)
-			}
-		})
-	}
-}
-
 func TestCheckReviewPlugins_NilWithoutManifest(t *testing.T) {
 	opts := &Options{TargetDir: t.TempDir(), ReadFile: os.ReadFile}
 	if group := checkReviewPlugins(opts); group != nil {
@@ -187,6 +129,56 @@ func TestCheckReviewPlugins_AllPass(t *testing.T) {
 	if r := byName["npm version"]; r.Message != "10.9.2" {
 		t.Errorf("npm version message = %q, want precise %q", r.Message, "10.9.2")
 	}
+}
+
+// TestCheckReviewPlugins_V2InstalledNamedFields covers SC-FR-030's
+// "Doctor reports installed major" scenario over the review plugin
+// scaffold: with @opencode/plugin@2.6.6 installed under
+// .opencode/node_modules and a v2 runtime on PATH, the manifest-install
+// check passes over the new pin and the core-tools opencode check
+// carries the installed major and exact version as the named fields
+// installed_major and installed_version, stating them in the message
+// the text output renders. The named-fields assertions run through the
+// checkCoreTools wiring (presence, provenance, enrichment) rather than
+// a hand-built base result, so the production path a v2 machine takes
+// is the path under test.
+func TestCheckReviewPlugins_V2InstalledNamedFields(t *testing.T) {
+	dir := t.TempDir()
+	writeReviewPluginScaffold(t, dir)
+	opts := reviewPluginDoctorOpts(dir,
+		map[string]string{
+			"node":     "/usr/local/bin/node",
+			"npm":      "/usr/local/bin/npm",
+			"opencode": "/usr/local/bin/opencode",
+		},
+		map[string]string{
+			"node --version": "v22.15.0",
+			"npm --version":  "10.9.2",
+			// Empty git ls-files output: the lock is untracked.
+			"env LC_ALL=C git -C " + dir + " ls-files -- .opencode/package-lock.json": "",
+		},
+	)
+	// Seams checkCoreTools reaches beyond the review plugin group: the
+	// pinned v2 runtime result (no real binary) and the probes
+	// DetectEnvironment runs.
+	opts.RuntimeProbe = stubRuntimeProbeV2()
+	opts.Getenv = stubGetenv(map[string]string{})
+	opts.EvalSymlinks = stubEvalSymlinks(nil)
+
+	// Review plugin group: the installed v2 SDK pin matches the
+	// manifest, so the new pin adds no drift.
+	group := checkReviewPlugins(opts)
+	if group == nil {
+		t.Fatal("checkReviewPlugins() = nil, want group")
+	}
+	if r := resultMap(group)["manifest-install"]; r.Severity != Pass {
+		t.Errorf("manifest-install severity = %v, want Pass over the @opencode/plugin@2.6.6 pin (message=%q)", r.Severity, r.Message)
+	}
+
+	// Core tools wiring: the found opencode check reports the v2 major
+	// through the named fields of the SC-FR-030 output contract.
+	core := checkCoreTools(opts, DetectEnvironment(opts))
+	assertOpenCodeNamedFields(t, &core, "2", "2.6.6")
 }
 
 func TestCheckManifestInstallConsistency_Mismatch(t *testing.T) {
@@ -346,7 +338,7 @@ func TestCheckManifestInstallConsistency_UserRuntimeDependencyIsNotDrift(t *test
 func TestCheckReviewPluginDependencies_Missing(t *testing.T) {
 	dir := t.TempDir()
 	createFile(t, dir, ".opencode/package.json", reviewPluginManifestFixture)
-	// Only one of the two runtime packages is installed.
+	// Only zod is installed: both plugin SDK pins are missing.
 	createFile(t, dir, ".opencode/node_modules/zod/package.json", "{}")
 
 	opts := &Options{TargetDir: dir, ReadFile: os.ReadFile}
@@ -357,7 +349,7 @@ func TestCheckReviewPluginDependencies_Missing(t *testing.T) {
 	if strings.Contains(result.Message, "vitest") {
 		t.Errorf("message %q must not require devDependencies the scaffold never installs", result.Message)
 	}
-	for _, missing := range []string{"@opencode-ai/plugin"} {
+	for _, missing := range []string{"@opencode-ai/plugin", "@opencode/plugin"} {
 		if !strings.Contains(result.Message, missing) {
 			t.Errorf("message %q should report missing %q", result.Message, missing)
 		}
@@ -588,15 +580,35 @@ func TestCheckReviewPlugins_RepairableVsBroken(t *testing.T) {
 	})
 
 	t.Run("broken mismatched install", func(t *testing.T) {
-		dir := t.TempDir()
-		createFile(t, dir, ".opencode/package.json", reviewPluginManifestFixture)
-		writeInstalledPackages(t, dir)
-		createFile(t, dir, ".opencode/node_modules/@opencode-ai/plugin/package.json", `{"version": "9.9.9"}`)
-		opts := &Options{TargetDir: dir, ReadFile: os.ReadFile}
-		group := checkReviewPlugins(opts)
-		byName := resultMap(group)
-		if r := byName["manifest-install"]; r.Severity != Fail {
-			t.Errorf("manifest-install severity = %v, want Fail (broken)", r.Severity)
+		// SC-FR-030: the 9.9.9 broken-lock case covers both plugin SDK
+		// pins — the v1 SDK the check already guarded and the new
+		// @opencode/plugin pin — so a drifted install on either pin
+		// fails the check naming the package and the exact mismatch.
+		for pkg, declared := range map[string]string{
+			"@opencode-ai/plugin": "1.19.0",
+			"@opencode/plugin":    "2.6.6",
+		} {
+			t.Run(pkg, func(t *testing.T) {
+				dir := t.TempDir()
+				createFile(t, dir, ".opencode/package.json", reviewPluginManifestFixture)
+				writeInstalledPackages(t, dir)
+				createFile(t, dir,
+					filepath.Join(".opencode", "node_modules", filepath.FromSlash(pkg), "package.json"),
+					`{"version": "9.9.9"}`)
+				opts := &Options{TargetDir: dir, ReadFile: os.ReadFile}
+				group := checkReviewPlugins(opts)
+				result := resultMap(group)["manifest-install"]
+				if result.Severity != Fail {
+					t.Errorf("manifest-install severity = %v, want Fail (broken)", result.Severity)
+				}
+				if !strings.Contains(result.Message, pkg) {
+					t.Errorf("message %q should name the mismatched package %q", result.Message, pkg)
+				}
+				wantMismatch := fmt.Sprintf("%s: package.json %s != installed 9.9.9", pkg, declared)
+				if !strings.Contains(result.Message, wantMismatch) {
+					t.Errorf("message %q should carry the exact mismatch %q", result.Message, wantMismatch)
+				}
+			})
 		}
 	})
 }

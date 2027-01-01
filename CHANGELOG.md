@@ -6,9 +6,500 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- phase-1-ci-full-review-council-run-under: CI now runs the full
+  review council under OpenCode v2 weekly. The new `council-v2`
+  job in `ci_eval_council.yml` installs the pinned
+  `@opencode/cli@2.6.6` into an isolated prefix behind a
+  `dist.integrity` provenance witness (fails before install if the
+  registry artifact changed under the pin), runs the canned
+  `defective-seeded` scenario with a planted deterministic child
+  interrupt — the variant's `0-base` hook, gated on a job-local
+  env var, remaps `divisor-determinism` to the lightweight
+  profile and the 30 s tier window in the mini repo's
+  base-commit review matrix, so one advisor-planned reviewer is
+  wall-clock-interrupted every run without touching the reviewed
+  diff or the answer key — and fail-closed asserts the finalized
+  verdict, provenance, usage and model reporting plus the two v2
+  execution semantics (CI-FR-010: the synthetic parent-message
+  guard, one answer per child, and the `finish:"error"` path with
+  absent cost/tokens). The v1 weekly legs and the nightly fixture
+  sharing the variant build it unchanged, and `make
+  eval-scenarios` checks the plant offline (inert without the
+  env, anchor-named failure, invisible to the diff). No existing
+  job, threshold or pin changed, and the v2 binary never feeds
+  `council-review-action/`. (Spec:
+  openspec/changes/phase-1-ci-full-review-council-run-under,
+  #1858)
+- opencode-v2-review-dispatch-port: the `review-dispatch`
+  plugin exports a dual v1+v2 entry
+  (`{ ...Plugin.define({ id, setup }), server() }`) so the same
+  source loads under OpenCode v1 and OpenCode v2 (#1853, Phase 1
+  fourth and final port after invoke-agent's proof-of-pattern #1702,
+  uf-finale #1851 and uf-workflow #1852 — all four plugins are now
+  ported). All 26 tools register on both majors from one shared
+  registry built data-driven — one zod 4 schema and one core per
+  tool: the v1 `server()` keeps the `{ tool: { ... } }` registry map
+  returning `{output}`, and the v2 path registers all 26 through one
+  `ctx.tool.transform` call with a JSON Schema input derived via
+  `z.toJSONSchema`, returning `{content}`; the JSON envelope inside
+  is unchanged and every v2 description equals its v1 descriptor's.
+  The gh subprocess surface is consolidated onto the new
+  runtime-agnostic `.opencode/lib/gh-spawn.ts` — the plugin itself
+  now has zero direct `Bun.spawn` sites, and every spawn in the seam
+  is an argument array (`["gh", ...args]`, no shell, no BunShell;
+  Bun 1.4.4 probe-verified on the pinned `@opencode/cli@2.6.6`).
+  The dispatch executor fan-out runs through the shared
+  `agent-executor-v2` + `executor-watchdog.ts` on v2 (non-blocking
+  `session.prompt`, `wait`+`context` reads, abort handling, usage
+  from the assistant message), and model-matrix temperature is
+  carried on v2 through the `context` session hook
+  (`SessionDomain.hook("context")` writing
+  `SessionRequestOptions.temperature`, scoped to the dispatched
+  agent's primary requests, advisory) — the first plugin to carry
+  temperature on v2. Dispatch artifacts record the running OpenCode
+  version in one additive payload field `opencode_version`
+  (schema 1.1.0 → 1.2.0: new `schemas/review-dispatch/v1.2.0.schema.json`
+  + `samples/v1.2.0/` + README version-table row; `v1.1.0`
+  untouched; old artifacts validate without the field and existing
+  consumers — `read_dispatch_artifact`, `consolidate_dispatch`,
+  field-outcomes, the feedback-triage join — parse new artifacts
+  unchanged). The scaffold mirrors (the plugin plus
+  `.opencode/lib/gh-spawn.ts` as a new tool-owned lib asset and the
+  extended `model-matrix.ts`) are overwritten byte-identical in the
+  same commit, so `uf init` emission stays in sync, and the v2
+  plugin load check now classifies `review-dispatch` as dual-entry,
+  asserting its 26-tool registration. v2-path seam tests
+  (`.opencode/test/review-dispatch-v2.test.ts`,
+  `dispatch-agent-run-v2.test.ts`,
+  `review-dispatch-opencode-version.test.ts`) drive the tool groups
+  through a fake v2 Context — registration parity, input-schema
+  parity, `{content}` output shapes, temperature carriage and
+  cross-major artifact round-trips; all v1 tests pass unchanged.
+  Package pins are unchanged — `@opencode/plugin` 2.6.6,
+  `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6 and `effect` 4.1.0 were
+  already exact-pinned by the earlier ports. (Spec:
+  openspec/changes/port-review-dispatch-v1-v2, #1853)
+- scaffold-v2-dual-emission: `uf init` now emits version-gated output,
+  branching on the shared version probe relocated into the new
+  `internal/runtimeversion` leaf package (SC-FR-025, strategic task
+  T012) — the single version decision point, importing neither scaffold
+  nor setup: scaffold re-exports it for existing callers, doctor and
+  setup delegate to it. A v1 runtime receives today's v1-shaped
+  `opencode.json` and package assets unchanged; a v2 runtime receives
+  v2-native shapes: `plugins` object form, `mcp.servers` nesting, a
+  `permissions` array, `agents`/`system` entries,
+  `experimental.todo: true`, and the `external_directory` ask rule
+  that preserves v1's deny-by-default posture under v2's
+  allow-by-default — the entry travels in the emitted `opencode.json`
+  and byte-matches the golden excerpt captured from the verified
+  `@opencode/cli@2.6.6`. When the version cannot be determined — probe
+  error, expiry (5 s default, configurable 1–60 s via
+  `scaffold.probe_timeout_seconds`), or a well-formed major other than
+  1 or 2 — `uf init` fails closed: a prominent error, no silent shape
+  fallback, no partial configuration. Existing v1 individual-file
+  plugin entries migrate to v2 directory form without duplicate
+  registration, idempotent on re-run (SC-FR-031), and scaffold drift
+  tests assert both golden shapes against a mocked probe — including a
+  failing case for a v2 emission omitting the ask rule — with
+  `*-custom.md` packs staying exempt (SC-FR-027). The embedded mirror
+  `internal/scaffold/assets/opencode/package.json` gains the pinned
+  `@opencode/plugin@2.6.6` alongside `@opencode-ai/plugin@1.19.0`,
+  with the `plugin-package-provenance.json` pin set updated
+  (SC-FR-026). `uf doctor`'s `reviewPluginPackages` covers the new pin
+  (the `9.9.9` broken-lock fixture included), and the opencode check
+  reports the installed major and exact version through named fields —
+  `installed_major` and `installed_version` in the JSON payload,
+  "installed — v2 (2.6.6)" in the text output (SC-FR-030, the single
+  owner of that doctor output contract). `uf setup --opencode v2` is
+  the opt-in v2 install path until cutover (SETUP-FR-002): the flag
+  accepts exactly `v1` or `v2`, case-sensitive — anything else aborts
+  before any install or detection step, naming the received value and
+  the accepted set, with no default fallback and no partial state —
+  and installs `@opencode/cli@2.6.6` via npm (never Homebrew), each
+  network step bounded (120 s default, configurable 1–900 s via
+  `setup.npm_timeout_seconds`) and verified fail-closed against the
+  recorded sha512 `dist.integrity`. Version-manager pins are honored
+  absolutely (SETUP-FR-001): an opencode managed by `mise`/`asdf` or
+  explicitly pinned is left alone — never a second unpinned copy
+  through brew or dnf, no override flag, detection failures treated as
+  pinned — and the post-install summary names the installed major and
+  exact version. The devcontainer's `opencode serve --port 4096` flags
+  are verified against both majors' serve help (SC-FR-028), and the
+  provenance probe resolves tool definitions under v2 with
+  directory-form plugin paths (SC-FR-029). Committed config stays
+  v1-shaped until cutover (D1, FR-006); on a v1 runtime there is no
+  observable change. (Spec: openspec/changes/scaffold-v2-dual-emission,
+  Fixes: #801, Docs: #1905, unbound-force/website#877)
+- opencode-v2-uf-workflow-port: the `uf-workflow` plugin exports a dual
+  v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
+  same source loads under OpenCode v1 and OpenCode v2 (#1852, Phase 1
+  third port after invoke-agent's proof-of-pattern #1702 and uf-finale
+  #1851). All 42 tools (checkpoint/progress state, git operations, PR
+  checkout, review-thread handling, feedback triage, and the unleash
+  delegate/branch-gate machinery) register on both majors from one
+  shared registry built data-driven — one zod 4 schema and one core
+  per tool: the v1 `server()` keeps the `{ tool: { ... } }` registry
+  map returning `{output}`, and the v2 path registers all 42 through
+  one `ctx.tool.transform` call with a JSON Schema input derived via
+  `z.toJSONSchema`, returning `{content}`; the JSON envelope inside is
+  unchanged, every v2 description equals its v1 descriptor's, and
+  `setup()` captures `location.directory` once because ToolContext no
+  longer carries it on v2. Checkpoint files under `.uf/progress/` keep
+  their format and path layout, so a workflow started on one major
+  resumes on the other. `/uf.unleash`'s todos dependency is surfaced,
+  not assumed: `setup()` probes the host's registered tool list
+  (fail-open) and, when the todo tool is absent (v2 hides it behind
+  `experimental.todo`), threads a diagnostic naming the missing tool
+  and the config fix into the two todo-tracking tools' envelopes
+  (`uf_delegate_command`, `uf_unleash_detect_resume`). No Bun probe was
+  needed — the plugin has no direct subprocess spawns (0 `Bun.spawn`
+  sites; git and gh run through the injected `GitExec`/`GhRunner`
+  seams). Package pins are unchanged — `@opencode/plugin` 2.6.6,
+  `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6 and `effect` 4.1.0 were
+  already exact-pinned by the earlier ports. The scaffold mirrors (the
+  plugin plus `.opencode/lib/agent-executor.ts` and
+  `agent-executor-v2.ts`) are overwritten byte-identical in the same
+  commit, so `uf init` emission stays in sync, and the v2 plugin load
+  check now classifies `uf-workflow` as dual-entry, asserting its
+  42-tool registration (`review-dispatch` remains v1-only until
+  ported). v2-path seam tests (`.opencode/test/uf-workflow-v2.test.ts`)
+  drive the tools through a fake v2 Context with a shared per-test
+  subprocess router (`.opencode/test/helpers/subprocess-router.ts`)
+  faking git and gh — registration parity, input-schema parity, the
+  documented `{content}` output shape, and ok/error round-trips
+  through both majors; all v1 tests pass unchanged. (Spec:
+  openspec/changes/port-uf-workflow-v1-v2, #1852)
+- uf-finale-gh-argv: `uf-finale`'s four `gh` subprocess call sites
+  (`uf_finale_pr_context`'s pr-view and repo-view, `uf_finale_create_pr`,
+  `uf_finale_ci_poll`'s merge pre-check) now execute through
+  `execFileSync("gh", [argv])` argument arrays instead of `execSync`
+  shell strings, removing the shell layer from every call so no
+  metacharacter in a user- or LLM-controlled title, body-file path,
+  repo slug, or PR number can alter the command (#1896 review
+  feedback, UF-FR-003). The `--body-file` temp path, `--repo` flag,
+  and `String(pr)` each pass as single argv elements, and the title
+  escaping machinery (backtick, `$()`, `${}`, quote doubling) is
+  deleted with the shell it defended. The scaffold mirror
+  (`internal/scaffold/assets/opencode/plugins/uf-finale/index.ts`)
+  is overwritten byte-identical in the same commit. All three suites
+  (`.opencode/test/uf-finale.test.ts`, `uf-finale-v2.test.ts`,
+  `golden-output-shape.test.ts`) now mock ONE `execFileSync`
+  subprocess router (git exact-key, gh ordered-regex over the joined
+  argv), and the create-PR assertion joins `mock.calls[0][1]` argv
+  instead of matching a shell string.
+- opencode-v2-uf-finale-port: the `uf-finale` plugin exports a dual
+  v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so the
+  same source loads under OpenCode v1 and OpenCode v2 (#1851, Phase 1
+  second port after invoke-agent's proof-of-pattern #1702). All nine
+  tools (`uf_finale_startup`, `uf_finale_stage`,
+  `uf_finale_commit_context`, `uf_finale_base_state`,
+  `uf_finale_push_state`, `uf_finale_pr_context`,
+  `uf_finale_create_pr`, `uf_finale_ci_poll` and
+  `uf_finale_return_to_main`) register on both majors from one zod
+  schema and one core per tool: the v1 adapter keeps
+  `tool({args, execute})` returning `{output}`, and the v2 path
+  registers through `ctx.tool.transform` with a JSON Schema input
+  derived via `z.toJSONSchema`, returning `{content}`; the JSON
+  envelope inside is unchanged, and `setup()` captures
+  `location.directory` once because ToolContext no longer carries it
+  on v2. Bun availability is probed, not assumed (spec 039 FR-013
+  re-check): `scripts/opencode-v2-bun-probe.sh` ran against the pinned
+  `@opencode/cli@2.6.6` (2026-12-30) and its in-runtime probe reported
+  `typeof Bun` = "object" (Bun 1.4.4) and `Bun.spawn(["echo","ok"])`
+  -> "ok" with exit 0 — PASS, so the direct call stays (the file's
+  only `Bun.spawn` site; the #798 R6 count of 2 included a doc
+  mention); a `node:child_process` fallback is built only if a
+  re-probe on a future pin fails. Package pins are unchanged —
+  `@opencode/plugin` 2.6.6, `@opencode-ai/plugin` 1.19.0, `zod` 4.6.6
+  and `effect` 4.1.0 were already exact-pinned by the invoke-agent
+  port. The scaffold mirror
+  (`internal/scaffold/assets/opencode/plugins/uf-finale/index.ts`) is
+  overwritten byte-identical in the same commit, so `uf init` emission
+  stays in sync, and the v2 plugin load check now classifies
+  `uf-finale` as dual-entry (`review-dispatch` and `uf-workflow`
+  remain v1-only until ported). v2-path seam tests
+  (`.opencode/test/uf-finale-v2.test.ts`, design D6) drive each tool
+  through a fake v2 Context and verify the three DE-007 seams —
+  registration surface with v1-zod vs v2-JSON-Schema input parity,
+  the documented `{content}` output shape, and ok/error round-trips
+  through both majors — with faked subprocesses and no real binary;
+  all v1 tests pass unchanged. (Spec:
+  openspec/changes/phase-1-port-uf-finale-to-run-on-opencod, #1851)
+- phase-1-ci-v2-leg-plugin-suite-and-load: Local CI now runs an
+  OpenCode v2 leg beside the v1 plugin-suite leg, so a plugin
+  regression on either major fails `CI OK`. The new
+  `plugin-tests-v2` job in `ci_local.yml` installs the exact pinned
+  `@opencode/cli@2.6.6` under a job-scoped prefix with dedicated XDG
+  directories (never on PATH as `opencode`), fails the job when the
+  registry's `dist.integrity` no longer matches the witnessed sha512
+  (spec 039 FR-014), runs the same
+  `make plugin-test` suite as the v1 leg, then loads every
+  `opencode.json`-registered plugin through the v2 binary with no
+  model calls (`.opencode/lib/plugin-load-check.ts`). A ported
+  plugin must register its full declared tool list; plugins still
+  on v1 are named — a `PORTED`/`UNPORTED` table plus `pending:
+  <id> — expected` lines — rather than failing or being skipped
+  silently. Both legs sit in `CI OK`'s `needs:` behind the same
+  job-level `if:` scope gating; no existing job, threshold, or pin
+  changed. (Spec:
+  openspec/changes/phase-1-ci-v2-leg-plugin-suite-and-load, #800)
+- review-action-v2-isolation: council-review-action can now run
+  on OpenCode v2 (issue #1707, FR-022). The `opencode-version`
+  input installs the requested major exactly (2.x →
+  `@opencode/cli@2.6.6`, verified; the default stays
+  `opencode-ai@1.15.13` on v1, whose `--pure` path is unchanged).
+  v2 has no `--pure` and `OPENCODE_CONFIG_CONTENT` cannot
+  subtract a hostile checkout's own config, so the new
+  `scripts/sanitize-layout.sh` builds a sanitized scratch copy of
+  the workspace (no `.opencode/` plugins, no repo config files,
+  no `.git`; only the agent, command, and pack files return) and
+  the fused, checksum-verified artifact
+  `isolation/sanitized-opencode.json` (`plugin: []`, `mcp: {}`,
+  wildcard-deny `permissions` allowing only read/glob/grep)
+  becomes its `opencode.json`. `run-review.sh` detects the major
+  from the binary and fails closed on unknown versions or a
+  missing scratch dir; the v2 run uses `--standalone
+  --print-logs` with XDG homes pointed at a throwaway dir. The
+  `isolation-version` input must match `isolation/manifest.json`
+  (version → sha256), so isolation changes are conscious. Tests
+  36-41 cover the hostile-repo fixture (landed from the #1708
+  spike), neutralization, fail-closed drift, and the v2
+  invocation shape (141 assertions total); `test/canary-v2.sh`
+  verifies both layers live with a real v2 binary and model
+  (manual/opt-in). v2 reviews run single-agent and read-only
+  (accepted costs in council-review-action/docs/security-risks.md
+  A8). (Spec: specs/039-opencode-v2-migration FR-022)
+- finding-action-verdict: every council finding now says whether
+  acting on it is worth the cost: `action` (`act-now`, `defer` or
+  `dont-act`), a one-line `value_reason` and an `effort` (`S`, `M`
+  or `L`), defined in the new `.opencode/uf/packs/action.md`.
+  `submit_review_findings` requires them and enforces severity
+  floors (CRITICAL is `act-now`, HIGH is never `dont-act`); the
+  merge verdict still uses severity alone. Dispatch artifacts are
+  written as review-dispatch 1.1.0, which adds the fields as
+  optional; 1.0.0 stays for historical reads. Merged duplicates
+  keep the most urgent action and largest effort. `/uf.review-pr`
+  renders an `Action` bullet after Change and Check and records the
+  fields in `--result`. `/uf.address-feedback` files MEDIUM and LOW
+  findings marked `act-now` or `defer` and replies to `dont-act`
+  ones with their reason; findings with no verdict keep the old
+  rule. Filed issues end with a hidden `uf-finding` JSON marker
+  built by the tool, and get the label in `feedback.issue_label`
+  (`.uf/config.yaml`) when set. field-outcomes reads 1.1.0 and
+  reports outcomes by action and per-reviewer calibration. (Spec:
+  openspec/changes/finding-action-verdict)
+- field-outcomes-evidence: `field-outcomes collect -evidence`
+  records, beside each council finding's outcome, whether the
+  finding was posted (`inline`, `summary` or `no`, counting only
+  `-council-login` accounts when given), the form of the first
+  reply to its comment (`addressed` with the commit checked
+  against the PR, `filed`, `acknowledged`, `declined`, `other`),
+  and whether the PR's later commits touched its lines. The report
+  adds an evidence section that checks each signal against triage
+  decisions and shows untriaged and unmatched findings as
+  inferred; outcomes and rates are unchanged. Lookups use gh's
+  REST calls, cached on disk, and stop after a rate limit. An
+  addressed reply's commit that a rebase rewrote still counts as
+  in the PR when a PR commit has the same message (`rewritten_as`)
+  (Spec: openspec/changes/field-outcomes-evidence)
+- triage-dispatch-link: feedback-triage schema 1.2.0 adds optional
+  `dispatch_correlation_id` and `head_sha`, so a triage round names
+  the council dispatch it answers. `write_feedback_triage_artifact`
+  writes 1.2.0: it records the frozen head `/uf.address-feedback`
+  now passes, and the caller's dispatch id or else the newest
+  review-council dispatch for the PR at that head. field-outcomes
+  reads 1.2.0 and joins a triage to the dispatch it names, keeping
+  the time rule when it names none or one it did not collect. 1.1.0
+  and 1.0.0 stay for historical reads. (Spec:
+  openspec/changes/triage-dispatch-link)
+- review-pr-quality-gates: `/uf.review-pr` no longer approves over a
+  failing quality gate or without delivering the Gaze report. The
+  review-dispatch plugin keeps every `fetch_gaze_ci_report` result
+  for its PR and head SHA, and `dispatch_review_runs` puts it (or
+  the note saying why it is absent) into `divisor-gaze-testing`'s
+  prompt itself, fetching it when it holds none or only a retryable
+  one, and refusing a caller's report for another head SHA. The
+  model no longer copies it into `gaze_ci_report`. A new
+  `assess_quality_gates` tool, run as Step 5.5 in full and light
+  mode, reads the gate checks on the head (Gaze and vibe-check by
+  default, or `.uf/quality-gates.yaml`) and turns APPROVE into
+  REQUEST CHANGES when one fails, unless Gaze's own threshold
+  lines show a whole-repo limit the base already broke with the
+  head no worse. Missing, running, cancelled and skipped gates are
+  reported as not measured, an unreadable gate set turns an
+  approval into INCONCLUSIVE, and the posted review carries the
+  tool's `### Quality Gates` section. Step 3a no longer calls a
+  failing quality gate pre-existing. (#1793)
+- field-outcomes-backfill: `field-outcomes backfill` picks out the
+  council dispatch and feedback-triage artifacts that a
+  dispatcher's own dispatched runs left in its checkouts, by
+  matching each artifact's checkout, PR number and time to a run
+  from the dispatch log (`auto <task> <owner/repo#N> → <ws>`) or
+  the run records. Artifacts from interactive work stay out, and
+  the summary counts every skip by reason. With `-out` it stages
+  the kept artifacts and a `.uf/provenance.json` per checkout for
+  a telemetry store; without it, it is a dry run. (Spec:
+  openspec/changes/field-outcomes-backfill)
+- init-retry-model-run: `uf init` now retries the customization
+  model run when its checks fail, up to three attempts in all:
+  it repairs in place when the model made edits, and restarts
+  from fresh stock when it made none. When the model stops
+  before editing anything, the error now names that ("model
+  made no edits (likely stopped early)", with the finish reason
+  when detectable) instead of only listing missing customizations.
+  The model-run timeout rises from 30 to 40 minutes so the
+  retries fit. (Spec: openspec/changes/init-retry-model-run)
+  (#1750)
+- review-council-gaze-root: `/uf.review-council` Phase 1b no longer
+  unconditionally skips the local Gaze report when the PR head sits
+  in a `review_head_root` worktree (the normal dispatched-PR path).
+  The command probes the installed `gaze-reporter` for
+  `--analysis-root` support and, when supported, invokes it with
+  `"--analysis-root <root> full"` so the report covers the prepared
+  PR head tree (config and baseline stay in the invocation
+  directory); reporters without the flag keep the tool-rendered
+  skip note verbatim, so older scaffolds never score the wrong
+  tree. Checkout and local reviews are unchanged. Scaffold command
+  mirror and contract tests updated. Refs #1722. (Spec:
+  openspec/changes/review-council-gaze-root)
+- council-field-outcomes: `field-outcomes collect` now reports
+  review comments known only from feedback triage. A triage with no
+  council dispatch at or before it for its PR (another reviewer,
+  such as a review bot or a person, or a council run whose dispatch
+  was not collected) was counted as skipped; each of its items is
+  now a `source: "triage"` row attributed to the reviewer the item
+  names and labelled with the same outcome rules, one row per
+  review thread with the later round winning. The report, now
+  "Review finding outcomes", counts these apart from council
+  findings and lists their reviewers marked `(triage only)`.
+  (Spec: openspec/changes/council-field-outcomes, design D9)
+- council-field-outcomes: `field-outcomes collect` no
+  longer stops when a GitHub issue lookup fails. The findings
+  behind that issue get the new outcome `lookup-failed` with the
+  error in `lookup_error`; the report counts them outside the
+  rates and lists the reasons; after a rate limit no further
+  lookups are made that run. The lookup error now carries gh's
+  stderr and the GraphQL `errors[].message` instead of only
+  `exit status 1`. `collect` still writes its dataset and report,
+  and exits 1 only when every lookup failed. `merge` prefers a
+  looked-up row over a `lookup-failed` copy. (Spec:
+  openspec/changes/council-field-outcomes, design D8)
+- ship-customized-spec-files: `uf` now ships the customized Speckit
+  and OpenSpec files for one supported version pair (Speckit 1.5.1,
+  OpenSpec 1.14.1). With both installed, `uf init` copies them in
+  seconds, without OpenCode or a model, and every repo gets identical
+  files. Other versions still use the model run, and `uf init` prints
+  the installed and supported versions first. `uf init --strict` exits
+  1 before changing any file when the versions differ or a tool is
+  missing. `uf setup` installs the supported versions instead of the
+  latest and reports others without replacing them. `uf doctor` warns
+  about unsupported versions and outdated files. Repos whose files came
+  from a model run get one more refresh. Upgrade `uf` before moving
+  machine pins for the two tools. `make ship-spec-files` regenerates
+  the files and `make check-shipped` compares them with the stock ones
+  in CI. (Spec: openspec/changes/ship-customized-spec-files)
+- field-outcomes-provenance: `field-outcomes collect` reads a
+  checkout's repo from `.uf/provenance.json` (`owner_repo`, else
+  `remote_url`) when the checkout has no `.git` of its own or its
+  remotes name no GitHub repo, so it runs over a central telemetry
+  store's copies of fleet artifacts. A copy inside another
+  repository no longer takes that repository's remote.
+- init-customization-lock: `uf init` now updates the Speckit and
+  OpenSpec files and keeps our customizations. When the tools or the
+  `/uf.init` instructions changed, it generates fresh files in a
+  temporary directory, runs `/uf.init` there through OpenCode, checks
+  the result and records it in `.uf/init.lock.json`; otherwise no
+  model runs. `uf doctor` reports drift from the lock and misplaced
+  rules, and `uf init --accept <path>` keeps an edited file.
+  **Breaking**: `uf init` exits 1 when a needed refresh cannot be
+  completed, for example without OpenCode, and `--force` no longer
+  writes stock Speckit and OpenSpec files. Opt out with
+  `setup.tools.opencode.method: skip`. (Spec:
+  openspec/changes/init-customization-lock) (#1730)
+- review-pr-ci-gaze-report: `/uf.review-pr` now fetches the Gaze
+  report CI already produced for the PR head SHA under review and
+  gives it to `divisor-gaze-testing` inside untrusted-evidence
+  delimiters with provenance — the new `fetch_gaze_ci_report`
+  plugin tool reads the Gaze AI Report check-run log read-only
+  (SHA-bound selection, bounded report with truncation marker,
+  report still used when the job fails a CRAPload threshold) —
+  or inserts the tool-rendered "Gaze data is unavailable:
+  <reason>" note and carries on. Non-blocking; the log is
+  untrusted data. Scaffold command mirror and contract tests
+  updated. Refs #1722. (Spec:
+  openspec/changes/review-pr-ci-gaze-report)
+- council-field-outcomes: `cmd/field-outcomes` (`make eval-field`)
+  labels the real-world outcome of each review council finding
+  from the fleet's dispatch and feedback-triage artifacts: fixed in
+  the PR, fixed later through a filed issue, declined, open,
+  acknowledged, untriaged or unmatched, attributed to reviewer and
+  model, with a report of outcome rates. Read-only; datasets go to
+  the gitignored `.uf/field/`. Dispatch artifacts whose only schema
+  errors are in run model fields are kept and counted (#1713).
+  `make eval-field-test` runs its tests offline. (Spec:
+  openspec/changes/council-field-outcomes)
+- opencode-v2-invoke-agent-poc: the `invoke-agent` plugin exports a
+  dual v1+v2 entry (`{ ...Plugin.define({ id, setup }), server() }`) so
+  the same source loads under OpenCode v1 and OpenCode v2 (#714,
+  Phase 1 proof-of-pattern). The v2 path registers `invoke_agent`
+  through `ctx.tool.transform` with a JSON Schema input derived from
+  the shared zod schema, executes against the v2 session domain
+  (`session.create` with parent/agent/model/location, blocking-free
+  `session.prompt` + `session.wait`, final assistant message read via
+  `session.context`, usage/cost from the assistant message,
+  `session.interrupt({resume: false})` on abort), and enforces the
+  same provenance, model-mismatch, empty-response, idle-watchdog and
+  compaction-storm contracts as v1 via the new
+  `.opencode/lib/agent-executor-v2.ts` (probe/ancestry adapted through
+  a structural v1-envelope client so `delegation-budget.ts` runs
+  unchanged). The v1 and v2 executors share one child-session watchdog
+  (`.opencode/lib/executor-watchdog.ts`): budget resolution, the wall
+  clock, the idle watchdog, the compaction-storm detector, best-effort
+  interrupt, and probe teardown have a single implementation. Behavior
+  delta versus v1: a parent abort landing after an idle/storm/wall-clock
+  abort no longer overwrites the recorded cause (first cause wins). `promptFile` reads are confined to the project root in
+  both paths (absolute paths, `../` escapes, and escaping symlinks are
+  rejected). `.opencode/package.json` adds `@opencode/plugin` pinned
+  at `2.6.6` (verified against the registry: MIT, maintainer thdxr,
+  `dist.integrity` and git head recorded in the provenance file;
+  rollback is reverting this entry and the scaffold mirror to
+  v1-only) and bumps the `effect` override to `4.1.0` as required
+  exactly by `@opencode/plugin` 2.6.6 — a dependency-requirement
+  migration, not a Gatekeeping security exception; rollback is
+  reverting both together. Scaffold mirror, activation
+  staging, doctor dependency checks and package-provenance fixtures
+  updated in lockstep; `.opencode/` vitest suite covers the v2 path
+  (`invoke-agent-v2.test.ts`, plus prompt-file confinement cases in
+  `invoke-agent-boundaries.test.ts`). Child message errors follow the
+  pinned v2 SDK shape (`{ type, message, status?, response?,
+  retryAfterMs? }`): an interrupted child (`error.type: "aborted"`,
+  spike R7) reports its type with `retryable: false`, and a linked
+  abort that fires before classification reclassifies the result by
+  the watchdog's cause (timeout, idle, storm or cancelled) instead of
+  surfacing as `child_message_error` — the v1-shaped `name` /
+  `data.isRetryable` fields the first cut read are never sent by v2.
+  Real-binary v2 verification (pinned `@opencode/cli@2.6.6`,
+  throwaway worktree in a `node:22-slim` container,
+  EnMaaS-driven sessions): the plugin loads with no load errors
+  while the three unported plugins fail v2's schema check as
+  expected; the model reaches `invoke_agent` through v2's
+  `execute` tool (Code Mode mediation, matching spike R7); a
+  child run returns text, model, cost and tokens with a parented
+  child session; a 2 s wall-clock timeout interrupts the child
+  and reports `code: "timeout"` (`kind: "wall_clock"`, elapsed
+  2003 ms) while the child ends `finish: "error"`,
+  `error.type: "aborted"` — the watchdog cause wins over the
+  raw child error; a parent SIGINT mid-child interrupts the
+  child (finish error, no cost or tokens, no orphaned session)
+  and the aborted tool part persists v2's canonical `aborted`
+  error — v2 discards the executor's return value on parent
+  abort, so the durable contract is the interrupt; `git status
+  --ignored` before and after is byte-identical. All v1 tests
+  pass unchanged. Instruction-text delta (instruction-lint):
+  AGENTS.md lines 585 -> 587 (+2), tokens 7748 -> 7802 (+54).
+  (Spec: specs/039-opencode-v2-migration/spec.md)
 - storm-replay-test: `.opencode/test/delegation-budget-storm-replay.test.ts`
-  replays three recorded delegated-child timelines (trimmed JSON
-  under `.opencode/test/fixtures/storm-replay/`) through the real
+  replays three recorded delegated-child timelines (trimmed JSON  under `.opencode/test/fixtures/storm-replay/`) through the real
   compaction-storm detector at every 30 s sampling phase and pins
   how many phases reach the storm threshold: a 4-compaction storm
   21/30 at threshold 3, a 2-compaction child 0/30, and an
@@ -1327,6 +1818,104 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: openspec/changes/remove-mutimind-mxf-orchestration/, Fixes: #565, Fixes: #566)
 
 ### Changed
+- sandbox-opencode-major-matching: `uf sandbox` now matches its
+  container image to the host's opencode major. With no `--image`
+  flag, `UF_SANDBOX_IMAGE` or `sandbox.image`, it runs
+  `opencode --version`, maps major 1 to
+  `quay.io/unbound-force/opencode-dev:v1` and major 2 to `:v2`
+  (`:latest` when opencode is missing), pulls the tag, and
+  creates the container from the pulled digest
+  (`<repository>@sha256:<digest>`) — never from the movable tag —
+  printing both to stderr. Explicit image values are validated
+  (empty, over-length, whitespace, control characters or
+  off-charset values fail naming the source) and used exactly as
+  given. Before the client attaches, the host and container
+  majors are compared (container major from the image labels —
+  `io.unbound-force.opencode-major` authoritative,
+  `org.opencontainers.image.version` the fallback — or the health
+  endpoint); a mismatch, or a major that cannot be read, fails
+  closed with an error naming both versions and the matching
+  tag. The attach call follows the major: v1
+  `opencode attach <url>`, v2 `opencode --server <url>`. Attaching
+  to a v2 sandbox currently requires exporting `OPENCODE_PASSWORD`
+  first: the v2 server generates a password that `uf sandbox` does
+  not yet pass through. Password plumbing is tracked in #1908. A
+  busy host port 4096 picks the next free port in 4096–4110 and
+  reports it on stderr. `uf doctor` gains a `Sandbox` group
+  whose `sandbox version` check reports the host major and
+  mapped tag; it warns — never fails — when opencode is missing,
+  unparseable or unmapped, and never changes the exit code by
+  itself. (Issue #1180, docs #1909; Spec:
+  openspec/changes/sandbox-opencode-major-matching)
+- council-before-merge: the Review council rule in `AGENTS.md` now
+  asks for a council approval before a PR merges, not before it
+  opens. Code changes after an approval need a new one, and an
+  approval from `/uf.review-pr`, including its light check, counts.
+  The exemptions are unchanged. (Issue #1849)
+- gaze-pr-gate: the `CRAP Gate` on code PRs now judges what the PR
+  changed instead of whole-repo totals. It calls Gaze v2.11.0's
+  `reusable_gaze_gate.yml`, which scores the PR and its base commit
+  (a new `Base Coverage` job runs the same test command at the base
+  in parallel with `Build and Test`) and fails on a function the PR
+  added over CRAP or GazeCRAP 15 (`.gaze.yaml`) or made worse past
+  it; contract coverage must stay at 55%. `CI OK` fails when the
+  gate or its base coverage is anything but successful on a code PR,
+  or anything but skipped on a push or chore PR. `make crap-gate`
+  runs the same comparison against its merge base with
+  `CRAP_GATE_BASE` (default `origin/main`). The push-time Gaze AI
+  Report moves to v2.11.0 and keeps its whole-repo limits. (#1834)
+- crap-gate-on-prs: the CRAPload (30), GazeCRAPload (12) and
+  contract coverage (55%) limits now block code PRs instead of
+  only failing after merge. A new `CRAP Gate` job in
+  `ci_local.yml`, which `CI OK` needs, runs `make crap-gate`
+  (`gaze report --format=json` over the coverage `Build and Test`
+  made, no AI and no secrets); chore PRs skip it. The push-time
+  Gaze AI Report stays for reading. Main was under the contract
+  coverage limit (53.5%), so tests that asserted nothing or only
+  one field now check the whole result, which brings it to 55.4%.
+  (#1794)
+- eval-council-timeout: council eval runs that loop through three or
+  four review rounds no longer hit the 90-minute limit. Each
+  `.eval/council/*/task.yaml` now sets `timeout_seconds: 9000`
+  (150 minutes), and the `ci_eval_council.yml` run job's
+  `timeout-minutes` rises from 120 to 180. Worst-case full-run wall
+  time grows to about 7.5 hours, within SC-006's 12 hours. (Spec:
+  openspec/changes/archive/2026-12-23-eval-council-timeout)
+- uf-init-update-divisor-personas: shipped Divisor personas
+  (`.opencode/agents/divisor-*.md`) are tool-owned: `uf init`
+  rewrites an outdated persona and reports it under "updated"
+  instead of hiding the staleness behind "skipped"; a current
+  persona stays "skipped" and a repo's own agent files are
+  never touched. The stale-model-pin advisory (`uf init` and
+  `uf doctor`) no longer warns for shipped personas -- they
+  refresh automatically -- and keeps covering user-owned
+  agents. (Spec:
+  openspec/changes/uf-init-update-divisor-personas/,
+  Fixes: #1617)
+- review-matrix-source-of-truth: the review matrix
+  (`.uf/review-matrix.yaml`) is now the source of truth for
+  which Divisor reviewers run per mode: a reviewer is
+  scheduled only when the matrix lists it for that mode
+  (`advisor[mode]` or `runs[mode]`), checked before
+  `relevance()` so the gate applies in `--full` mode and to
+  the baseline reviewers. Removing a reviewer from the
+  matrix stops it in that mode while its persona file and
+  manifest entry stay installed; `uf init` keeps installing
+  every shipped persona regardless of the matrix. Extra
+  `divisor-*` agents the matrix does not list are skipped
+  as `not-in-matrix` without failing the plan. The tier-cap
+  floor now counts matrix-scheduled baseline reviewers
+  (`baseline_scheduled_count`) instead of `always-required`
+  reason codes (modified `tier-agent-cap` FR-001). The
+  stale-entry advisory no longer suggests removing manifest
+  entries and stays silent for matrix-disabled reviewers.
+  The scaffolded template documents that membership decides
+  which reviewers run and that an `always` entry is inert
+  for a mode the agent is not listed in, and the
+  dispatch-advisor skill's contract statements match the
+  gate. (Spec:
+  openspec/changes/review-matrix-source-of-truth/,
+  Fixes: #1616)
 - ci-pr-scope-via-ship: the `changes` jobs in `ci_local.yml` and
   `ci_checks.yml` now call jflowers/ship's reusable
   `pr-scope.yml` (pinned by SHA) instead of
@@ -1820,8 +2409,219 @@ Each entry follows the format: `- <change-name>: <summary>`.
   per Constitution III. Three-tier exit codes (0/1/2).
   Follows the `internal/doctor/` package pattern.
   (Spec: openspec/changes/uf-gate/, Closes: #514)
+- merge-shipped-reviewers-into-matrix: plain `uf init` now merges
+  missing shipped reviewers into `.uf/review-matrix.yaml` instead of
+  leaving the user-owned file untouched. On the first init after
+  this ships, a missing shipped reviewer is treated as a candidate
+  to add rather than a deliberate removal, so removing a reviewer
+  from `advisor` no longer keeps it out — the next init re-adds it.
+  A reviewer intentionally excluded must be listed under the new
+  `disabled` key instead: flat (`disabled: [divisor-curator]`) for
+  all modes, or per-mode (`disabled: { code: [divisor-curator] }`).
+  A disabled reviewer never dispatches — normal or `--full`, even
+  over an explicit `runs` entry — and the plan reports the skip as
+  `reason: disabled`. The superseding-pair exception applies:
+  `divisor-testing` is not re-added to modes whose advisor lists
+  `divisor-gaze-testing`. `uf doctor` flags shipped reviewers that
+  are neither listed in a mode's advisor nor disabled for it, and
+  warns when a security-class reviewer is disabled. The scaffolded
+  template ships a commented `disabled` block showing both shapes.
+  (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- gaze-2.11.1: CI's CRAP gate and AI report move from Gaze v2.11.0 to
+  v2.11.1 (`5583b130`). v2.11.0 compared functions that share a name in
+  one file against the wrong baseline, so the gate could fail a PR for
+  code it did not change. Thresholds are unchanged. The two workflow
+  pins, `gaze-version` and the test that checks them move together,
+  which is why the separate Dependabot bumps (#1846, #1847) failed. To
+  roll back, restore the v2.11.0 pin
+  (`9b13f896c81e2a1d0395a2b674d3edc3602c27ea`).
+- npmcli-security-overrides: the `@opencode/plugin` 2.6.6 migration
+  surfaced the npmcli transitives under `@opencode/util` in the
+  plugin transitive OSV scan — 30 advisories across `glob` 13.0.5,
+  `minimatch` 10.2.5 and `tar` 7.5.24, which the declaring packages
+  pin exactly or cap below the fixed versions. The plugin suite
+  manifest (and its scaffold mirror) now override them to `glob`
+  14.0.9, `minimatch` 11.0.31 and `tar` 8.2.3 — the latest patch of
+  each fixing major — with provenance (upstream git head and npm
+  integrity) recorded in
+  `internal/scaffold/testdata/plugin-package-provenance.json`. The
+  throwaway-lock scan is the verification: red with the upstream
+  pins, green with the overrides. (Part of #1866; epic #1854)
+- review-pr-runner-shutdown: `/uf.review-pr` no longer requests
+  changes over a quality gate whose Actions runner was shut down.
+  GitHub records such a check as failed, so an approval turned into
+  REQUEST CHANGES with nothing in the PR to fix.
+  `assess_quality_gates` now reports it as not measured when the
+  log's last errors are the runner's shutdown and the log has no
+  failing Gaze line. Any other failure without readable numbers
+  still blocks. (#1793)
+- init-keep-speckit-files: `uf init` no longer fails in a fresh
+  clone of a repo that ignores `.specify/scripts` but commits its
+  customized Speckit commands. The missing scripts made it run a
+  first-time `specify init`, which put stock files over them, and
+  the refresh then stopped with "it would overwrite edits". It now
+  runs `specify init --here --integration none` there, which
+  leaves those files alone. A locked script whose lint fixes
+  restore the locked bytes now counts as a missing fix rather
+  than a user edit, so the refresh restores what the keep mode
+  rewrote instead of stopping. (Closes: #1783, Docs: #1787)
+- review-dispatch-dedup-inherited-runs: `plan_review_dispatch` now
+  drops an agent's second run when both runs inherit the parent
+  session's model with the same variant. On a matrix whose profiles
+  have no model (the scaffold's default, without an override), a
+  heavy-tier change used to run `divisor-adversary` (heavy plus the
+  adjacent standard run) and `divisor-architect` (standard twice)
+  twice each, on the same model. The omission is reported as
+  `duplicate-model-variant` with `model: null`. An inherited run is
+  never treated as a duplicate of a run with a configured model, and
+  model-less explicit runs still fail closed one by one.
+- init-keep-openspec-files: `uf init` no longer fails in a fresh
+  clone of a repo that ignores `openspec/` but commits its
+  customized OpenSpec commands and skills. The missing
+  `openspec/config.yaml` made it run a first-time `openspec
+  init`, which put stock files over them, and the refresh then
+  stopped with "it would overwrite edits". It now runs `openspec
+  init --tools none` there, which leaves those files alone.
+- sibling-evidence-overlay-ssh: `clone-on-review` siblings now work
+  in stealth-overlay checkouts, where `.uf` is a symlink, and when git
+  rewrites GitHub HTTPS URLs to SSH through `url.<base>.insteadOf`.
+  Both setups rejected every clone, so reviews ran without sibling
+  evidence. Links that leave the project and its own overlay, and
+  origins on another host or repository, are still rejected. (Spec:
+  openspec/changes/sibling-evidence-overlay-ssh)
+- stealth-subtool-gitignore: `uf init --stealth` now leaves an
+  existing untracked `.gitignore` as it was. `dewey init` appends
+  its `.uf/dewey/` paths to the `.gitignore` where it runs; stealth
+  already restored a tracked one, but kept the edit in a file the
+  user had not committed yet. Dewey still initializes, and its
+  paths stay hidden through `.git/info/exclude`. Of the sub-tools,
+  only dewey writes outside the excluded scaffold paths.
+  (Spec: openspec/changes/stealth-subtool-gitignore/) (#1754)
+- script-lint-test-advisories: `fixStockScripts` tests now cover its
+  error returns (bad glob, unreadable and unwritable scripts) and the
+  skip of symlinks and directories, and `TestIsSpeckitScript` is
+  `TestIsSpeckitScript_ClassifiesPaths`. Test-only. (#1749 advisories)
+- init-speckit-shellcheck: `uf init` now writes the Speckit bash
+  scripts (`.specify/scripts/bash/*.sh`) shellcheck-clean, so repos
+  whose CI lints shell (MegaLinter) pass after a scaffold. After
+  `specify init` it splits `local x=$(...)` declarations (SC2155) and
+  adds `# shellcheck source=/dev/null` before each `source` of
+  `common.sh` (SC1091; following it would flag the variables the
+  scripts set by `eval`, SC2153). Repos whose locked scripts lack the
+  fixes refresh on the next `uf init`; edited or accepted scripts are
+  left alone.
+- subtool-init-target-dir: `uf init` runs its sub-tool commands
+  (`dewey init` and `index`, `specify`, `openspec`, `replicator` and
+  `gaze init`) and the git remote lookup for Dewey sources in the
+  target directory instead of the process working directory, so
+  they write where `uf init` checks for them. The CLI is unchanged,
+  since it targets the working directory; the init tests no longer
+  need to chdir to keep sub-tool output out of `cmd/unbound-force`.
+- init-refresh-test-isolation: `TestRunInit_RefreshErrorFailsInit`
+  in `cmd/unbound-force/init_refresh_test.go` now chdirs into its temp
+  dir like the other init tests, so the sub-tool inits it triggers no
+  longer leave gitignored `.opencode/`, `.specify/`, `.uf/` and
+  `openspec/` in `cmd/unbound-force`. Test-only.
+- init-test-isolation: `TestRunInit_FreshDir` and
+  `TestRunInit_ForceFlag` in `cmd/unbound-force/main_test.go` no
+  longer leave gitignored `.opencode/`, `.specify/`, `.uf/` and
+  `openspec/` in the package directory. They already scaffolded into
+  `t.TempDir()`, but sub-tool inits (`specify`, `openspec`, ...) run
+  in the working directory, so the tests now `t.Chdir` into the temp
+  dir too. Test-only; production `uf init` always targets the working
+  directory.
+- sandbox-cmd-test-isolation: the remaining `uf sandbox` smoke and
+  RunE tests in `cmd/unbound-force/sandbox_test.go` (init, create,
+  start, stop, extract, status) now run from a temp dir with an
+  empty `PATH`, like the attach tests. With podman installed and a
+  `uf-sandbox` running they could stop it, start a container, or
+  apply its patches to the repo with `extract --yes`, and init's
+  RunE test left `.devcontainer/` in `cmd/unbound-force`. Test-only.
+- sandbox-attach-test-isolation: the `uf sandbox attach` tests in
+  `cmd/unbound-force/sandbox_test.go` no longer run the real
+  `opencode attach` from the repo when a `uf-sandbox` container is
+  running and opencode is installed, which reinstalled `.opencode`
+  plugins and left a `package-lock.json` that failed local
+  `make check`. `runSandboxAttach` takes injectable project dir,
+  lookup and exec hooks; the tests use fakes, and the RunE test runs
+  from a temp dir with an empty `PATH`. Test-only; CI was unaffected.
+- review-matrix-model-at-suffix: the review-matrix schemas (v2 and
+  v3) now accept `@` in model ids, as the review-dispatch plugin and
+  the model matrix already did. Since 0.27.0 `uf init` validates
+  `.uf/review-matrix.yaml` before it merges reviewers, so a matrix
+  with a Vertex model such as
+  `google-vertex-anthropic/claude-opus-4-6@default` made it fail.
+  A test now keeps the review-matrix and model-matrix patterns the
+  same.
+- review-dispatch-schema-parity: `schemas/review-dispatch/v1.0.0.schema.json`
+  now accepts every run and plan model shape the review-dispatch
+  plugin writes and validates: `@` in model segments after the
+  provider and in `model_id` (such as
+  `google-vertex-anthropic/claude-opus-4-6@default`), and advisor
+  runs on the host model (null `requested_model`, `provider`,
+  `model_id` and `variant` with `resolved_parent_model` set).
+  Corrected in place as 1.0.0, with its `.uf/schemas` and scaffold
+  copies; a Go drift test pins the schema to the plugin's regexes
+  and `validateRunModel` branches (#1713).
+- key-helper-tool-probe: `.eval/lib/key-from-opencode-config.sh`
+  now also runs `bun --version` and `jq --version` before it reads
+  `OPENCODE_CONFIG_CONTENT`, so a tool that is on PATH but can't run
+  (a corrupt or wrong-architecture binary) is named, not blamed on
+  the config. A tool that isn't found is reported as "not on PATH"
+  rather than "not installed", since PATH is what was checked
+  (zero-dot-force/bump-bot#199, #203).
+- key-helper-preflight: `.eval/lib/key-from-opencode-config.sh`
+  now checks that bun and jq are installed before it reads
+  `OPENCODE_CONFIG_CONTENT`, and names the missing tool. Before, a
+  missing tool was reported as a bad config, because the parse
+  steps hide stderr to keep the key out of the logs. A config that
+  parses but has the wrong shape now says so. The header names the
+  repo and change that hold D3 and EV-FR-007, and says this file is
+  the canonical copy that zero-dot-force/bump-bot mirrors
+  (zero-dot-force/bump-bot#43, #44).
+- discharged-advisory-resume: a resumed `/uf.unleash` no longer
+  sends a run back to spec review, or re-asks the human, about an
+  APPROVE WITH ADVISORIES result the human already accepted.
+  `uf_unleash_detect_resume` and `relay_spec_review_gate` treat the
+  escalation as discharged when the state's `human_decision_ref`
+  names a recorded decision made at or after the latest iteration,
+  whose question cites no other iteration's correlation id; it then
+  counts as a plain APPROVE. No covering decision, REQUEST CHANGES
+  and plain APPROVE behave as before (#1578).
+- storm-progress-between-samples: the compaction-storm detector no
+  longer aborts delegated children that work between compactions
+  (#1576). Each probe reads every message since its previous
+  sample (windows of 1, 4, 16, 64, widened only when the latest
+  message changed), counts each compaction once however many
+  marker messages it spans (the continuation prompt closes it),
+  and counts any completed non-read tool part in those messages
+  as progress. A child that compacts with only reads or failed
+  calls in between still climbs one per compaction, and
+  `storm_threshold` keeps its meaning. The storm replay test now
+  pins 0/30 aborting phases at threshold 3 for all three recorded
+  children, plus two synthetic storms that abort in 30/30.
+- fix-finale-timeout: `/uf.run-pipeline-plan` now gives the
+  `/uf.finale` delegation a 25-minute wall clock
+  (`timeout: 1500000`, was 10 minutes), enough for finale's
+  15-minute `uf_finale_ci_poll` watch plus the steps around it.
+  Unattended finales no longer time out inside the CI watch
+  after the PR exists, leaving the orchestrator to poll CI
+  itself on the feature branch. `/uf.finale` step 7 now handles
+  `CI_POLL_TIMEOUT` by reporting the pending checks and
+  returning to `main` (step 9 gains a pending-checks summary),
+  and stops on the other CI poll failure codes as unknown
+  state. The template's attended-run statements now say so,
+  and its outcome covers unattended runs, where question gates
+  are answered automatically. `CI_POLL_DEFAULT_TIMEOUT_MINUTES`
+  names the poll default; the uf-finale and delegation-budget
+  suites pin it and `IDLE_DEFERRAL_CAP_MS`, and
+  `finale-delegation-budget.test.ts` checks the template's wall
+  clock and idle window against them. Instruction size:
+  `uf.finale.md` +15 lines (~+150 tokens),
+  `uf.run-pipeline-plan.md` +8 lines (~+105 tokens).
+  (Fixes #1577)
 - review-dispatch run file per plan entry: a plan that includes
   one agent twice (risk augmentation adds `divisor-architect` at
   sequence 2 beside its sequence-1 advisor run) no longer fails

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -533,6 +534,258 @@ func TestReviewDispatchSchema_LessonProposals(t *testing.T) {
 			test.mutate(proposal)
 			if err := schemas.ValidateBytes(schemaData, withProposals(proposal)); err == nil {
 				t.Fatal("expected schema rejection")
+			}
+		})
+	}
+}
+
+// reviewDispatchPluginSource is the review-dispatch plugin whose runtime
+// validation (ModelSchema, DispatchRunSchema, validateRunModel) the
+// published schema must mirror (#1713).
+func reviewDispatchPluginSource(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(repoSchemasDir(), "..", ".opencode", "plugins", "review-dispatch", "index.ts")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read review-dispatch plugin: %v", err)
+	}
+	return string(data)
+}
+
+// pluginRegex returns the first JS regex literal matched by pattern in
+// source after anchor, with the literal's escaped slashes unescaped so it
+// compares with a JSON Schema pattern.
+func pluginRegex(t *testing.T, source, anchor string, pattern *regexp.Regexp) string {
+	t.Helper()
+	start := strings.Index(source, anchor)
+	if start < 0 {
+		t.Fatalf("plugin source has no %q; update this drift test to follow the refactor", anchor)
+	}
+	match := pattern.FindStringSubmatch(source[start:])
+	if match == nil {
+		t.Fatalf("no regex matching %s after %q in the plugin source; update this drift test to follow the refactor", pattern, anchor)
+	}
+	return strings.ReplaceAll(match[1], `\/`, "/")
+}
+
+// TestReviewDispatchSchema_ModelPatternsMatchPlugin pins the schema's model
+// name grammar to the plugin's runtime regexes, so '@' model segments
+// (issue #1713) cannot drift again.
+func TestReviewDispatchSchema_ModelPatternsMatchPlugin(t *testing.T) {
+	source := reviewDispatchPluginSource(t)
+	schemaData, _ := readDispatchSchemaAndSample(t)
+
+	var schema struct {
+		Defs struct {
+			Model struct {
+				Pattern string `json:"pattern"`
+			} `json:"model"`
+			Run struct {
+				Properties map[string]struct {
+					Pattern string `json:"pattern"`
+				} `json:"properties"`
+			} `json:"run"`
+		} `json:"$defs"`
+	}
+	if err := json.Unmarshal(schemaData, &schema); err != nil {
+		t.Fatalf("decode review-dispatch schema: %v", err)
+	}
+
+	tests := []struct {
+		name    string
+		schema  string
+		anchor  string
+		pattern *regexp.Regexp
+	}{
+		{
+			name:    "$defs/model vs ModelSchema",
+			schema:  schema.Defs.Model.Pattern,
+			anchor:  "const ModelSchema = z",
+			pattern: regexp.MustCompile(`\.regex\(\s*/(\^.*?\$)/`),
+		},
+		{
+			name:    "runs[].model_id vs DispatchRunSchema.model_id",
+			schema:  schema.Defs.Run.Properties["model_id"].Pattern,
+			anchor:  "const DispatchRunSchema = z",
+			pattern: regexp.MustCompile(`model_id: z\.string\(\)[^\n]*?\.regex\(/(\^.*?\$)/\)`),
+		},
+		{
+			name:    "runs[].provider vs DispatchRunSchema.provider",
+			schema:  schema.Defs.Run.Properties["provider"].Pattern,
+			anchor:  "const DispatchRunSchema = z",
+			pattern: regexp.MustCompile(`provider: z\.string\(\)[^\n]*?\.regex\(/(\^.*?\$)/\)`),
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			plugin := pluginRegex(t, source, test.anchor, test.pattern)
+			if test.schema != plugin {
+				t.Errorf("schema pattern %q drifted from plugin regex %q", test.schema, plugin)
+			}
+		})
+	}
+}
+
+// TestReviewDispatchSchema_RunProvenanceMatchesPlugin checks the schema
+// accepts and rejects run model provenance along the same branches as the
+// plugin's validateRunModel: host, host-resolved advisor (#693, #1713),
+// and requested-model runs.
+func TestReviewDispatchSchema_RunProvenanceMatchesPlugin(t *testing.T) {
+	schemaData, sample := readDispatchSchemaAndSample(t)
+
+	hostModel := "anthropic/claude-sonnet-4-6"
+	atModel := "google-vertex-anthropic/claude-opus-4-6@default"
+	nullRequest := func(run, plan map[string]any) {
+		run["requested_model"] = nil
+		run["provider"] = nil
+		run["model_id"] = nil
+		run["variant"] = nil
+		run["resolved_parent_model"] = hostModel
+		run["resolved_parent_variant"] = "high"
+		run["reported_model"] = hostModel
+		plan["model"] = nil
+		plan["variant"] = nil
+	}
+
+	tests := []struct {
+		name   string
+		valid  bool
+		mutate func(run, plan map[string]any)
+	}{
+		{
+			name:  "explicit run with @ model",
+			valid: true,
+			mutate: func(run, plan map[string]any) {
+				run["requested_model"] = atModel
+				run["provider"] = "google-vertex-anthropic"
+				run["model_id"] = "claude-opus-4-6@default"
+				run["reported_model"] = atModel
+				plan["model"] = atModel
+			},
+		},
+		{
+			name:  "@ in provider segment",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				run["requested_model"] = "google@vertex/claude-opus-4-6"
+				plan["model"] = "google@vertex/claude-opus-4-6"
+			},
+		},
+		{
+			name:  "@ in reported model",
+			valid: true,
+			mutate: func(run, _ map[string]any) {
+				run["reported_model"] = atModel
+			},
+		},
+		{
+			name:  "host run on parent model",
+			valid: true,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "host"
+				plan["source"] = "host"
+				nullRequest(run, plan)
+			},
+		},
+		{
+			name:  "host run keeps a provider",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "host"
+				nullRequest(run, plan)
+				run["provider"] = "anthropic"
+			},
+		},
+		{
+			name:  "host-resolved advisor run",
+			valid: true,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				plan["source"] = "advisor"
+				nullRequest(run, plan)
+			},
+		},
+		{
+			name:  "host-resolved advisor run with @ parent model",
+			valid: true,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				nullRequest(run, plan)
+				run["resolved_parent_model"] = atModel
+				run["reported_model"] = atModel
+			},
+		},
+		{
+			name:  "host-resolved advisor run keeps a provider",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				nullRequest(run, plan)
+				run["provider"] = "anthropic"
+			},
+		},
+		{
+			name:  "host-resolved advisor run keeps a model id",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				nullRequest(run, plan)
+				run["model_id"] = "claude-sonnet-4-6"
+			},
+		},
+		{
+			name:  "host-resolved advisor run keeps a variant",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				nullRequest(run, plan)
+				run["variant"] = "high"
+			},
+		},
+		{
+			name:  "advisor run with a requested model",
+			valid: true,
+			mutate: func(run, plan map[string]any) {
+				run["source"] = "advisor"
+				plan["source"] = "advisor"
+			},
+		},
+		{
+			name:  "advisor run with a requested model and resolved parent",
+			valid: false,
+			mutate: func(run, _ map[string]any) {
+				run["source"] = "advisor"
+				run["resolved_parent_model"] = hostModel
+			},
+		},
+		{
+			name:  "explicit run without a requested model",
+			valid: false,
+			mutate: func(run, plan map[string]any) {
+				nullRequest(run, plan)
+			},
+		},
+		{
+			name:  "explicit run with resolved parent",
+			valid: false,
+			mutate: func(run, _ map[string]any) {
+				run["resolved_parent_model"] = hostModel
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			payload := cloneJSONMap(t, sample)
+			run := payload["runs"].([]any)[0].(map[string]any)
+			plan := payload["plan"].([]any)[0].(map[string]any)
+			test.mutate(run, plan)
+			err := validateJSONMap(schemaData, payload)
+			if test.valid && err != nil {
+				t.Errorf("schema rejected a shape the plugin accepts: %v", err)
+			}
+			if !test.valid && err == nil {
+				t.Error("schema accepted a shape the plugin rejects")
 			}
 		})
 	}

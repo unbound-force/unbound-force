@@ -86,7 +86,7 @@ func newStealthOpts(dir string, g *stealthGitFake, stdout *bytes.Buffer) Options
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 }
 
@@ -128,6 +128,204 @@ func TestEscapeExcludePattern(t *testing.T) {
 	}
 }
 
+// stealthLookPath is exec.LookPath with the sub-tools uf init
+// initializes (dewey, specify, openspec, replicator, gaze) reported
+// missing, so the stealth tests never run them: they write into
+// TargetDir (dewey appends to .gitignore), which is not what these
+// tests check. Review plugin activation still finds node and npm.
+func stealthLookPath(name string) (string, error) {
+	if name == "dewey" {
+		return "", fmt.Errorf("executable %q hidden from stealth tests", name)
+	}
+	for _, tool := range simpleTools {
+		if name == tool.name {
+			return "", fmt.Errorf("executable %q hidden from stealth tests", name)
+		}
+	}
+	return exec.LookPath(name)
+}
+
+// deweyIgnoreLines are the paths real `dewey init` appends to the
+// .gitignore of the directory it runs in.
+const deweyIgnoreLines = ".uf/dewey/graph.db\n.uf/dewey/graph.db-shm\n" +
+	".uf/dewey/graph.db-wal\n.uf/dewey/dewey.log\n.uf/dewey/dewey.lock\n"
+
+// fakeDewey stands in for an installed dewey: LookPath finds it (the
+// other sub-tools stay hidden), and execInDir plays `dewey init` the way
+// the real tool does, creating .uf/dewey/ and appending deweyIgnoreLines
+// to an existing .gitignore in the directory the command runs in.
+// Other commands run for real, as in the other stealth tests.
+type fakeDewey struct {
+	initDirs []string
+}
+
+func (f *fakeDewey) lookPath(name string) (string, error) {
+	if name == "dewey" {
+		return "/fake/bin/dewey", nil
+	}
+	return stealthLookPath(name)
+}
+
+func (f *fakeDewey) execInDir(dir, name string, args ...string) ([]byte, error) {
+	switch {
+	case name == "dewey" && len(args) > 0 && args[0] == "init":
+		f.initDirs = append(f.initDirs, dir)
+		if err := os.MkdirAll(filepath.Join(dir, ".uf", "dewey"), 0o755); err != nil {
+			return nil, err
+		}
+		gi := filepath.Join(dir, ".gitignore")
+		if _, err := os.Stat(gi); err == nil {
+			fh, err := os.OpenFile(gi, os.O_APPEND|os.O_WRONLY, 0)
+			if err != nil {
+				return nil, err
+			}
+			defer func() { _ = fh.Close() }()
+			if _, err := fh.WriteString(deweyIgnoreLines); err != nil {
+				return nil, err
+			}
+		}
+		return nil, nil
+	case name == "dewey":
+		return nil, nil
+	case name == "git":
+		return nil, errors.New("no remote")
+	}
+	return defaultExecCmdInDir(dir, name, args...)
+}
+
+// TestStealthInit_RevertsDeweyGitignoreEdit pins that stealth init runs
+// dewey init in the target yet leaves the target's .gitignore as it was,
+// whether git tracks the file or not, while normal init keeps dewey's
+// entries.
+func TestStealthInit_RevertsDeweyGitignoreEdit(t *testing.T) {
+	cases := []struct {
+		name    string
+		stealth bool
+		tracked bool
+	}{
+		{"stealth tracked", true, true},
+		{"stealth untracked", true, false},
+		{"normal", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			dir := t.TempDir()
+			initGitDir(t, dir)
+			const before = "existing-ignore\n"
+			writeFile(t, filepath.Join(dir, ".gitignore"), before, 0o644)
+
+			g := newStealthGitFake()
+			if c.tracked {
+				g.tracked = []string{".gitignore"}
+			} else {
+				g.others = []string{".gitignore"}
+			}
+			d := &fakeDewey{}
+			var buf bytes.Buffer
+			opts := Options{
+				TargetDir:    dir,
+				Stealth:      c.stealth,
+				Version:      "1.2.3-test",
+				Stdout:       &buf,
+				ExecCmd:      g.exec,
+				ExecCmdInDir: d.execInDir,
+				ReadFile:     os.ReadFile,
+				WriteFile:    os.WriteFile,
+				LookPath:     d.lookPath,
+				RuntimeProbe: stubRuntimeProbeV1,
+			}
+			if _, err := Run(opts); err != nil {
+				t.Fatalf("Run() error: %v\n%s", err, buf.String())
+			}
+
+			if len(d.initDirs) != 1 || d.initDirs[0] != dir {
+				t.Fatalf("dewey init ran in %v, want once in %s", d.initDirs, dir)
+			}
+			gi, err := os.ReadFile(filepath.Join(dir, ".gitignore"))
+			if err != nil {
+				t.Fatalf("read .gitignore: %v", err)
+			}
+			if c.stealth {
+				if string(gi) != before {
+					t.Errorf("stealth init left dewey's .gitignore edit:\n%s", gi)
+				}
+				return
+			}
+			if !strings.Contains(string(gi), deweyIgnoreLines) {
+				t.Errorf("normal init dropped dewey's .gitignore entries:\n%s", gi)
+			}
+		})
+	}
+}
+
+// TestSnapshotUntrackedGitignore covers the snapshot's skip and error
+// paths: an already-snapshotted (tracked) file, a missing file, a
+// non-regular file, an unreadable file and an unstattable target.
+func TestSnapshotUntrackedGitignore(t *testing.T) {
+	t.Run("tracked entry kept", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, ".gitignore"), "on disk\n", 0o644)
+		snap := map[string]trackedFileState{".gitignore": {mode: 0o644, bytes: []byte("tracked\n")}}
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: dir}, snap); err != nil {
+			t.Fatalf("error: %v", err)
+		}
+		if got := string(snap[".gitignore"].bytes); got != "tracked\n" {
+			t.Errorf("tracked snapshot overwritten: %q", got)
+		}
+	})
+	t.Run("missing", func(t *testing.T) {
+		snap := map[string]trackedFileState{}
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: t.TempDir()}, snap); err != nil {
+			t.Fatalf("error: %v", err)
+		}
+		if len(snap) != 0 {
+			t.Errorf("snapshot = %v, want empty", snap)
+		}
+	})
+	t.Run("directory skipped", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.Mkdir(filepath.Join(dir, ".gitignore"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		snap := map[string]trackedFileState{}
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: dir}, snap); err != nil {
+			t.Fatalf("error: %v", err)
+		}
+		if len(snap) != 0 {
+			t.Errorf("snapshot = %v, want empty", snap)
+		}
+	})
+	t.Run("untracked captured", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, ".gitignore"), "mine\n", 0o600)
+		snap := map[string]trackedFileState{}
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: dir}, snap); err != nil {
+			t.Fatalf("error: %v", err)
+		}
+		st, ok := snap[".gitignore"]
+		if !ok || string(st.bytes) != "mine\n" || st.mode.Perm() != 0o600 {
+			t.Errorf("snapshot = %+v, want mine\\n with mode 0600", st)
+		}
+	})
+	t.Run("unreadable", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root reads mode-000 files")
+		}
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, ".gitignore"), "x\n", 0o000)
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: dir}, map[string]trackedFileState{}); err == nil {
+			t.Error("want read error for mode-000 .gitignore")
+		}
+	})
+	t.Run("target is a file", func(t *testing.T) {
+		f := filepath.Join(t.TempDir(), "file")
+		writeFile(t, f, "", 0o644)
+		if err := snapshotUntrackedGitignore(&Options{TargetDir: f}, map[string]trackedFileState{}); err == nil {
+			t.Error("want stat error when TargetDir is a file")
+		}
+	})
+}
+
 // TestStealthInit_LeavesTrackedFilesUnmodified is task 3.1.
 func TestStealthInit_LeavesTrackedFilesUnmodified(t *testing.T) {
 	cases := []struct {
@@ -155,7 +353,7 @@ func TestStealthInit_LeavesTrackedFilesUnmodified(t *testing.T) {
 				ExecCmd:   g.exec,
 				ReadFile:  os.ReadFile,
 				WriteFile: os.WriteFile,
-				LookPath:  exec.LookPath,
+				LookPath:  stealthLookPath,
 			}
 			if _, err := Run(opts); err != nil {
 				t.Fatalf("Run() error: %v", err)
@@ -323,7 +521,7 @@ func TestNormalInit_Regression(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	if _, err := Run(opts); err != nil {
 		t.Fatalf("Run() error: %v", err)
@@ -446,7 +644,7 @@ func realStealthOpts(dir string, stdout *bytes.Buffer, extra ...func(*Options)) 
 		Stealth:   true,
 		Version:   "1.2.3-test",
 		Stdout:    stdout,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	for _, fn := range extra {
 		fn(&opts)
@@ -534,7 +732,7 @@ func TestStealthInit_RollbackOnFailure(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -612,7 +810,7 @@ func TestStealthInit_RollbackPreExistingCanonicalDir(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -679,7 +877,7 @@ func TestStealthInit_RollbackFailure_ReportsResidual(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 
 	ctx, err := beginStealth(opts)
@@ -993,10 +1191,11 @@ func TestConfigureOpencodeJSON_DryRunSuppressesWrite(t *testing.T) {
 	// DryRun=false: dewey present -> opencode.json is written with the MCP entry.
 	dir := t.TempDir()
 	opts := &Options{
-		TargetDir: dir,
-		LookPath:  lookFoundDewey,
-		ReadFile:  os.ReadFile,
-		WriteFile: os.WriteFile,
+		TargetDir:    dir,
+		LookPath:     lookFoundDewey,
+		RuntimeProbe: stubRuntimeProbeV1,
+		ReadFile:     os.ReadFile,
+		WriteFile:    os.WriteFile,
 	}
 	configureOpencodeJSON(opts)
 	if _, err := os.Stat(filepath.Join(dir, "opencode.json")); os.IsNotExist(err) {
@@ -1033,7 +1232,7 @@ func TestNormalInit_WarnsStaleStealthExclusion(t *testing.T) {
 		ExecCmd:   g.exec,
 		ReadFile:  os.ReadFile,
 		WriteFile: os.WriteFile,
-		LookPath:  exec.LookPath,
+		LookPath:  stealthLookPath,
 	}
 	if _, err := Run(opts); err != nil {
 		t.Fatalf("Run() error: %v", err)

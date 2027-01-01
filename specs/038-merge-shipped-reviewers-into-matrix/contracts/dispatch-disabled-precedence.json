@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "contract:dispatch-disabled-precedence",
+  "description": "Dispatch MUST skip disabled before runs/full; reason disabled",
+  "type": "object",
+  "required": ["mode", "dispatch", "expected"],
+  "properties": {
+    "mode": { "enum": ["code", "spec", "triage", "feedback"] },
+    "dispatch": {
+      "type": "object",
+      "properties": {
+        "matrix": { "type": "object", "description": "Parsed review-matrix.yaml with disabled" },
+        "full": { "type": "boolean" }
+      }
+    },
+    "expected": {
+      "type": "object",
+      "properties": {
+        "agent": { "type": "string", "pattern": "^divisor-[a-z0-9-]{1,63}$" },
+        "decision": { "const": "skip" },
+        "reason": { "const": "disabled" }
+      }
+    }
+  },
+  "examples": [
+    {
+      "note": "disabled flat suppresses even with explicit runs and full mode",
+      "mode": "code",
+      "dispatch": { "matrix": { "advisor": { "code": [] }, "runs": { "code": { "divisor-curator": [{ "profile": "standard" }] } }, "disabled": ["divisor-curator"] }, "full": true },
+      "expected": { "agent": "divisor-curator", "decision": "skip", "reason": "disabled" }
+    },
+    {
+      "note": "per-mode disabled leaves other modes unsuppressed",
+      "mode": "triage",
+      "dispatch": { "matrix": { "advisor": { "triage": ["divisor-curator"] }, "disabled": { "code": ["divisor-curator"] } }, "full": false },
+      "expected": { "agent": "divisor-curator", "decision": "run", "reason": "advisor" }
+    }
+  ]
+}

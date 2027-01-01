@@ -44,7 +44,9 @@ interface RepositoryState {
 interface FakeCommandState {
   readonly repositories: Map<string, RepositoryState>
   readonly calls: Array<{ readonly args: readonly string[]; readonly options: CommandOptions }>
-  readonly cloneFiles?: Readonly<Record<string, string>>
+  cloneFiles?: Readonly<Record<string, string>>
+  /** Origin git reports for a clone, as url.<base>.insteadOf would rewrite it. */
+  clonedOrigin?: string
   cloneFailure?: boolean
 }
 
@@ -123,7 +125,7 @@ function fakeCommandRunner(state: FakeCommandState): SiblingAcquisitionDependenc
       const canonicalRoot = await realpath(cloneRoot)
       state.repositories.set(canonicalRoot, {
         root: canonicalRoot,
-        origin,
+        origin: state.clonedOrigin ?? origin,
         commit: COMMIT_B,
         tracked: Object.keys(files),
       })
@@ -161,6 +163,20 @@ function dependencies(projectRoot: string, config: string, state: FakeCommandSta
     mkdir,
     runCommand: fakeCommandRunner(state),
   }
+}
+
+/** A checkout named `checkout` whose `.uf` links into the overlay of `overlayName`. */
+async function overlayCheckout(
+  overlayName: string,
+): Promise<{ readonly projectRoot: string; readonly overlayRoot: string }> {
+  const parent = await scratchDirectory()
+  const projectRoot = join(parent, "checkout")
+  const overlayRoot = join(parent, ".uf", overlayName)
+  await mkdir(projectRoot)
+  await mkdir(join(parent, ".uf", "checkout"), { recursive: true })
+  await mkdir(join(overlayRoot, ".uf"), { recursive: true })
+  await symlink(join("..", ".uf", overlayName, ".uf"), join(projectRoot, ".uf"))
+  return { projectRoot, overlayRoot }
 }
 
 function commandState(): FakeCommandState {
@@ -374,6 +390,118 @@ describe("sibling repository acquisition", () => {
       "--detach",
       "refs/remotes/origin/main",
     ])
+  })
+
+  it.each([
+    "git@github.com:unbound-force/gaze.git",
+    "git@github.com:unbound-force/gaze",
+    "ssh://git@github.com/unbound-force/gaze.git",
+    "ssh://git@github.com:22/unbound-force/gaze.git",
+  ])("accepts a clone whose HTTPS origin git rewrites to %s", async (clonedOrigin) => {
+    const projectRoot = await scratchDirectory()
+    const state = commandState()
+    state.clonedOrigin = clonedOrigin
+    const result = await acquireSiblingEvidence(
+      {},
+      dependencies(
+        projectRoot,
+        configuration(siblingFixture({ fetch: "clone-on-review", clone_path: ".uf/clones/gaze" })),
+        state,
+      ),
+    )
+
+    expect(result.siblings[0]).toMatchObject({ status: "available", source_mode: "clone", rejections: [] })
+  })
+
+  it.each([
+    ["git@github.com:other/gaze.git", "candidate-origin-mismatch"],
+    ["git@github.com.evil.example:unbound-force/gaze.git", "candidate-unverifiable"],
+    ["git@evil.example:unbound-force/gaze.git", "candidate-unverifiable"],
+    ["ssh://git@evil.example/unbound-force/gaze.git", "candidate-unverifiable"],
+    ["ssh://git@github.com:2222/unbound-force/gaze.git", "candidate-unverifiable"],
+    ["git@github.com:unbound-force/gaze/extra.git", "candidate-unverifiable"],
+    ["https://mirror.example/unbound-force/gaze.git", "candidate-unverifiable"],
+  ])("rejects a clone whose origin git rewrites to %s", async (clonedOrigin, reasonCode) => {
+    const projectRoot = await scratchDirectory()
+    const state = commandState()
+    state.clonedOrigin = clonedOrigin
+    const result = await acquireSiblingEvidence(
+      {},
+      dependencies(
+        projectRoot,
+        configuration(siblingFixture({ fetch: "clone-on-review", clone_path: ".uf/clones/gaze" })),
+        state,
+      ),
+    )
+
+    expect(result.siblings[0]?.status).toBe("unavailable")
+    expect(result.siblings[0]?.rejections.map((item) => item.reason_code)).toContain(reasonCode)
+    expect(result.prompt).toBe("")
+  })
+
+  it("clones, then refreshes, through a .uf symlink into the checkout's own overlay root", async () => {
+    const { projectRoot, overlayRoot } = await overlayCheckout("checkout")
+    const state = commandState()
+    const deps = dependencies(
+      projectRoot,
+      configuration(siblingFixture({ fetch: "clone-on-review", clone_path: ".uf/clones/gaze" })),
+      state,
+    )
+
+    const cloned = await acquireSiblingEvidence({}, deps)
+    const refreshed = await acquireSiblingEvidence({}, deps)
+
+    for (const result of [cloned, refreshed]) {
+      expect(result.siblings[0]).toMatchObject({ status: "available", source_mode: "clone", rejections: [] })
+    }
+    expect(await readFile(join(overlayRoot, ".uf", "clones", "gaze", "README.md"), "utf8")).toBe("cloned evidence")
+    expect(state.calls.filter((call) => call.args[0] === "clone")).toHaveLength(1)
+    expect(state.calls.filter((call) => call.args[0] === "fetch")).toHaveLength(1)
+  })
+
+  it("rejects a .uf symlink into another checkout's overlay root without cloning", async () => {
+    const { projectRoot } = await overlayCheckout("other")
+    const state = commandState()
+    const result = await acquireSiblingEvidence(
+      {},
+      dependencies(
+        projectRoot,
+        configuration(siblingFixture({ fetch: "clone-on-review", clone_path: ".uf/clones/gaze" })),
+        state,
+      ),
+    )
+
+    expect(result.siblings[0]?.status).toBe("unavailable")
+    expect(result.siblings[0]?.rejections.map((item) => item.reason_code)).toContain("clone-path-invalid")
+    expect(state.calls).toEqual([])
+  })
+
+  it("rejects clone and cache links that leave the checkout's own overlay root", async () => {
+    const { projectRoot, overlayRoot } = await overlayCheckout("checkout")
+    const outsideRoot = await scratchDirectory()
+    const state = commandState()
+    await addRepository(state, outsideRoot, { "README.md": "outside" })
+    await symlink(outsideRoot, join(overlayRoot, ".uf", "clones"))
+    await symlink(outsideRoot, join(overlayRoot, ".uf", "cache"))
+    const result = await acquireSiblingEvidence(
+      {},
+      dependencies(
+        projectRoot,
+        configuration(
+          siblingFixture({ fetch: "clone-on-review", clone_path: ".uf/clones/gaze", cache_path: ".uf/cache" }),
+        ),
+        state,
+      ),
+    )
+
+    expect(result.siblings[0]?.status).toBe("unavailable")
+    expect(result.siblings[0]?.rejections.map((item) => item.reason_code)).toEqual([
+      "clone-path-invalid",
+      "candidate-missing",
+      "candidate-path-escape",
+    ])
+    expect(state.calls).toEqual([])
+    expect(result.prompt).toBe("")
   })
 
   it("uses the first reverified fallback as offline-cache after clone failure", async () => {

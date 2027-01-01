@@ -146,6 +146,7 @@ describe("plugin integration with a fake OpenCode client", () => {
       expect(Object.keys(dispatchHooks.tool).sort()).toEqual([
         "acquire_sibling_evidence",
         "assess_prior_review_staleness",
+        "assess_quality_gates",
         "build_review_prompts",
         "capture_review_diff",
         "consolidate_dispatch",
@@ -154,6 +155,7 @@ describe("plugin integration with a fake OpenCode client", () => {
         "dispatch_review_runs",
         "dispatch_status",
         "fetch_failed_run_logs",
+        "fetch_gaze_ci_report",
         "fetch_pr_checks",
         "fetch_pr_review_context",
         "finalize_review_dispatch",

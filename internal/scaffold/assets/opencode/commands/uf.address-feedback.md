@@ -744,6 +744,7 @@ For each item, produce:
 | Field | Value |
 |---|---|
 | **Severity** | `CRITICAL`, `HIGH`, `MEDIUM`, `LOW`, or `none` (the label the reviewer gave the finding) |
+| **Action** | `act-now`, `defer`, `dont-act`, or `none`, with the effort and reason: read from the comment's `**Action:** <action> (<effort>): <reason>` bullet; `none` when the comment has no such bullet |
 | **Classification** | `DATA-DRIVEN` or `SUBJECTIVE` |
 | **Evidence** | Specific convention pack section, constitution principle, or coding standard reference |
 | **Reviewer authority** | maintainer / collaborator / contributor / external / bot |
@@ -777,8 +778,14 @@ becomes a code change in this run, whatever the matrix says:
 | Severity | Recommendation |
 |---|---|
 | CRITICAL, HIGH, or none | From the authority matrix above |
-| MEDIUM or LOW, naming a defect or follow-up work worth tracking | `FILE` |
-| MEDIUM or LOW, otherwise | `REPLY` |
+| MEDIUM or LOW, action `act-now` or `defer` | `FILE` |
+| MEDIUM or LOW, action `dont-act` | `REPLY`, giving the finding's reason |
+| MEDIUM or LOW, action `none`, naming a defect or follow-up work worth tracking | `FILE` |
+| MEDIUM or LOW, action `none`, otherwise | `REPLY` |
+
+The action is the reviewer's verdict on whether the finding is worth
+acting on (`.opencode/uf/packs/action.md`). It routes only MEDIUM and
+LOW items; CRITICAL and HIGH routing never reads it.
 
 Fixing every LOW finding is what kept review and feedback feeding
 each other: each fix earned another review, which found more LOW
@@ -1227,11 +1234,14 @@ For each item, compose the reply:
 | REJECT | Evidence-based reasoning referencing convention pack rules or constitution principles |
 | ASK | Author's clarification question |
 | FILE | "<what it tracks>. Not changed in this PR (<SEVERITY>)." — the tool files the issue and prefixes "Filed as #<issue_number>: " |
-| REPLY | Acknowledges the finding in a sentence or two and says why it is not changed in this PR (<SEVERITY>) |
+| REPLY | Acknowledges the finding in a sentence or two and says why it is not changed in this PR (<SEVERITY>); for a `dont-act` item, the why is the finding's reason |
 
 For each FILE item, also compose the issue: a title (the finding
 summary) and a body (the finding, its severity, file:line, and a
-link to the review comment on PR #<PR_NUMBER>).
+link to the review comment on PR #<PR_NUMBER>). Do not write a
+`uf-finding` marker into the body: pass the finding's severity,
+reviewer, file, action and effort, those it has, as the issue's
+`finding` and the tool appends the marker.
 
 Before posting, print the full composed replies as plain
 session text and present the decision as follows:
@@ -1314,7 +1324,9 @@ Then call `post_feedback_replies` once, with:
   top-level review comment or the issue comment), `decision`
   (`accept`, `modify`, `reject`, `ask`, `file`, or `reply`),
   `body` (the composed reply exactly as confirmed), and, for
-  `file` items only, `issue: {title, body}`
+  `file` items only, `issue: {title, body, finding?}`, where
+  `finding` is `{severity?, reviewer?, file?, action?, effort?}`
+  with the values the item has
 
 The tool owns the mechanics: it files each FILE item's issue
 before its reply (one retry; a FILE item whose issue still
@@ -1353,7 +1365,8 @@ with `code`, `message`, and `retryable`), report it verbatim and
 
 To file a finding without a reply, call `file_feedback_issue`,
 which takes `pr_number`, `comment_kind`, `comment_id`, `title`,
-and `body` and returns `issue_number` and `issue_url`. Both tools
+`body`, and an optional `finding` as above, and returns
+`issue_number` and `issue_url`. Both tools
 reuse an issue already recorded for the same comment.
 
 ### 4.6b Backstop: Rejected-thread approval (RTH-FR-002)
@@ -1444,8 +1457,8 @@ threads) and never changes the triage verdict.
 
 Call the `write_feedback_triage_artifact` plugin tool once. It writes
 the artifact to `.uf/artifacts/feedback-triage/pr-<PR_NUMBER>-round-<M>.json`.
-This existing feedback-triage artifact uses schema 1.1.0
-(`schemas/feedback-triage/v1.1.0.schema.json`). It is emitted in addition to each Tier 2 `review-dispatch` artifact and returned
+This existing feedback-triage artifact uses schema 1.2.0
+(`schemas/feedback-triage/v1.2.0.schema.json`). It is emitted in addition to each Tier 2 `review-dispatch` artifact and returned
 canonical `review-verdict` version 2 decision; it does not replace or embed
 either new contract.
 
@@ -1478,6 +1491,9 @@ Then call `write_feedback_triage_artifact` once, with:
   4.1 through 4.4 fixes are committed, or the pre-fix HEAD when no
   fixes were needed; both are simply the current HEAD. Never reuse
   the frozen Section 1.2 `head_sha` after fixes have added commits.
+- `head_sha`: the frozen Section 1.2 `head_sha`, unchanged — the
+  head this round triaged. The tool records it and finds the
+  council dispatch the round answers from it.
 - `backlog_item_id`: the linked issue number, or `PR-<PR_NUMBER>`
 - `items`: the built items, in posting order
 - `replies_result`: the `post_feedback_replies` success data, when
@@ -1495,7 +1511,8 @@ nulls as data, recording reality rather than an error.
 The tool owns the mechanics: it joins each FILE item to its filed
 issue from the replies result by comment identity (cross-checking
 the decisions), derives the summary counts, scans the next round
-number, renders and validates the 1.1.0 envelope, writes it
+number, records the dispatch the round answers, renders and
+validates the 1.2.0 envelope, writes it
 atomically, and clears the `uf.address-feedback` progress state —
 a clear failure is a warning, not a failed call, because the
 artifact is already durable. Print the returned `summary` line

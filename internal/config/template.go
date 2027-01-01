@@ -18,6 +18,7 @@ func Template() string {
 # Controls how ` + "`uf setup`" + ` installs tools.
 # setup:
 #   package_manager: auto        # auto | homebrew | dnf | apt | manual
+#   npm_timeout_seconds: "120"   # seconds per npm network step for --opencode v2 (1-900)
 #   skip: []                     # tool names to skip: [ollama, dewey, ...]
 #   tools:                       # per-tool install overrides
 #     opencode:
@@ -54,7 +55,7 @@ func Template() string {
 # sandbox:
 #   runtime: auto                # auto | podman | docker
 #   backend: auto                # auto | podman
-#   image: quay.io/unbound-force/opencode-dev:latest
+#   image: quay.io/unbound-force/opencode-dev:v1   # unset by default: auto-selected from your opencode major (:v1/:v2)
 #   ide: none                    # none | vscode | openvscode | fleet | jupyternotebook | cursor
 #   resources:
 #     memory: 8g

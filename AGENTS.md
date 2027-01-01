@@ -45,11 +45,25 @@ make plugin-test
 # Scope-based Go coverage gate (changed packages)
 make coverage-gate
 
+# CI's required CRAP Gate on coverage.out: fails on functions the
+# change added over .gaze.yaml's thresholds or made worse past them,
+# measured against its merge base with CRAP_GATE_BASE (default
+# origin/main), and on contract coverage under 55 (gaze v2.11+; no AI)
+make coverage && make crap-gate
+
 # Static lint of agent/command/skill/pack instruction prose
 make lint-instructions
 
 # Offline check of the council eval scenarios (no model calls)
 make eval-scenarios
+
+# Review finding outcomes from fleet checkouts (needs gh; read-only)
+make eval-field FIELD_DIRS="<checkouts or folders holding them>"
+make eval-field-test   # offline tests of that tool
+
+# Shipped Speckit and OpenSpec files
+make ship-spec-files   # regenerate them (needs OpenCode and a model)
+make check-shipped     # compare with the stock files (no model)
 
 # Lint (vet + golangci-lint)
 make lint
@@ -65,7 +79,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 
 | Workflow | File | Purpose |
 |---|---|---|
-| Local CI | `ci_local.yml` | Build, test, coverage ratchets, pipeline tests, gaze AI report (push to main) |
+| Local CI | `ci_local.yml` | Build, test, coverage ratchets, CRAP gate on PRs (Gaze's `reusable_gaze_gate.yml` against base coverage made in parallel; `make crap-gate`: no function added or made worse over CRAP/GazeCRAP 15 per `.gaze.yaml`, contract coverage 55, no AI), plugin suite on both OpenCode majors (`plugin-tests` v1 leg; `plugin-tests-v2` installs the pinned `@opencode/cli` into an isolated prefix with dedicated XDG dirs and adds a no-model plugin load check that names unported plugins; both legs are in `CI OK`'s `needs:`), pipeline tests, shipped spec files against stock, gaze AI report (push to main, for reading; whole-repo CRAPload 30, GazeCRAPload 12) |
 | CI Checks | `ci_checks.yml` | MegaLinter + commitlint |
 | Security | `ci_security.yml` | OSV-Scanner, Trivy, Scorecards |
 | Dependencies | `ci_dependencies.yml` | Dependency review (org-infra), every PR |
@@ -73,7 +87,7 @@ Always run tests with `-race -count=1`. CI enforces this.
 | CRAP Load | `ci_crapload.yml` | CRAP regression analysis |
 | Release | `release.yml` | workflow_dispatch, jflowers/ship go-release.yml: GoReleaser + Cosign + Syft + signing + Homebrew tap |
 | Command Evals | `ci_eval.yml` | Nightly + workflow_dispatch: one job per `.eval/fixtures/` fixture, report-only (summary + artifacts); takes the EnMaaS key from the `OPENCODE_CONFIG_CONTENT` org secret |
-| Council Evals | `ci_eval_council.yml` | Weekly (full set, `baseline`, 3 reps on `main`; its `scores` artifact is the baseline) + workflow_dispatch (`ref`, `set`, `profiles`, `reps`, `compare`): one job per scenario x profile x rep, then a `score` job that writes the report to the summary; report-only. PRs touching it or the scenarios get a planning-only dry run (no model calls) |
+| Council Evals | `ci_eval_council.yml` | Weekly (full set, `baseline`, 3 reps on `main`; its `scores` artifact is the baseline) + workflow_dispatch (`ref`, `set`, `profiles`, `reps`, `compare`): one job per scenario x profile x rep, then a `score` job that writes the report to the summary; report-only. Weekly `council-v2` canary runs `defective-seeded` under the pinned opencode v2 (provenance witness, isolated prefix) with a planted deterministic child interrupt, fail-closed asserting verdict, provenance, usage and the CI-FR-010 guards. PRs touching it or the scenarios get a planning-only dry run (no model calls) |
 | Scheduled | `ci_scheduled.yml` | Daily OSV-Scanner + Scorecards, plus the daily plugin transitive OSV scan (throwaway lock; steps kept identical to `ci_security.yml`) |
 
 Local CI, CI Checks and CRAP Load call jflowers/ship's `pr-scope.yml` as
@@ -99,7 +113,7 @@ unbound-force/
 │   ├── agents/                       # Hero persona agents (21 active, model-matrix-classifier hidden)
 │   ├── commands/                     # Slash commands (33 files)
 │   ├── plugins/                      # Plugins registered in opencode.json (invoke-agent, review-dispatch, uf-workflow, uf-finale)
-│   ├── lib/                          # Shared TS plugin library (model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
+│   ├── lib/                          # Shared TS plugin library (agent executors + shared executor-watchdog.ts, delegation-budget.ts, model-matrix.ts; runnable CLIs instruction-lint.ts, tool-inventory.ts)
 │   ├── test/                         # TypeScript plugin unit/integration/smoke tests
 │   ├── skills/                       # Skills packages (uf init migrates legacy skill/)
 │   ├── package.json                  # Plugin npm manifest (exact pins; no lock tracked)
@@ -118,16 +132,20 @@ unbound-force/
 │   └── docs/                         # Architecture, decisions, security, testing
 ├── cmd/unbound-force/                # Cobra CLI entry point
 ├── cmd/coverage-gate/                # Scope-based Go coverage gate CLI
+├── cmd/field-outcomes/               # Council finding outcomes from fleet artifacts
+├── cmd/spec-files/                   # Generate and check the shipped Speckit/OpenSpec files
 ├── internal/
 │   ├── artifacts/                    # Artifact envelope I/O
 │   ├── config/                       # Unified config loading
 │   ├── coveragegate/                 # Scope-based Go coverage gate
 │   ├── doctor/                       # Environment health checks
+│   ├── fieldoutcomes/                # Join, label and report council finding outcomes
 │   ├── gate/                         # Constitution compliance gate checks
 │   ├── gateway/                      # LLM reverse proxy (Vertex/Bedrock/Anthropic)
 │   ├── homebrew/                     # Homebrew Cask release-publishing helpers
+│   ├── runtimeversion/               # Shared opencode runtime version probe (SC-FR-025)
 │   ├── sandbox/                      # Containerized sessions (Podman/DevPod)
-│   ├── scaffold/                     # Core scaffold engine (embed.FS)
+│   ├── scaffold/                     # Core scaffold engine (embed.FS); shipped/ holds generated files
 │   ├── schemas/                      # JSON Schema generation/validation
 │   ├── setup/                        # Automated tool installation
 │   └── textutil/                     # Shared text formatting helpers
@@ -182,9 +200,25 @@ imported externally.
   as user-owned initial deployment templates, and the embedded
   `opencode/package.json` mirror deliberately diverges from
   canonical by its `devDependencies` block (D2a: `uf init`
-  preserves a target's existing devDependencies) — restoring byte
-  parity by copying the canonical manifest over the mirror would
-  regress the npm 10.9.9 crash avoidance
+  preserves a target's existing devDependencies) — both manifests
+  carry the pinned `@opencode/plugin@2.6.6` (SC-FR-026; canonical
+  placement by upstream Phase 1), so restoring byte parity by
+  copying the canonical manifest over the mirror would ship its
+  `devDependencies` block into scaffolded targets and regress the
+  npm 10.9.9 crash avoidance
+- **Customization rules**: `customizationRules` in
+  `internal/scaffold/customization.go` restates what `/uf.init` adds
+  to the Speckit and OpenSpec files. Change both together; a test
+  checks each phrase against the prompt
+- **Shipped spec files**: `internal/scaffold/shipped/` holds the
+  customized Speckit and OpenSpec files for one version of each tool,
+  and `manifest.json` there is the only place that states the
+  versions. Never edit these files by hand. After any edit to
+  `uf.init.md`, or to support new versions, install the two tools at
+  the wanted versions, run `make ship-spec-files`, review the diff
+  and commit it in the same PR; tests fail otherwise. Release `uf`
+  before moving machine pins of the tools, because on other versions
+  each repo's `uf init` needs a model run
 - **Policy mirrors**: `.uf/preflight.yaml`, `.uf/review-matrix.yaml`, and `.uf/reviewer-capabilities.yaml` are project-owned and intentionally diverge from embedded assets (review-matrix divergence supports external tools integrating with the review matrix); compensating tests pin their shape (`projectOwnedPolicyMirrors` in scaffold_test.go, the repo-local persona enrollment lock in reviewer_capabilities_test.go, v3 schema validity for `.uf/review-matrix.yaml` in internal/schemas/ci_test.go)
 - **Command evals**: `.eval/fixtures/<name>/` holds a `task.yaml`
   (command, timeout), `setup.sh`, `assertions.yaml` (deterministic
@@ -210,13 +244,50 @@ imported externally.
   (`.eval/check-scenarios.sh --catalog` lists it); it also tests
   the CI key extractor
   `.eval/lib/key-from-opencode-config.sh`, which reads the
-  secret as JSON or JSONC. Run it after changing
+  secret as JSON or JSONC, and the council-v2 field assertions
+  `.eval/lib/assert-council-v2.sh`. Run it after changing
   `.eval/lib/mini-repo/`: every scenario's variant must keep
   satisfying this repo's rules too, or the council flags the
   rule break instead of the planted defect.
   `ci_eval_council.yml` runs them by hand and weekly on `main`
-  (the comparison baseline); `.eval/lib/plan-council-test.sh`
+  (the comparison baseline), and its `council-v2` job runs
+  `defective-seeded` weekly under the pinned opencode v2 with the
+  deterministic interrupt plant, asserting the v2 execution
+  semantics (CI-FR-010); `.eval/lib/plan-council-test.sh`
   tests its input validation offline
+- **Field outcomes**: `make eval-field` reads the council dispatch
+  and feedback-triage artifacts under `FIELD_DIRS`, labels each
+  finding's real-world outcome (fixed in the PR, fixed later,
+  declined, open, acknowledged, untriaged, unmatched) and writes
+  `.uf/field/dataset.jsonl` and `report.md` (gitignored). A
+  triage joins to the dispatch its `dispatch_correlation_id`
+  names (feedback-triage 1.2.0), else to the newest dispatch for
+  its PR written before it. Rows carry the finding's `action`
+  and `effort` (review-dispatch 1.1.0), and the report adds a
+  "By action" table, a per-reviewer action calibration table and
+  the count of `dont-act` findings fixed anyway. A triage with no
+  council dispatch for
+  its PR adds `source: "triage"` rows under the reviewer each
+  item names (review bots, people), reported apart and marked
+  `(triage only)`. It keeps
+  dispatch artifacts whose only schema errors are in run model
+  fields (#1713). A failed issue lookup labels that
+  issue's findings `lookup-failed` (reason in `lookup_error`)
+  instead of failing the run, and a rate limit ends lookups for
+  the run; `collect` exits 1 only when every lookup failed. A checkout's repo comes from its `upstream` or
+  `origin` remote; a folder with no `.git` of its own (a telemetry
+  store copy) is read from its `.uf/provenance.json` instead.
+  `make eval-field-test` runs offline against fixtures built from
+  the schema samples. `field-outcomes backfill` stages for a
+  telemetry store only the artifacts a dispatcher's own
+  dispatched runs wrote, matched by checkout, PR number and time
+  to its dispatch log and run records (dry run without `-out`).
+  `collect -evidence` also records, beside each council
+  finding's outcome and never changing it, whether it was posted
+  (inline comment, or a summary review of its head by a
+  `-council-login` account), the form of the first reply, and
+  whether later PR commits touched its lines; REST calls through
+  `gh`, cached under `-evidence-cache`
 - **Plugin coverage floor**: The `.opencode/` TypeScript plugin suite carries a 94 percent statements coverage floor (`.opencode/vitest.config.ts`); this floor is governance-controlled and may only be changed through a spec-workflow governance change per the Gatekeeping rule.
 
 ## Technology Stack
@@ -234,11 +305,13 @@ imported externally.
 - **TypeScript plugins**: `.opencode/plugins/` review plugins
   (registered via the `opencode.json` `plugin` array) and the
   `.opencode/lib/` shared library use
-  `@opencode-ai/plugin` 1.19.0 and `zod` 4.6.6 (runtime), and
+  `@opencode-ai/plugin` 1.19.0 (v1 path) and `@opencode/plugin`
+  2.6.6 (v2 path, dual-entry plugins only) with `zod` 4.6.6, and
   `vitest` 5.0.3 + `@vitest/coverage-v8` 5.0.3 + `yaml` 2.9.1 (dev;
   yaml parses instruction-lint frontmatter), managed by exact pins in
   `.opencode/package.json` (no lock is tracked or shipped; installs
-  use `npm install --no-package-lock`).
+  use `npm install --no-package-lock`). The `effect` npm override is
+  `4.1.0`, required by `@opencode/plugin` exactly.
 - **Node runtime floor** (plugin suite): transitive `ini@7.0.0`
   requires ^22.22.2 || ^24.15.0 || >=26.0.0, declared in the
   `engines` field of `.opencode/package.json` and its scaffold
@@ -289,11 +362,13 @@ These rules are non-negotiable. Violations are CRITICAL severity.
   choreography, output template rendering, enumeration loops)
   to commands, agents, or skills where an executable tool is
   feasible. Violations are CRITICAL severity.
-- **Review council**: MUST run `/uf.review-council` before PR
-  submission (already executed as `/uf.unleash` Step 6, Code
-  Review; do not re-run). Resolve all REQUEST CHANGES. No code
-  changes between APPROVE and PR. Exempt: constitution
-  amendments, docs-only, emergency hotfixes.
+- **Review council**: A council review MUST approve every PR
+  before it merges. `/uf.review-council` MAY run before or after
+  the PR opens (already executed as `/uf.unleash` Step 6, Code
+  Review; do not re-run). Resolve all REQUEST CHANGES. Code
+  changes after APPROVE MUST be approved again before merge; an
+  APPROVE from `/uf.review-pr` counts, including its light check.
+  Exempt: constitution amendments, docs-only, emergency hotfixes.
 - **Branch protection**: MUST NOT commit directly to `main`.
   All changes via feature branches and PRs.
 - **Documentation gate**: Before marking a task complete,
@@ -333,7 +408,7 @@ These rules are non-negotiable. Violations are CRITICAL severity.
 
 | Command | When | Scope |
 |---------|------|-------|
-| `/uf.review-council` | Pre-PR (local; runs in `/uf.unleash` Step 6, Code Review) | 5+ Divisor agents |
+| `/uf.review-council` | Before merge, pre- or post-PR (local; runs in `/uf.unleash` Step 6, Code Review) | 5+ Divisor agents |
 | `/uf.review-pr [N]` | Post-PR (GitHub) | Single agent, CI analysis, resolves fixed threads and reports global unresolved count |
 | `/uf.fix-ci [N]` | Post-PR (GitHub) | Diagnose + fix failing checks |
 | `/uf.address-feedback [N]` | Post-PR (GitHub) | Triage + address reviewer feedback, backstop approvals and global unresolved count |
@@ -358,7 +433,20 @@ handoff (resolves threads for fixed/accepted findings,
 reports global unresolved thread count, bounds thread
 resolution to the operator's own threads
 (ownership-bounded consent), and handles 404/422 as
-no-op), and headless flags: `--body-only` (every finding in
+no-op), CI Gaze report fetching (`fetch_gaze_ci_report`): bound
+to the frozen PR head SHA, `divisor-gaze-testing` receives the
+report CI already produced for that SHA (never one from another
+SHA) or a tool-rendered "Gaze data is unavailable: <reason>"
+note, non-blocking (the plugin keeps the fetch result per PR and
+head SHA and `dispatch_review_runs` delivers it itself, fetching it
+when needed), quality gates (`assess_quality_gates`, Step 5.5 in
+both modes: a Gaze or vibe-check check, or one named in
+`.uf/quality-gates.yaml`, failing on the head turns an approval
+into REQUEST CHANGES unless Gaze's own threshold lines show the
+head no worse than a base already over the limit; missing,
+running and cancelled gates, and ones whose runner was shut down, are
+reported as not measured), and headless flags: `--body-only` (every
+finding in
 the review body with a hidden `uf-finding` id marker)
 and `--result <path>` (verdict, findings with stable
 ids, and resolved ids as JSON, via
@@ -476,6 +564,7 @@ before writing or reviewing code.
 - `.opencode/uf/packs/default.md`
 - `.opencode/uf/packs/default-custom.md`
 - `.opencode/uf/packs/severity.md`
+- `.opencode/uf/packs/action.md`
 - `.opencode/uf/packs/content.md`
 - `.opencode/uf/packs/content-custom.md`
 - `.opencode/uf/packs/ci.md`

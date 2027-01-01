@@ -1,0 +1,8 @@
+dispatcher serve: a hub is already serving
+2026/12/09 09:00:00 auto review acme/widget#10 → acme@one · epic acme/widget#1: acme/other#2 didn't start: no dispatch target
+2026/12/09 09:05:00 auto-merge acme/widget#9 failed: gh graphql · auto feedback acme/widget#11 → acme@one · auto review acme/widget#12 → worker1:acme@two
+2026/12/09 10:00:00 auto stopped on acme/widget#10 at review (2/2 rounds): start it with a if it's worth it
+2026/12/10 14:00:00 auto ci acme/gadget#5 → base · auto review acme/widget#13 → worker2:acme@three
+2026/12/07 08:00:00 auto review acme/widget#3 → acme@one
+not a timestamp auto review acme/widget#4 → acme@one
+2026/12/11 11:00:00 started acme/widget#20 → acme@one

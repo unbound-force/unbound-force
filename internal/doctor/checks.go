@@ -10,13 +10,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/unbound-force/unbound-force/internal/runtimeversion"
+	"github.com/unbound-force/unbound-force/internal/sandbox"
 	"github.com/unbound-force/unbound-force/internal/scaffold"
+	"github.com/unbound-force/unbound-force/internal/schemas"
 )
 
 // defaultEmbeddingModel is the enterprise-grade embedding model
@@ -162,6 +166,18 @@ func checkCoreTools(opts *Options, env DetectedEnvironment) CheckGroup {
 			group.Results[len(group.Results)-1] = result
 		}
 
+		// OpenCode post-check: when opencode is found, report the
+		// installed major version line (v1 vs v2) and exact version
+		// through the shared runtimeversion helper (SC-FR-030, design
+		// D5). Doctor MUST NOT grow a second version detector: the
+		// probe populates the named JSON fields on the opencode check
+		// and the message the text output renders.
+		if spec.name == "opencode" && result.Severity == Pass && result.Message != "not found" {
+			result = checkOpenCodeMajor(opts, result)
+			// Replace the last result with the enriched one.
+			group.Results[len(group.Results)-1] = result
+		}
+
 		// Podman post-check: when podman passes presence +
 		// version, verify runtime health via `podman info`.
 		// Platform-aware: macOS checks machine existence first.
@@ -200,6 +216,46 @@ func checkOllamaModel(opts *Options, base CheckResult) CheckResult {
 	// Model not pulled.
 	base.InstallHint = "ollama pull " + model
 	base.Message = base.Message + " (model not pulled)"
+	return base
+}
+
+// checkOpenCodeMajor enriches the opencode presence result with the
+// installed major version line and exact version per SC-FR-030: the check's
+// JSON payload carries them as the named fields installed_major and
+// installed_version, and its message states them so the text output reads
+// "installed — v2 (2.6.6)". The major comes from the shared runtimeversion
+// helper through the RuntimeProbe seam — the single version decision point
+// (SC-FR-025, design D1) — so doctor never runs its own version probe. The
+// operator-configured probe bound is parsed fail-closed: an invalid value
+// fails this check fast, naming the received value and the accepted bounds,
+// before any probe runs; an unverifiable major is a warning that names the
+// probe error, never a guessed default.
+func checkOpenCodeMajor(opts *Options, base CheckResult) CheckResult {
+	timeout, err := runtimeversion.ParseTimeout(opts.ProbeTimeoutSeconds)
+	if err != nil {
+		return CheckResult{
+			Name:     base.Name,
+			Severity: Fail,
+			Message:  err.Error(),
+			Detail:   base.Detail,
+		}
+	}
+	probe := opts.RuntimeProbe
+	if probe == nil {
+		probe = defaultRuntimeProbe
+	}
+	probed, err := probe(opts.LookPath, timeout)
+	if err != nil {
+		return CheckResult{
+			Name:     base.Name,
+			Severity: Warn,
+			Message:  base.Message + " — major could not be verified: " + err.Error(),
+			Detail:   base.Detail,
+		}
+	}
+	base.InstalledMajor = strconv.FormatUint(uint64(probed.Major), 10)
+	base.InstalledVersion = probed.Version.String()
+	base.Message = base.Message + " — " + probed.Major.String() + " (" + probed.Version.String() + ")"
 	return base
 }
 
@@ -902,6 +958,12 @@ func checkScaffoldedFiles(opts *Options) CheckGroup {
 		})
 	}
 
+	// Advisory: a constitution still carrying the removed Cross-Repo
+	// Documentation rule (DR-FR-001). Deployed constitutions are
+	// user-owned and never overwritten (isNeverOverwrite), so the
+	// owner deletes the bullet by hand — Warn only, never Fail.
+	group.Results = append(group.Results, checkStaleWebsiteRule(opts))
+
 	// Advisory: .opencode/.gitignore must stay visible to git so the
 	// scaffold's deployment reaches the committed tree (SC-FR-019,
 	// design D5).
@@ -1027,6 +1089,9 @@ const staleAgentModelPinsName = "stale model pins"
 // the uf init warning reaches through
 // scaffold.FindStaleAgentModelPins — rather than reimplementing the
 // glob, parse, and compare logic, so the two surfaces cannot drift.
+// The scan covers only user-owned agent files: shipped Divisor
+// personas are tool-owned (SC-FR-020) and excluded by the shared
+// core, so the advisory never names a file uf init itself refreshes.
 // Deployed-file reads route through the doctor ReadFile seam (the
 // injection every other content-reading check honors); the template
 // side still compares against the scaffold's embedded template set,
@@ -1076,6 +1141,108 @@ func checkStaleAgentModelPins(opts *Options) CheckResult {
 		Message:     fmt.Sprintf("agent files pin a model their template no longer sets: %s", strings.Join(entries, "; ")),
 		InstallHint: "Remove the pin by hand or keep it on purpose; agent files are user-owned and `uf init` never edits them",
 	}
+}
+
+// staleWebsiteRuleName is the CheckResult name of the stale website-rule
+// advisory, shared with the tests that verify the check.
+const staleWebsiteRuleName = "stale website rule"
+
+// constitutionScanByteCap bounds how many bytes of the constitution the
+// advisory reads (escalated spec-review advisory, covered by recorded
+// human decision): a real constitution is a few kilobytes, so anything
+// past 1 MiB is not a constitution worth scanning and is skipped before
+// a single byte is allocated rather than read whole. Binary or
+// non-UTF-8 content below the cap is harmless to the scan — the match
+// is a plain case-insensitive byte-substring search that never
+// interprets the content.
+const constitutionScanByteCap = 1 << 20
+
+// checkStaleWebsiteRule surfaces a constitution that still contains the
+// Cross-Repo Documentation rule the current template no longer deploys
+// (DR-FR-001, design D3-D4). Deployed constitutions are user-owned and
+// isNeverOverwrite protects them even from `uf init --force`, so the
+// advisory is the only migration path for already-scaffolded repos: it
+// names the file, states the bullet is legacy, and leaves the deletion
+// to the owner.
+//
+// The scan matches the anchor "unbound-force/website"
+// case-insensitively — one canonical anchor is sufficient because the
+// removed bullet is the only place the template referenced that
+// repository (design D4). Content reads run through the doctor ReadFile
+// seam (the injection every other content-reading check honors) with
+// the same nil fallback as checkDCPConfig.
+//
+// The read is bounded and fails open (escalated spec-review advisory):
+// a stat gate skips missing files, directories swapped in for the file,
+// non-regular files, and anything past constitutionScanByteCap before
+// reading; a post-read bound covers a file that grew between stat and
+// read; and any read error — permission-denied among them — reports
+// Pass. Fail-open mirrors checkStaleAgentModelPins: an advisory that
+// cannot inspect content must not fail a run over it. The check never
+// returns Fail, so it cannot change uf doctor's exit status, and its
+// InstallHint names a hand deletion — mutating a user-owned
+// constitution would contradict isNeverOverwrite semantics.
+func checkStaleWebsiteRule(opts *Options) CheckResult {
+	// The nil fallback mirrors checkDCPConfig: defaults() already
+	// fills opts.ReadFile with os.ReadFile, so production behavior
+	// is unchanged, while direct check calls with a zero-value
+	// Options still read the real filesystem.
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = os.ReadFile
+	}
+
+	// filepath.Join over string concatenation (SC-003); the literal
+	// segments keep the path anchored under TargetDir (SC-004) — no
+	// component is user-controlled and ".." cannot appear. When
+	// TargetDir is the repository root this is the repo's own
+	// constitution; when it differs, the target directory's copy
+	// (DR-FR-001).
+	constitutionPath := filepath.Join(opts.TargetDir, ".specify", "memory", "constitution.md")
+
+	// Bound the read before it happens: stat first, so a missing
+	// file, a directory, a non-regular file, or an oversized file is
+	// skipped without allocating. Every skip reports Pass — an
+	// advisory that cannot inspect content must never panic or Fail
+	// (DR-FR-001 missing-file scenario).
+	info, err := os.Stat(constitutionPath)
+	if err != nil {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "constitution not found"}
+	}
+	if !info.Mode().IsRegular() {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (not a regular file)"}
+	}
+	if info.Size() > constitutionScanByteCap {
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (file too large)"}
+	}
+
+	data, err := readFile(constitutionPath)
+	if err != nil {
+		// Permission-denied and raced-away files land here; the
+		// scan fails open rather than failing the run.
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (unreadable)"}
+	}
+	if len(data) > constitutionScanByteCap {
+		// The file grew between stat and read; the post-read bound
+		// keeps the scan capped even when the stat snapshot is
+		// stale.
+		return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "not scanned (file too large)"}
+	}
+
+	// The needle is already lowercase, so lowercasing the content
+	// once makes the match case-insensitive (the checkAgentContext
+	// precedent). strings.ToLower and strings.Contains treat invalid
+	// UTF-8 as opaque bytes, so binary content can neither panic nor
+	// mislead the scan.
+	if strings.Contains(strings.ToLower(string(data)), "unbound-force/website") {
+		return CheckResult{
+			Name:        staleWebsiteRuleName,
+			Severity:    Warn,
+			Message:     ".specify/memory/constitution.md still contains the legacy Cross-Repo Documentation rule (unbound-force/website); delete the bullet if unintended",
+			InstallHint: "Delete the bullet by hand or keep it on purpose; the constitution is user-owned and `uf init` never edits it",
+		}
+	}
+	return CheckResult{Name: staleWebsiteRuleName, Severity: Pass, Message: "rule absent"}
 }
 
 // checkDirWithCount checks a directory exists and counts files
@@ -1766,6 +1933,116 @@ func checkDevPod(opts *Options) *CheckGroup {
 	return group
 }
 
+// sandboxVersionName is the CheckResult name of the sandbox-version
+// check, shared with the tests that verify it.
+const sandboxVersionName = "sandbox version"
+
+// checkSandboxVersion reports the host opencode major version and
+// the sandbox image tag it maps to (SBX-FR-050, design.md D6).
+//
+// It delegates the parse and the major-to-tag mapping to the
+// sandbox package's exported helpers (ParseOpencodeMajor,
+// ImageForHostMajor) so the reported mapping is exactly the one
+// `uf sandbox` resolves at start time — a local copy could drift
+// apart and doctor would misreport the image the sandbox selects.
+//
+// The check reports Pass when the host major is read and maps to
+// a tag, and Warn — never Fail — when opencode is absent, when
+// the version output is unparseable, or when the reported major
+// has no mapped tag: a sandbox that cannot report its image
+// mapping is degraded, not broken, and Run returns an error
+// (exit code 1) only when a check reports Fail, so a Warn here
+// never changes the exit code by itself. Presence is resolved
+// first through the LookPath seam (mirroring checkOneTool) so
+// the absent case reports "not found" rather than inferring
+// absence from an exec error; the version read then runs through
+// the ExecCmd seam like every other doctor version command, with
+// the probe command sourced from runtimeversion.ProbeCommand —
+// the single version decision point (SC-FR-025, design D1) — so
+// doctor never constructs a second detector.
+//
+// Provenance: openspec/changes/sandbox-opencode-major-matching/
+// (design D6, SBX-FR-050).
+func checkSandboxVersion(opts *Options) CheckResult {
+	path, err := opts.LookPath("opencode")
+	if err != nil {
+		return CheckResult{
+			Name:        sandboxVersionName,
+			Severity:    Warn,
+			Message:     "opencode not found — cannot detect the host opencode major",
+			InstallHint: "Install opencode so `uf sandbox` can auto-select a matching image tag",
+			InstallURL:  installURL("opencode"),
+		}
+	}
+
+	probeBinary, probeArgs := runtimeversion.ProbeCommand()
+	out, err := opts.ExecCmd(probeBinary, probeArgs...)
+	if err != nil {
+		return CheckResult{
+			Name:     sandboxVersionName,
+			Severity: Warn,
+			Message:  "opencode version could not be verified",
+			Detail:   path,
+		}
+	}
+
+	major, parseErr := sandbox.ParseOpencodeMajor(string(out))
+	if parseErr != nil {
+		return CheckResult{
+			Name:     sandboxVersionName,
+			Severity: Warn,
+			Message:  "opencode version output could not be parsed — cannot map to a sandbox image tag",
+			Detail:   parseErr.Error(),
+		}
+	}
+
+	image, mapped := sandbox.ImageForHostMajor(major)
+	if !mapped {
+		return CheckResult{
+			Name:        sandboxVersionName,
+			Severity:    Warn,
+			Message:     fmt.Sprintf("host opencode v%d has no mapped sandbox image (available: :v1 for major 1, :v2 for major 2)", major),
+			InstallHint: "Install opencode major 1 or 2, or pass --image to `uf sandbox` explicitly",
+		}
+	}
+
+	// The mapped constants always carry a tag; the fallback keeps
+	// the message honest if that ever changes.
+	tag := image
+	if idx := strings.LastIndexByte(image, ':'); idx >= 0 {
+		tag = image[idx:]
+	}
+	return CheckResult{
+		Name:     sandboxVersionName,
+		Severity: Pass,
+		Message:  fmt.Sprintf("host opencode v%d → sandbox image %s (%s)", major, tag, image),
+		Detail:   path,
+	}
+}
+
+// sandboxGroupName is the CheckGroup name that carries the
+// sandbox-version result in doctor output. It doubles as the
+// config `doctor.skip` key for skipping the whole group
+// (filterSkippedChecks matches it case-insensitively), alongside
+// the result-level `sandbox version` name.
+const sandboxGroupName = "Sandbox"
+
+// checkSandboxGroup wraps checkSandboxVersion in the "Sandbox"
+// group so Run includes it unconditionally (SBX-FR-050, design.md
+// D6). The group is unconditional rather than an
+// appendConditionalGroups entry because the check reports exactly
+// when it is most informative: with opencode absent the check
+// still runs and tells the user why `uf sandbox` cannot
+// auto-select an image (spec scenario "Doctor handles missing
+// opencode"). Since the check never reports Fail, a degraded host
+// adds a Warn without failing doctor's exit code by itself.
+func checkSandboxGroup(opts *Options) CheckGroup {
+	return CheckGroup{
+		Name:    sandboxGroupName,
+		Results: []CheckResult{checkSandboxVersion(opts)},
+	}
+}
+
 // parseFrontmatter extracts YAML frontmatter from a Markdown file.
 // Per research.md R6: split on --- delimiters, unmarshal with yaml.v3.
 func parseFrontmatter(data []byte) (map[string]interface{}, error) {
@@ -2261,14 +2538,17 @@ const reviewPluginRuntimeRemediation = "install Node.js 22 and npm 11 (or run th
 const reviewPluginInstallRemediation = "run npm install --ignore-scripts --omit=dev --no-package-lock in .opencode (through npm 11, e.g. npx -y npm@11.6.2, when npm 10 crashes resolving devDependencies), then rerun uf init"
 
 // reviewPluginPackages lists the direct runtime npm packages declared by the
-// scaffolded review plugin manifest (design D13). The scaffold ships no
-// devDependencies (activation installs with --omit=dev, and generated
-// projects never run the plugin suite), so only runtime packages are
-// expected under node_modules. Order is significant: it
-// is the deterministic iteration order for the manifest-install and
-// dependency presence checks.
+// scaffolded review plugin manifest (design D13): the v1 plugin SDK
+// (@opencode-ai/plugin), the v2 plugin SDK (@opencode/plugin, pinned at 2.6.6
+// by the dual-emission mirror per SC-FR-030 and design D5), and zod. The
+// scaffold ships no devDependencies (activation installs with --omit=dev,
+// and generated projects never run the plugin suite), so only runtime
+// packages are expected under node_modules. Order is significant: it mirrors
+// the embedded manifest's declaration order and is the deterministic
+// iteration order for the manifest-install and dependency presence checks.
 var reviewPluginPackages = []string{
 	"@opencode-ai/plugin",
+	"@opencode/plugin",
 	"zod",
 }
 
@@ -2583,7 +2863,9 @@ func checkReviewPluginDependencies(opts *Options) CheckResult {
 
 // checkReviewPluginRuntime resolves and parses the exact Node.js or npm
 // version, then verifies it falls in the supported range (Node 20-24,
-// npm 10-11) per design D12. Reports the precise detected version. A
+// npm 10-11) per design D12. Parsing delegates to the shared
+// runtimeversion helper (SC-FR-025): doctor MUST NOT keep a second
+// version detector. Reports the precise detected version. A
 // supported npm 10 still warns when the target's manifest declares
 // devDependencies: a lockless install resolves them even under --omit=dev,
 // and the vitest 5 peer graph crashes npm 10.9.9's Arborist (design D2a).
@@ -2610,7 +2892,7 @@ func checkReviewPluginRuntime(opts *Options, name string, allowVPrefix bool) Che
 			InstallHint: reviewPluginRuntimeRemediation,
 		}
 	}
-	parsed, parseErr := parseExactSemver(string(output), allowVPrefix)
+	parsed, parseErr := runtimeversion.Parse(output, allowVPrefix)
 	if parseErr != nil {
 		return CheckResult{
 			Name:        name + " version",
@@ -2790,7 +3072,7 @@ func isRegularFile(path string) bool {
 // reviewPluginRuntimeSupported reports whether the parsed version is in the
 // supported range for the named runtime per design D12: Node 20 through 24,
 // npm 10 through 11 (inclusive).
-func reviewPluginRuntimeSupported(name string, v exactSemver) bool {
+func reviewPluginRuntimeSupported(name string, v runtimeversion.Version) bool {
 	switch name {
 	case "node":
 		return v.Major >= 20 && v.Major <= 24
@@ -2801,78 +3083,238 @@ func reviewPluginRuntimeSupported(name string, v exactSemver) bool {
 	}
 }
 
-// exactSemver is a parsed major.minor.patch semantic version.
-type exactSemver struct {
-	Major uint32
-	Minor uint32
-	Patch uint32
-}
+// reviewMatrixGroupName is the report group the review matrix check
+// populates (specs/038 User Story 3).
+const reviewMatrixGroupName = "Review Matrix"
 
-// String returns the canonical "X.Y.Z" rendering of the version.
-func (v exactSemver) String() string {
-	return fmt.Sprintf("%d.%d.%d", v.Major, v.Minor, v.Patch)
-}
+// reviewMatrixFileName names the deployed review matrix in result
+// entries, matching the file-centric naming checkDCPConfig uses for
+// per-file results (".opencode/dcp.jsonc").
+const reviewMatrixFileName = ".uf/review-matrix.yaml"
 
-// parseExactSemver parses version command output into an exact semantic
-// version. It mirrors the scaffold activation parser (design D12): one
-// terminal LF or CRLF is permitted, then ASCII space and tab are trimmed at
-// both edges. The remaining value MUST match the anchored ASCII pattern
+// checkReviewMatrix builds the "Review Matrix" group: the doctor-side
+// missing-reviewer advisory (specs/038 FR-011), the disabled-security
+// warning (FR-017), and the superseding-pair suppression shared with the
+// uf init merge (FR-020).
 //
-//	(v?)(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)
+// It returns nil — the group is skipped entirely — when the target has no
+// .uf/review-matrix.yaml. FR-011's advisory targets a STALE matrix: a
+// shipped reviewer missing relative to the enrollment the current release
+// ships. A repo without the file never scaffolded one, and the Scaffolded
+// Files group already fails unscaffolded repos, so emitting
+// every-reviewer-missing noise (six reviewers × four modes) for every
+// non-uf directory doctor runs against would bury the signal. This
+// mirrors checkReviewPlugins' nil-on-absent-manifest contract (SC-FR-005):
+// existing projects without the artifact are unaffected.
 //
-// where the optional `v` prefix is accepted only when allowVPrefix is true
-// (Node yes, npm no). Leading-zero components, non-ASCII digits, signs,
-// embedded whitespace, prerelease/build metadata, extra lines, and
-// components above the platform unsigned 32-bit limit are all rejected.
-// Length and overflow are checked before integer conversion.
-func parseExactSemver(output string, allowVPrefix bool) (exactSemver, error) {
-	value := strings.TrimSuffix(output, "\r\n")
-	value = strings.TrimSuffix(value, "\n")
-	value = strings.Trim(value, " \t")
-	if allowVPrefix {
-		value = strings.TrimPrefix(value, "v")
-	}
-	parts := strings.Split(value, ".")
-	if len(parts) != 3 {
-		return exactSemver{}, fmt.Errorf("version must contain exactly three ASCII decimal components")
+// The check performs no network I/O and writes nothing: it reads the
+// deployed matrix through the injected ReadFile seam (defaults() fills it
+// with os.ReadFile in production), validates against the embedded
+// canonical schema and capabilities via the narrow scaffold accessors,
+// and reads embedded assets only.
+func checkReviewMatrix(opts *Options) *CheckGroup {
+	// The nil fallback mirrors checkDCPConfig: defaults() already fills
+	// opts.ReadFile with os.ReadFile, so production behavior is
+	// unchanged, while direct check calls with a zero-value Options
+	// still read the real filesystem.
+	readFile := opts.ReadFile
+	if readFile == nil {
+		readFile = os.ReadFile
 	}
 
-	components := [3]uint32{}
-	for index, part := range parts {
-		component, err := parseSemverComponent(part)
-		if err != nil {
-			return exactSemver{}, fmt.Errorf("version component %d: %w", index+1, err)
-		}
-		components[index] = component
+	matrixData, err := readFile(filepath.Join(opts.TargetDir, ".uf", "review-matrix.yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
 	}
-	return exactSemver{Major: components[0], Minor: components[1], Patch: components[2]}, nil
+
+	group := &CheckGroup{
+		Name:    reviewMatrixGroupName,
+		Results: []CheckResult{},
+	}
+	if err != nil {
+		// Present but unreadable (permissions, dangling symlink): the
+		// check cannot run, and silently skipping would hide the very
+		// state it exists to surface. A Warn names the failure without
+		// failing doctor over an environment problem.
+		group.Results = append(group.Results, CheckResult{
+			Name:     reviewMatrixFileName,
+			Severity: Warn,
+			Message:  fmt.Sprintf("could not read the review matrix: %v", err),
+		})
+		return group
+	}
+
+	group.Results = append(group.Results, reviewMatrixResults(matrixData)...)
+	return group
 }
 
-// parseSemverComponent parses a single dotted version component as an ASCII
-// decimal uint32. It rejects empty values, leading zeroes, non-ASCII digits,
-// and values that exceed the unsigned 32-bit range. Length is checked before
-// conversion to short-circuit grossly oversized input.
-func parseSemverComponent(value string) (uint32, error) {
-	if value == "" {
-		return 0, fmt.Errorf("component is empty")
+// reviewMatrixResults evaluates the deployed review matrix bytes against
+// the shipped enrollment and returns the group's result set: one
+// validation advisory when the matrix fails validation (FR-011 second
+// sentence), the per-(reviewer, mode) advisories otherwise, or a single
+// Pass result when every shipped reviewer is listed, disabled, or
+// superseded everywhere. Reviewers are evaluated in sorted name order and
+// modes in ReviewModes order, so the result sequence is deterministic.
+func reviewMatrixResults(matrixData []byte) []CheckResult {
+	schemaData, err := scaffold.ReviewMatrixSchema()
+	if err != nil {
+		return reviewMatrixInternalError("read embedded review matrix schema", err)
 	}
-	if len(value) > 1 && value[0] == '0' {
-		return 0, fmt.Errorf("leading zeroes are not allowed")
-	}
-	if len(value) > 10 {
-		return 0, fmt.Errorf("component exceeds uint32")
+	capabilitiesData, err := scaffold.ReviewerCapabilities()
+	if err != nil {
+		return reviewMatrixInternalError("read embedded reviewer capabilities", err)
 	}
 
-	var parsed uint32
-	for _, character := range []byte(value) {
-		if character < '0' || character > '9' {
-			return 0, fmt.Errorf("component must contain ASCII digits only")
-		}
-		digit := uint32(character - '0')
-		if parsed > (^uint32(0)-digit)/10 {
-			return 0, fmt.Errorf("component exceeds uint32")
-		}
-		parsed = parsed*10 + digit
+	// Validation first, fail-closed (FR-002), exactly as the merge does:
+	// on failure one advisory carries the wrapped validation error and
+	// names the offending entry, standing in for the missing-reviewer
+	// check on this run — and the FR-017 security warning stays
+	// suspended too, because an invalid disabled entry cannot be
+	// trusted to say who is disabled. Both checks resume once the entry
+	// is fixed (FR-011 second sentence). Fail severity matches the
+	// models' "required item ... invalid" contract: an invalid matrix
+	// blocks the init merge and dispatch validation alike.
+	if err := schemas.ValidateReviewMatrix(schemaData, matrixData, capabilitiesData); err != nil {
+		return []CheckResult{{
+			Name:        reviewMatrixFileName,
+			Severity:    Fail,
+			Message:     fmt.Sprintf("invalid review matrix: %v — fix the invalid entry; missing-reviewer advisories resume once the matrix validates", err),
+			InstallHint: "Fix the disabled entry in .uf/review-matrix.yaml",
+		}}
 	}
-	return parsed, nil
+
+	shipped, err := schemas.ShippedReviewers(capabilitiesData)
+	if err != nil {
+		return reviewMatrixInternalError("derive shipped reviewers", err)
+	}
+	securityClass, err := schemas.SecurityClassReviewers(capabilitiesData)
+	if err != nil {
+		return reviewMatrixInternalError("derive security-class reviewers", err)
+	}
+
+	// Post-validation the matrix decodes cleanly; alias-referenced
+	// advisor lists resolve here (yaml.Unmarshal follows anchors), which
+	// is the correct read-only semantics — the advisory reports the
+	// effective matrix dispatch schedules, while the merge's Node pass
+	// skips aliases because it must write bytes back.
+	var matrix struct {
+		Advisor  map[string][]string `yaml:"advisor"`
+		Disabled any                 `yaml:"disabled"`
+	}
+	if err := yaml.Unmarshal(matrixData, &matrix); err != nil {
+		return reviewMatrixInternalError("parse review matrix advisor entries", err)
+	}
+
+	// A mode with no advisor list is vacuously missing every shipped
+	// reviewer — the doctor-side mirror of the T010 materialization
+	// decision: an absent list is never read as "nothing to check", or
+	// the advised `uf init` could never fulfill its half of the
+	// remediation (FR-005/FR-008).
+	listedByMode := make(map[string]map[string]bool, len(matrix.Advisor))
+	for mode, agents := range matrix.Advisor {
+		members := make(map[string]bool, len(agents))
+		for _, agent := range agents {
+			members[agent] = true
+		}
+		listedByMode[mode] = members
+	}
+	disabled := scaffold.NewDisabledSet(matrix.Disabled)
+
+	reviewerNames := make([]string, 0, len(shipped))
+	for name := range shipped {
+		reviewerNames = append(reviewerNames, name)
+	}
+	slices.Sort(reviewerNames)
+
+	var advisories []CheckResult
+	for _, reviewer := range reviewerNames {
+		superseders := scaffold.SupersedersOf(reviewer)
+		for _, mode := range scaffold.ReviewModes() {
+			switch {
+			case disabled.IsDisabled(reviewer, mode):
+				// FR-017: a disabled security-class reviewer always
+				// warns, even when listed in the mode's advisor (the
+				// disabled pair still suppresses its dispatch, FR-004),
+				// so disabling the security review layer is never
+				// invisible. Non-security suppression stays silent by
+				// design — disabled is the documented opt-out.
+				if securityClass[reviewer] {
+					advisories = append(advisories, CheckResult{
+						Name:     reviewer,
+						Severity: Warn,
+						Message: fmt.Sprintf("security-class reviewer '%s' is disabled for '%s' — security review coverage is off for that mode; remove '%s' from disabled[%s] to restore it",
+							reviewer, mode, reviewer, mode),
+						Detail: reviewMatrixAdvisoryDetail(reviewer, mode),
+					})
+				}
+			case listedByMode[mode][reviewer]:
+				// Listed: the healthy state, nothing to report.
+			case supersedersListed(superseders, listedByMode[mode]):
+				// FR-020: the mode lists a superseding reviewer, so the
+				// superseded reviewer is intentionally absent here.
+			default:
+				advisories = append(advisories, CheckResult{
+					Name:     reviewer,
+					Severity: Warn,
+					Message: fmt.Sprintf("shipped reviewer '%s' missing from '%s' advisor and not disabled — re-run 'uf init' or add to disabled[%s]",
+						reviewer, mode, mode),
+					Detail: reviewMatrixAdvisoryDetail(reviewer, mode),
+				})
+			}
+		}
+	}
+
+	if len(advisories) == 0 {
+		return []CheckResult{{
+			Name:     reviewMatrixFileName,
+			Severity: Pass,
+			Message:  "all shipped review-capable personas are listed or disabled in every dispatch mode",
+		}}
+	}
+	return advisories
+}
+
+// supersedersListed reports whether any of the superseding reviewers is
+// a member of the mode's advisor list. An empty superseder set or an
+// absent mode list never suppresses.
+func supersedersListed(superseders []string, members map[string]bool) bool {
+	for _, superseder := range superseders {
+		if members[superseder] {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewMatrixAdvisoryDetail renders the machine-parseable advisory
+// payload (specs/038 data-model "Doctor Advisory"): reviewer and mode as
+// a compact JSON object in CheckResult.Detail, the message template in
+// CheckResult.Message. Stable fields — not prose — are what FR-019 pins,
+// so prose-only governance cannot regress the payload silently.
+func reviewMatrixAdvisoryDetail(reviewer, mode string) string {
+	payload, err := json.Marshal(struct {
+		Reviewer string `json:"reviewer"`
+		Mode     string `json:"mode"`
+	}{reviewer, mode})
+	if err != nil {
+		// Unreachable: marshalling two plain strings cannot fail. An
+		// empty detail degrades the advisory to prose-only rather than
+		// failing the check over an impossible encoding error.
+		return ""
+	}
+	return string(payload)
+}
+
+// reviewMatrixInternalError renders the single Warn result the check
+// degrades to when an input it cannot proceed without — an embedded
+// asset, the enrollment derivation, or a post-validation decode — fails.
+// All of these are unreachable with the embedded canonical assets (the
+// same bytes the merge validates against); the branch exists so the
+// check fails visibly instead of silently vacating behind an empty set.
+func reviewMatrixInternalError(op string, err error) []CheckResult {
+	return []CheckResult{{
+		Name:     reviewMatrixFileName,
+		Severity: Warn,
+		Message:  fmt.Sprintf("review matrix check could not run: %s: %v", op, err),
+	}}
 }

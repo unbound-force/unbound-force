@@ -21,6 +21,7 @@ func TestRunInit_FreshDir(t *testing.T) {
 		force:     false,
 		version:   "1.0.0-test",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("runInit() error: %v", err)
@@ -35,8 +36,8 @@ func TestRunInit_FreshDir(t *testing.T) {
 	// The exact count is environment-dependent: review plugin activation
 	// appends the activation-gated plugin sources to the created set only
 	// when Node/npm/OpenCode are present and the install plus probes
-	// succeed. With 93 total embedded assets, minus 1 non-deployed
-	// (devcontainer) and 4 activation-gated plugins, the base count is 88
+	// succeed. With 98 total embedded assets, minus 1 non-deployed
+	// (devcontainer) and 4 activation-gated plugins, the base count is 95
 	// (the meta-prompt pack, its custom template, and the model-matrix
 	// classifier subagent joined the deployed set with the
 	// model-matrix-scaffold-deployment change; .uf/preflight.yaml and
@@ -49,9 +50,17 @@ func TestRunInit_FreshDir(t *testing.T) {
 	// lib/gh-error.ts joined with fix-feedback-reply-followups;
 	// lib/report-recovery.ts joined with report-time delegation
 	// failure recovery;
-	// lib/review-threads.ts joined with resolve-rejected-review-threads).
+	// lib/review-threads.ts joined with resolve-rejected-review-threads;
+	// lib/review-matrix-disabled.ts joined with
+	// merge-shipped-reviewers-into-matrix; packs/action.md and
+	// .uf/schemas/review-dispatch/v1.1.0.schema.json joined with
+	// finding-action-verdict; lib/agent-executor-v2.ts and
+	// lib/executor-watchdog.ts joined with the opencode v2
+	// migration phase 1 invoke-agent port; lib/gh-spawn.ts and
+	// .uf/schemas/review-dispatch/v1.2.0.schema.json joined with the
+	// review-dispatch v1+v2 port).
 	// Activation adds all four gated plugin sources at once, yielding
-	// [88-92]. The scaffold-level asset inventory and drift tests pin
+	// [95-99]. The scaffold-level asset inventory and drift tests pin
 	// the exact asset list, so this CLI check asserts any count in
 	// that range.
 	// (devcontainer excluded — OS-specific, generated per-user by
@@ -76,8 +85,8 @@ func TestRunInit_FreshDir(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("expected 'N files processed' line in output, got:\n%s", output)
-	} else if fileCount < 88 || fileCount > 92 {
-		t.Errorf("expected files processed in [88-92], got %d:\n%s", fileCount, output)
+	} else if fileCount < 95 || fileCount > 99 {
+		t.Errorf("expected files processed in [95-99], got %d:\n%s", fileCount, output)
 	}
 
 	// Verify a user-owned file was created
@@ -103,6 +112,7 @@ func TestRunInit_ForceFlag(t *testing.T) {
 		force:     false,
 		version:   "1.0.0",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("first runInit() error: %v", err)
@@ -127,6 +137,7 @@ func TestRunInit_ForceFlag(t *testing.T) {
 		force:     true,
 		version:   "1.0.0",
 		stdout:    &buf,
+		refresh:   noRefresh,
 	})
 	if err != nil {
 		t.Fatalf("force runInit() error: %v", err)
@@ -171,6 +182,15 @@ func TestInitCmd_Execute_CreatesFiles(t *testing.T) {
 		t.Fatalf("chdir: %v", err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(original) })
+
+	// Opt out of the customization refresh, which would run a model.
+	if err := os.MkdirAll(".uf", 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	skip := "setup:\n  tools:\n    opencode:\n      method: skip\n"
+	if err := os.WriteFile(filepath.Join(".uf", "config.yaml"), []byte(skip), 0o644); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
 
 	cmd := newInitCmd()
 	var buf bytes.Buffer
@@ -437,15 +457,54 @@ func TestNewSetupCmd_FlagRegistered(t *testing.T) {
 	if yesFlag == nil {
 		t.Error("expected --yes flag")
 	}
+	// SETUP-FR-002: the --opencode value flag documents its accepted
+	// set, and the Long help names the opt-in v2 path.
+	opencodeFlag := cmd.Flags().Lookup("opencode")
+	if opencodeFlag == nil {
+		t.Fatal("expected --opencode flag")
+	}
+	if !strings.Contains(opencodeFlag.Usage, "v1 or v2") {
+		t.Errorf("expected --opencode usage to name the accepted set, got %q", opencodeFlag.Usage)
+	}
+	if !strings.Contains(cmd.Long, "--opencode v2") {
+		t.Errorf("expected Long help to mention --opencode v2:\n%s", cmd.Long)
+	}
 }
 
 func TestSetupParamsStruct(t *testing.T) {
 	_ = setupParams{
-		targetDir: ".",
-		dryRun:    true,
-		yesFlag:   true,
-		stdout:    nil,
-		stderr:    nil,
+		targetDir:          ".",
+		dryRun:             true,
+		yesFlag:            true,
+		opencodeMajor:      "v2",
+		opencodeMajorGiven: true,
+		stdout:             nil,
+		stderr:             nil,
+	}
+}
+
+// TestNewSetupCmd_OpencodeInvalidValueFailsClosed runs the real
+// command path with an invalid --opencode value and verifies the
+// fail-closed abort: the command errors naming the received value
+// and the accepted set, before any install or detection step.
+func TestNewSetupCmd_OpencodeInvalidValueFailsClosed(t *testing.T) {
+	dir := t.TempDir()
+	cmd := newSetupCmd()
+	root := &cobra.Command{Use: "uf"}
+	root.AddCommand(cmd)
+	var out bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&out)
+	root.SetArgs([]string{"setup", "--dir", dir, "--opencode", "V2"})
+
+	err := root.Execute()
+	if err == nil {
+		t.Fatal("expected the invalid --opencode value to fail the command")
+	}
+	for _, want := range []string{`"V2"`, `"v1"`, `"v2"`, "no default fallback"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error %q missing %q", err, want)
+		}
 	}
 }
 
@@ -467,7 +526,11 @@ func TestNewSetupCmd_HelpDoesNotPanic(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"setup", "--help"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSetupCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Fatalf("unexpected error executing --help: %v", err)
 	}
 }
@@ -478,7 +541,11 @@ func TestNewSetupCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"setup", "--dir", dir})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newSetupCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected setup error: %v", err)
 	}
 }
@@ -489,7 +556,11 @@ func TestNewDoctorCmd_ExecuteCoversRunE(t *testing.T) {
 	root := &cobra.Command{Use: "uf"}
 	root.AddCommand(cmd)
 	root.SetArgs([]string{"doctor", "--dir", dir, "--format", "text"})
-	if err := root.Execute(); err != nil {
+	ran, err := root.ExecuteC()
+	if ran != cmd {
+		t.Errorf("root.ExecuteC() ran %q, want the command newDoctorCmd built", ran.CommandPath())
+	}
+	if err != nil {
 		t.Logf("expected doctor error: %v", err)
 	}
 }
