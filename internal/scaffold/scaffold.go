@@ -71,7 +71,7 @@ type Options struct {
 	DryRun       bool                                            // When true, configureOpencodeJSON() skips writing
 	Stealth      bool                                            // Local-only: hide scaffolded files from git, leave tracked files unmodified
 	Check        bool                                            // Verify git-cleanliness without writing (requires Stealth)
-	Lang         string                                          // Language for convention pack selection (auto-detect if empty)
+	Lang         string                                          // Comma-separated languages for convention pack selection (auto-detect if empty)
 	Version      string                                          // Version string for marker comment (default: "dev")
 	Stdout       io.Writer                                       // Writer for summary output (default: os.Stdout)
 	LookPath     func(string) (string, error)                    // Finds a binary in PATH (default: exec.LookPath)
@@ -192,16 +192,15 @@ func Run(opts Options) (*Result, error) {
 		opts.Stdout = os.Stdout
 	}
 
-	// Resolve language for convention pack selection
-	lang := opts.Lang
-	langExplicit := lang != ""
-	if lang == "" {
-		lang = detectLang(opts.TargetDir)
+	// Resolve the languages for convention pack selection: --lang
+	// (comma-separated) wins, else every language detected. An empty
+	// list means no language is known (issue #1931).
+	langs := parseLangs(opts.Lang)
+	langExplicit := len(langs) > 0
+	if !langExplicit {
+		langs = detectLangs(opts.TargetDir)
 	}
-	langDetected := lang != ""
-	if lang == "" {
-		lang = "default"
-	}
+	langDetected := len(langs) > 0
 
 	// Stealth mode (--stealth) is a local-only variant that keeps the
 	// working tree git-clean by hiding scaffolded files via
@@ -232,7 +231,9 @@ func Run(opts Options) (*Result, error) {
 		// .gitignore first, then both override stubs.
 		subResults := append([]subToolResult{giResult}, overrideResults...)
 		result := &Result{}
-		printSummary(opts.Stdout, opts.DivisorOnly, langExplicit, langDetected, result, subResults)
+		// No pack is deployed here, so the language note does not
+		// apply: report the language as known.
+		printSummary(opts.Stdout, opts.DivisorOnly, langExplicit, true, result, subResults)
 		return result, nil
 	}
 
@@ -285,18 +286,18 @@ func Run(opts Options) (*Result, error) {
 			return nil
 		}
 
-		// Convention pack language filter (DivisorOnly mode only;
-		// full scaffold deploys all packs)
-		if opts.DivisorOnly && !shouldDeployPack(relPath, lang) {
-			return nil
-		}
-
 		// Map asset paths to output paths:
 		//   opencode/   -> .opencode/
 		//   openspec/   -> openspec/
 		//   uf/         -> .uf/
 		outRel := mapAssetPath(relPath)
 		outPath := filepath.Join(opts.TargetDir, outRel)
+
+		// Convention pack language filter (issue #1931): packs for
+		// languages the repo does not use are not created.
+		if !packSelected(relPath, langs, opts.DivisorOnly, outPath) {
+			return nil
+		}
 
 		// Read embedded content
 		content, err := assets.ReadFile(path)
@@ -442,7 +443,7 @@ func Run(opts Options) (*Result, error) {
 		if !opts.DivisorOnly {
 			overrideResults = ensureOverrideStubs(&opts)
 		}
-		agentsResult = ensureAGENTSmdPackSection(&opts, lang)
+		agentsResult = ensureAGENTSmdPackSection(&opts, langs)
 		agentsSiblingResult = ensureAGENTSmdSiblingSection(&opts)
 		// Deploy .opencode/.gitignore (SC-FR-015, design D9). Runs
 		// ungated by DivisorOnly: --divisor deploys .opencode/
@@ -946,11 +947,11 @@ var alwaysDeployedPacks = map[string]bool{
 }
 
 // shouldDeployPack returns true if the convention pack file
-// should be deployed for the given resolved language. Always
+// should be deployed for the given resolved languages. Always
 // deploys default packs. For language-specific packs, only
-// deploys the matching language. Non-pack files always return
-// true.
-func shouldDeployPack(relPath, lang string) bool {
+// deploys the packs of the listed languages. Non-pack files
+// always return true.
+func shouldDeployPack(relPath string, langs []string) bool {
 	if !isConventionPack(relPath) {
 		return true // Not a pack file — always deploy
 	}
@@ -962,16 +963,55 @@ func shouldDeployPack(relPath, lang string) bool {
 		return true
 	}
 	// Deploy language-specific pack and its custom extension
-	if name == lang || name == lang+"-custom" {
-		return true
+	for _, lang := range langs {
+		if name == lang || name == lang+"-custom" {
+			return true
+		}
 	}
 	return false
 }
 
-// detectLang auto-detects the project language by checking for
-// well-known marker files in the target directory. Returns ""
-// if no language can be detected.
-func detectLang(targetDir string) string {
+// packSelected reports whether the scaffold walk processes the
+// asset at relPath, written to outPath, given the resolved
+// languages (issue #1931). Non-pack assets and packs
+// shouldDeployPack accepts are always processed. With no known
+// language a full init keeps deploying every pack, while
+// DivisorOnly deploys only the language-agnostic ones. A pack
+// already on disk is always processed, so init keeps it current
+// and never drops it; packs a repo removed are not recreated.
+func packSelected(relPath string, langs []string, divisorOnly bool, outPath string) bool {
+	if shouldDeployPack(relPath, langs) {
+		return true
+	}
+	if len(langs) == 0 && !divisorOnly {
+		return true
+	}
+	_, err := os.Stat(outPath)
+	return err == nil
+}
+
+// parseLangs splits a comma-separated --lang value into its
+// trimmed, lower-cased, de-duplicated languages. Returns nil
+// for an empty value.
+func parseLangs(value string) []string {
+	var langs []string
+	seen := map[string]bool{}
+	for _, part := range strings.Split(value, ",") {
+		lang := strings.ToLower(strings.TrimSpace(part))
+		if lang == "" || seen[lang] {
+			continue
+		}
+		seen[lang] = true
+		langs = append(langs, lang)
+	}
+	return langs
+}
+
+// detectLangs auto-detects the project languages by checking for
+// well-known marker files in the target directory. Returns every
+// language found, once each, in marker order, or nil if no
+// language can be detected.
+func detectLangs(targetDir string) []string {
 	markers := []struct {
 		file string
 		lang string
@@ -987,12 +1027,16 @@ func detectLang(targetDir string) string {
 		{"Pipfile", "python"},
 		{"Cargo.toml", "rust"},
 	}
+	var langs []string
 	for _, m := range markers {
+		if slices.Contains(langs, m.lang) {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(targetDir, m.file)); err == nil {
-			return m.lang
+			langs = append(langs, m.lang)
 		}
 	}
-	return ""
+	return langs
 }
 
 // applyVersionMarker returns content with the format-appropriate version
@@ -2726,7 +2770,7 @@ func readAGENTSmd(opts *Options, name string) (content []byte, res subToolResult
 // heading already exists, the file is not modified. Skips if AGENTS.md
 // does not exist (nothing to append to).
 // Uses opts.ReadFile/WriteFile for testability (dependency injection).
-func ensureAGENTSmdPackSection(opts *Options, lang string) subToolResult {
+func ensureAGENTSmdPackSection(opts *Options, langs []string) subToolResult {
 	agentsPath := filepath.Join(opts.TargetDir, "AGENTS.md")
 
 	// Symlink guard (SC-FR-025): refuse escapes and loops before any
@@ -2747,7 +2791,7 @@ func ensureAGENTSmdPackSection(opts *Options, lang string) subToolResult {
 		}
 	}
 
-	packs := collectDeployedPacks(lang, opts.TargetDir)
+	packs := collectDeployedPacks(langs, opts.TargetDir)
 	var section strings.Builder
 	section.WriteString("\n" + agentsmdPackMarker + "\n\n")
 	section.WriteString("This repository uses convention packs scaffolded by\n")
@@ -2875,11 +2919,11 @@ func hasRuleContent(path string) bool {
 }
 
 // collectDeployedPacks returns the list of convention pack filenames
-// that would be deployed for the given resolved language. The list
+// that would be deployed for the given resolved languages. The list
 // always includes the language-agnostic packs (default, severity,
 // action, content, ci, review-voice, and meta-prompt; all but
-// severity and action with their custom template). Language-specific packs are added when lang is not
-// "default".
+// severity and action with their custom template). The packs of
+// each listed language are added; "default" adds none.
 //
 // When root is non-empty, each *-custom.md entry is checked with
 // hasRuleContent against the file on disk at
@@ -2887,7 +2931,7 @@ func hasRuleContent(path string) bool {
 // returned list. Non-custom packs are always included regardless of
 // root. When root is empty the function behaves as before (all packs
 // returned, no filesystem access).
-func collectDeployedPacks(lang, root string) []string {
+func collectDeployedPacks(langs []string, root string) []string {
 	candidates := []string{
 		"default.md",
 		"default-custom.md",
@@ -2902,8 +2946,10 @@ func collectDeployedPacks(lang, root string) []string {
 		"meta-prompt.md",
 		"meta-prompt-custom.md",
 	}
-	if lang != "" && lang != "default" {
-		candidates = append(candidates, lang+".md", lang+"-custom.md")
+	for _, lang := range langs {
+		if lang != "default" {
+			candidates = append(candidates, lang+".md", lang+"-custom.md")
+		}
 	}
 	return filterEmptyCustomPacks(candidates, root)
 }
@@ -3340,8 +3386,12 @@ func printSubToolResults(w io.Writer, subResults []subToolResult) {
 // detection warnings, divisor hints, or numbered next steps.
 func printNextSteps(w io.Writer, divisorOnly, langExplicit, langDetected bool, subResults []subToolResult) {
 	_, _ = fmt.Fprintln(w)
-	if divisorOnly && !langExplicit && !langDetected {
-		_, _ = fmt.Fprintln(w, "  note: language not detected; deployed default convention pack only. Use --lang to specify.")
+	if !langExplicit && !langDetected {
+		if divisorOnly {
+			_, _ = fmt.Fprintln(w, "  note: language not detected; deployed default convention pack only. Use --lang to specify.")
+		} else {
+			_, _ = fmt.Fprintln(w, "  note: language not detected; deployed every language's convention packs. Use --lang to specify.")
+		}
 		_, _ = fmt.Fprintln(w)
 	}
 	if divisorOnly {

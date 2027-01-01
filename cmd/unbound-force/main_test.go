@@ -208,6 +208,29 @@ func TestInitCmd_Execute_CreatesFiles(t *testing.T) {
 	}
 }
 
+// TestInitCmd_LangHelp pins that the --lang help describes what
+// a full init does with convention packs (issue #1931).
+func TestInitCmd_LangHelp(t *testing.T) {
+	cmd := newInitCmd()
+	for _, want := range []string{
+		"Convention packs for languages the project does not use are\nnot created.",
+		"comma-separated (for example --lang go,typescript)",
+		"every language found",
+		"a full init deploys\nevery language's packs",
+		"Packs already on disk are kept and\nupdated",
+	} {
+		if !strings.Contains(cmd.Long, want) {
+			t.Errorf("init help missing %q", want)
+		}
+	}
+	if strings.Contains(cmd.Long, "(auto-detected from go.mod, package.json,\netc. if not provided)") {
+		t.Error("init help still carries the old --lang text")
+	}
+	if f := cmd.Flags().Lookup("lang"); f == nil || !strings.Contains(f.Usage, "comma-separated") {
+		t.Error("--lang usage does not say it takes several languages")
+	}
+}
+
 func TestVersionCmd_Output(t *testing.T) {
 	cmd := newVersionCmd()
 	var buf bytes.Buffer

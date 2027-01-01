@@ -8024,27 +8024,29 @@ func TestIsDivisorAsset(t *testing.T) {
 	}
 }
 
-func TestDetectLang(t *testing.T) {
+func TestDetectLangs(t *testing.T) {
 	tests := []struct {
 		name     string
 		files    []string
-		expected string
+		expected []string
 	}{
-		{"go project", []string{"go.mod"}, "go"},
-		{"typescript tsconfig", []string{"tsconfig.json"}, "typescript"},
-		{"typescript package.json", []string{"package.json"}, "typescript"},
-		{"python pyproject.toml", []string{"pyproject.toml"}, "python"},
-		{"python setup.py", []string{"setup.py"}, "python"},
-		{"python setup.cfg", []string{"setup.cfg"}, "python"},
-		{"python requirements.txt", []string{"requirements.txt"}, "python"},
-		{"python tox.ini", []string{"tox.ini"}, "python"},
-		{"python Pipfile", []string{"Pipfile"}, "python"},
-		{"python pyproject takes priority", []string{"pyproject.toml", "setup.py", "requirements.txt"}, "python"},
-		{"rust project", []string{"Cargo.toml"}, "rust"},
-		{"no markers", []string{}, ""},
-		{"go takes priority over ts", []string{"go.mod", "package.json"}, "go"},
-		{"go takes priority over python", []string{"go.mod", "requirements.txt"}, "go"},
-		{"ts takes priority over python", []string{"tsconfig.json", "pyproject.toml"}, "typescript"},
+		{"go project", []string{"go.mod"}, []string{"go"}},
+		{"typescript tsconfig", []string{"tsconfig.json"}, []string{"typescript"}},
+		{"typescript package.json", []string{"package.json"}, []string{"typescript"}},
+		{"python pyproject.toml", []string{"pyproject.toml"}, []string{"python"}},
+		{"python setup.py", []string{"setup.py"}, []string{"python"}},
+		{"python setup.cfg", []string{"setup.cfg"}, []string{"python"}},
+		{"python requirements.txt", []string{"requirements.txt"}, []string{"python"}},
+		{"python tox.ini", []string{"tox.ini"}, []string{"python"}},
+		{"python Pipfile", []string{"Pipfile"}, []string{"python"}},
+		{"python markers counted once", []string{"pyproject.toml", "setup.py", "requirements.txt"}, []string{"python"}},
+		{"typescript markers counted once", []string{"tsconfig.json", "package.json"}, []string{"typescript"}},
+		{"rust project", []string{"Cargo.toml"}, []string{"rust"}},
+		{"no markers", []string{}, nil},
+		{"go and ts", []string{"go.mod", "package.json"}, []string{"go", "typescript"}},
+		{"go and python", []string{"go.mod", "requirements.txt"}, []string{"go", "python"}},
+		{"ts and python", []string{"tsconfig.json", "pyproject.toml"}, []string{"typescript", "python"}},
+		{"go, ts and python", []string{"pyproject.toml", "package.json", "go.mod"}, []string{"go", "typescript", "python"}},
 	}
 
 	for _, tt := range tests {
@@ -8055,11 +8057,51 @@ func TestDetectLang(t *testing.T) {
 					t.Fatalf("create marker %s: %v", f, err)
 				}
 			}
-			got := detectLang(dir)
-			if got != tt.expected {
-				t.Errorf("detectLang() = %q, want %q", got, tt.expected)
+			got := detectLangs(dir)
+			if !slices.Equal(got, tt.expected) {
+				t.Errorf("detectLangs() = %q, want %q", got, tt.expected)
 			}
 		})
+	}
+}
+
+func TestParseLangs(t *testing.T) {
+	tests := []struct {
+		value    string
+		expected []string
+	}{
+		{"", nil},
+		{"go", []string{"go"}},
+		{"go,typescript", []string{"go", "typescript"}},
+		{" Go , typescript ,go,, ", []string{"go", "typescript"}},
+		{",", nil},
+	}
+	for _, tt := range tests {
+		if got := parseLangs(tt.value); !slices.Equal(got, tt.expected) {
+			t.Errorf("parseLangs(%q) = %q, want %q", tt.value, got, tt.expected)
+		}
+	}
+}
+
+// TestShouldDeployPack_SeveralLangs pins that every listed
+// language keeps its packs (issue #1931).
+func TestShouldDeployPack_SeveralLangs(t *testing.T) {
+	langs := []string{"go", "typescript"}
+	for pack, want := range map[string]bool{
+		"go.md":                true,
+		"go-custom.md":         true,
+		"typescript.md":        true,
+		"typescript-custom.md": true,
+		"python.md":            false,
+		"python-custom.md":     false,
+		"default.md":           true,
+	} {
+		if got := shouldDeployPack("opencode/uf/packs/"+pack, langs); got != want {
+			t.Errorf("shouldDeployPack(%s, %q) = %v, want %v", pack, langs, got, want)
+		}
+	}
+	if shouldDeployPack("opencode/uf/packs/go.md", nil) {
+		t.Error("shouldDeployPack(go.md, nil) = true, want false")
 	}
 }
 
@@ -8126,7 +8168,7 @@ func TestShouldDeployPack(t *testing.T) {
 	for _, tt := range tests {
 		name := fmt.Sprintf("%s_lang=%s", filepath.Base(tt.relPath), tt.lang)
 		t.Run(name, func(t *testing.T) {
-			got := shouldDeployPack(tt.relPath, tt.lang)
+			got := shouldDeployPack(tt.relPath, []string{tt.lang})
 			if got != tt.expected {
 				t.Errorf("shouldDeployPack(%q, %q) = %v, want %v",
 					tt.relPath, tt.lang, got, tt.expected)
@@ -13838,7 +13880,7 @@ func TestEnsureAGENTSmdPackSection_NoAGENTSmd(t *testing.T) {
 		WriteFile: os.WriteFile,
 	}
 
-	result := ensureAGENTSmdPackSection(opts, "go")
+	result := ensureAGENTSmdPackSection(opts, []string{"go"})
 
 	if result.action != "skipped (no AGENTS.md)" {
 		t.Errorf("expected action 'skipped (no AGENTS.md)', got %q", result.action)
@@ -13860,7 +13902,7 @@ func TestEnsureAGENTSmdPackSection_ExistingWithoutSection(t *testing.T) {
 		WriteFile: os.WriteFile,
 	}
 
-	result := ensureAGENTSmdPackSection(opts, "go")
+	result := ensureAGENTSmdPackSection(opts, []string{"go"})
 
 	if result.action != "configured" {
 		t.Errorf("expected action 'configured', got %q", result.action)
@@ -13909,7 +13951,7 @@ func TestEnsureAGENTSmdPackSection_AlreadyConfigured(t *testing.T) {
 		WriteFile: os.WriteFile,
 	}
 
-	result := ensureAGENTSmdPackSection(opts, "go")
+	result := ensureAGENTSmdPackSection(opts, []string{"go"})
 
 	if result.action != "already configured" {
 		t.Errorf("expected action 'already configured', got %q", result.action)
@@ -13939,14 +13981,14 @@ func TestEnsureAGENTSmdPackSection_Idempotent(t *testing.T) {
 		WriteFile: os.WriteFile,
 	}
 
-	r1 := ensureAGENTSmdPackSection(opts, "go")
+	r1 := ensureAGENTSmdPackSection(opts, []string{"go"})
 	if r1.action != "configured" {
 		t.Errorf("first call: expected 'configured', got %q", r1.action)
 	}
 
 	content1, _ := os.ReadFile(agentsPath)
 
-	r2 := ensureAGENTSmdPackSection(opts, "go")
+	r2 := ensureAGENTSmdPackSection(opts, []string{"go"})
 	if r2.action != "already configured" {
 		t.Errorf("second call: expected 'already configured', got %q", r2.action)
 	}
@@ -14304,7 +14346,7 @@ func TestEnsureAGENTSmdSiblingSection_StealthModeNonModification(t *testing.T) {
 }
 
 func TestCollectDeployedPacks_Go(t *testing.T) {
-	packs := collectDeployedPacks("go", "")
+	packs := collectDeployedPacks([]string{"go"}, "")
 
 	expected := map[string]bool{
 		"default.md":             true,
@@ -14334,7 +14376,7 @@ func TestCollectDeployedPacks_Go(t *testing.T) {
 }
 
 func TestCollectDeployedPacks_TypeScript(t *testing.T) {
-	packs := collectDeployedPacks("typescript", "")
+	packs := collectDeployedPacks([]string{"typescript"}, "")
 
 	required := []string{"typescript.md", "review-voice.md", "review-voice-custom.md", "meta-prompt.md", "meta-prompt-custom.md"}
 	packSet := make(map[string]bool, len(packs))
@@ -14349,7 +14391,7 @@ func TestCollectDeployedPacks_TypeScript(t *testing.T) {
 }
 
 func TestCollectDeployedPacks_Default(t *testing.T) {
-	packs := collectDeployedPacks("default", "")
+	packs := collectDeployedPacks([]string{"default"}, "")
 
 	for _, p := range packs {
 		if p == "default.md" || p == "default-custom.md" ||
@@ -14472,7 +14514,7 @@ func TestCollectDeployedPacks_WithRoot_AllEmpty(t *testing.T) {
 		}
 	}
 
-	packs := collectDeployedPacks("go", dir)
+	packs := collectDeployedPacks([]string{"go"}, dir)
 
 	for _, p := range packs {
 		if strings.HasSuffix(p, "-custom.md") {
@@ -14513,7 +14555,7 @@ func TestCollectDeployedPacks_WithRoot_OnePopulated(t *testing.T) {
 		t.Fatalf("write go-custom.md: %v", err)
 	}
 
-	packs := collectDeployedPacks("go", dir)
+	packs := collectDeployedPacks([]string{"go"}, dir)
 
 	packSet := make(map[string]bool, len(packs))
 	for _, p := range packs {
@@ -14542,7 +14584,7 @@ func TestCollectDeployedPacks_WithRoot_OnePopulated(t *testing.T) {
 func TestCollectDeployedPacks_WithRoot_EmptyRootFallback(t *testing.T) {
 	// When root is "", all packs including empty custom packs are returned
 	// (backward-compatible behaviour; no filesystem access).
-	packs := collectDeployedPacks("go", "")
+	packs := collectDeployedPacks([]string{"go"}, "")
 
 	packSet := make(map[string]bool, len(packs))
 	for _, p := range packs {

@@ -2429,6 +2429,16 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- init-pack-language-filter: a plain `uf init` now filters
+  convention packs by language, as `--divisor` already did. It
+  detects every language a repo uses (go.mod, package.json,
+  pyproject.toml, ...), and `--lang` and `scaffold.language` take
+  a comma-separated list (`--lang go,typescript`). Packs for other
+  languages are not created, so packs a repo removed stay
+  removed; packs already on disk are kept and updated, in both
+  modes. With no language found, a full init still deploys every
+  language's packs and says so. The `--lang` help now describes
+  this. (Issue: #1931)
 - review-diff-git-max-buffer: branch diffs over 1 MiB no longer
   fail review diff capture with ENOBUFS. `defaultGitExec` now sets
   a 16 MiB `maxBuffer` (`GIT_EXEC_MAX_BUFFER_BYTES`, kept above the
