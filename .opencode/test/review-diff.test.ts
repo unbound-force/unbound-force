@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   BASE_REF_CANDIDATES,
+  MAX_DIFF_BYTES,
   captureReviewDiff,
   createCaptureReviewDiffTool,
   createReviewDiffDependencies,
@@ -16,7 +17,12 @@ import {
   type ReviewDiffError,
   type ReviewDiffResult,
 } from "../lib/review-diff.js"
-import type { GitExec } from "../lib/uf-workflow-types.js"
+import {
+  GIT_EXEC_MAX_BUFFER_BYTES,
+  defaultGitExec,
+  isOutputBufferExceeded,
+  type GitExec,
+} from "../lib/uf-workflow-types.js"
 
 const BASE_SHA = "a".repeat(40)
 const HEAD_SHA = "b".repeat(40)
@@ -404,5 +410,92 @@ describe("captureReviewDiff() real-repo write->read round-trip", () => {
     } finally {
       await rm(repo, { recursive: true, force: true })
     }
+  })
+})
+
+/** Builds a real repo on main with `bytes` of tracked change after the base commit. */
+async function makeLargeDiffRepo(bytes: number): Promise<string> {
+  const repo = await mkdtemp(join(tmpdir(), "review-diff-large-"))
+  const git = (args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8" }) as string
+  git(["init", "-b", "main"])
+  git(["config", "user.email", "test@example.com"])
+  git(["config", "user.name", "test"])
+  await writeFile(join(repo, "big.txt"), "base\n", "utf8")
+  git(["add", "."])
+  git(["commit", "-m", "base"])
+  const line = "x".repeat(99) + "\n"
+  await writeFile(join(repo, "big.txt"), line.repeat(Math.ceil(bytes / line.length)), "utf8")
+  return repo
+}
+
+/** An error shaped like the one execFileSync throws when output overflows maxBuffer. */
+function enobufsError(): Error {
+  return Object.assign(new Error("spawnSync git ENOBUFS"), { code: "ENOBUFS" })
+}
+
+describe("git output buffer (#1933)", () => {
+  it("keeps the git exec buffer above the review diff cap", () => {
+    expect(GIT_EXEC_MAX_BUFFER_BYTES).toBeGreaterThan(MAX_DIFF_BYTES)
+  })
+
+  it("defaultGitExec returns git output larger than Node's 1 MiB default", async () => {
+    const repo = await makeLargeDiffRepo(1.2 * 1024 * 1024)
+    try {
+      const diff = defaultGitExec(["diff", "--no-renames", "HEAD"], repo)
+      expect(Buffer.byteLength(diff, "utf8")).toBeGreaterThan(1.2 * 1024 * 1024)
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  it("captures a real branch diff between 1 MiB and the cap", async () => {
+    const repo = await makeLargeDiffRepo(2 * 1024 * 1024)
+    try {
+      const result = expectOk(await captureReviewDiff({}, createReviewDiffDependencies(repo)))
+      expect(result.diff_bytes).toBeGreaterThan(2 * 1024 * 1024)
+      expect(result.diff_bytes).toBeLessThanOrEqual(MAX_DIFF_BYTES)
+      await rm(result.diff_path, { force: true })
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  it("returns diff_too_large for a real diff over the cap but within the git buffer", async () => {
+    const repo = await makeLargeDiffRepo(MAX_DIFF_BYTES + 512 * 1024)
+    try {
+      const error = expectErr(await captureReviewDiff({}, createReviewDiffDependencies(repo)))
+      expect(error.code).toBe("diff_too_large")
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  it("returns diff_too_large for a real diff too big for the git buffer", async () => {
+    const repo = await makeLargeDiffRepo(GIT_EXEC_MAX_BUFFER_BYTES + 512 * 1024)
+    try {
+      const error = expectErr(await captureReviewDiff({}, createReviewDiffDependencies(repo)))
+      expect(error.code).toBe("diff_too_large")
+      expect(error.message).not.toContain("ENOBUFS")
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  }, 60_000)
+
+  it("returns diff_too_large when the git buffer overflows in uncommitted-local mode", async () => {
+    const exec: GitExec = (args, cwd) => {
+      if (args[0] === "diff") throw enobufsError()
+      return captureExec({ noBase: true })(args, cwd)
+    }
+    const { deps } = makeCaptureDeps(exec)
+    const error = expectErr(await captureReviewDiff({}, deps))
+    expect(error.code).toBe("diff_too_large")
+  })
+
+  it("isOutputBufferExceeded recognises only ENOBUFS errors", () => {
+    expect(isOutputBufferExceeded(enobufsError())).toBe(true)
+    expect(isOutputBufferExceeded(new Error("fatal: bad revision"))).toBe(false)
+    expect(isOutputBufferExceeded(Object.assign(new Error("x"), { code: "ENOENT" }))).toBe(false)
+    expect(isOutputBufferExceeded(null)).toBe(false)
+    expect(isOutputBufferExceeded("ENOBUFS")).toBe(false)
   })
 })
