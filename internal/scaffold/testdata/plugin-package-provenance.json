@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-29",
+  "verified_at": "2027-01-01",
   "packages": {
     "@opencode-ai/plugin": {
       "version": "1.19.0",
@@ -85,10 +85,10 @@
       "project_url": "https://github.com/Effect-TS/effect"
     },
     "glob": {
-      "version": "14.0.9",
+      "version": "15.0.20",
       "license": "BlueOak-1.0.0",
-      "git_head": "8936a8bcb713b474d2d38907bddc4e985a078241",
-      "integrity": "sha512-b/6Wnp44YaDWEjgsUduPeOq2X/1/ZvhRpSOwKI5+QpCtLKGpCydMXuQDcmiqFOVosTOoI+g7vXwZrmpz9bU9Lw==",
+      "git_head": "de42ebb42cbbca30ec8b8a8c6aa64b4f98995b76",
+      "integrity": "sha512-zbhDoU5polLwHCs+HMtGxj9JmcOtIu/hZu1nJ2l5HPpG/63m5/RN+hxbbrkQ482YYTgcOLiU0XL8tTuHACVrzQ==",
       "maintained_by": "isaacs",
       "project_url": "https://github.com/isaacs/node-glob"
     },
