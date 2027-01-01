@@ -247,7 +247,7 @@ Tool-owned packs contain canonical rules. User-owned
 `*-custom.md` files are where you add project-specific
 rules. Language packs are selected by auto-detection
 (checks for `go.mod`, `package.json`, etc.) or by the
-`--lang` flag.
+`--lang` flag, in both a full init and `--divisor`.
 
 **OpenSpec schema** (tool-owned, 5 files):
 ```
@@ -822,10 +822,15 @@ changes.
 
 ### Language Selection
 
-The language pack is selected automatically by detecting
+The language packs are selected automatically by detecting
 project files (`go.mod` for Go, `package.json` for
-TypeScript, etc.). Override with `uf init --lang go` or
-`uf init --lang typescript`.
+TypeScript, etc.); a repo with several languages gets the
+packs of each. Override with `uf init --lang go` or
+`uf init --lang go,typescript`. Packs for other languages
+are not created, so a pack a repo removed stays removed,
+while packs already on disk are kept and updated. When no
+language is found, a full init deploys every language's
+packs.
 
 
 ## Artifact Flow

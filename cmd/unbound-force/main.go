@@ -247,9 +247,15 @@ has changed.
 Use --divisor to deploy only The Divisor review agents,
 the /uf.review-council command, and convention packs.
 
-Use --lang to specify the project language for convention
-pack selection (auto-detected from go.mod, package.json,
-etc. if not provided).
+Convention packs for languages the project does not use are
+not created. Use --lang to name the project's languages,
+comma-separated (for example --lang go,typescript); without it
+every language found from go.mod, package.json, pyproject.toml,
+etc. is used. When no language is found, a full init deploys
+every language's packs and --divisor only the
+language-agnostic ones. Packs already on disk are kept and
+updated, whatever the language; packs a repo removed are not
+recreated.
 
 Use --force to overwrite all files regardless of ownership.
 
@@ -318,7 +324,7 @@ are never modified. It cannot be combined with --divisor,
 	cmd.Flags().Bool("stealth", false, "Scaffold locally without modifying tracked files or dirtying git (local-only)")
 	cmd.Flags().Bool("check", false, "Verify git-cleanliness without writing (requires --stealth)")
 	cmd.Flags().Bool("overrides", false, "Create only the per-developer override stubs and the managed .gitignore block")
-	cmd.Flags().String("lang", "", "Project language for convention pack (auto-detected if omitted)")
+	cmd.Flags().String("lang", "", "Project languages for convention packs, comma-separated (auto-detected if omitted)")
 	return cmd
 }
 

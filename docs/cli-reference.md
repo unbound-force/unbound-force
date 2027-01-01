@@ -117,7 +117,7 @@ uf init [flags]
 | `--strict` | bool | `false` | Exit 1 before changing any file unless the supported Speckit and OpenSpec versions are installed, and never run a model; cannot be combined with `--accept`, `--divisor`, `--overrides`, `--stealth` or `--check` |
 | `--divisor` | bool | `false` | Deploy only Divisor review agents and convention packs |
 | `--overrides` | bool | `false` | Create only the per-developer override stubs and the managed .gitignore block; mutually exclusive with --divisor, --force, --check, and --stealth |
-| `--lang` | string | `""` | Project language for convention pack (auto-detected from go.mod, package.json, etc. if omitted) |
+| `--lang` | string | `""` | Project languages for convention packs, comma-separated (e.g. `go,typescript`); auto-detected from go.mod, package.json, pyproject.toml, etc. if omitted. Packs for other languages are not created; packs already on disk are kept and updated. With no language found, a full init deploys every language's packs and `--divisor` only the language-agnostic ones |
 | `--stealth` | bool | `false` | Scaffold locally without modifying tracked files or dirtying git (local-only; hidden files are not preserved on re-clone, re-run `uf init --stealth` to restore) |
 | `--check` | bool | `false` | Verify git-cleanliness without writing (requires `--stealth`) |
 
