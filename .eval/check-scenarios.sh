@@ -10,8 +10,9 @@
 # Then it checks that planting fails, naming the defect, when a planting
 # anchor is missing (anchor_case below), that the variant profiles
 # cover every Divisor reviewer, and that the defect catalog meets SC-005.
-# It also tests .eval/lib/key-from-opencode-config.sh with fake keys
-# and .eval/lib/assert-council-v2.sh with synthetic run trees.
+# It also tests .eval/lib/key-from-opencode-config.sh with fake keys,
+# .eval/lib/check-profiles.py with fake keys/profiles and
+# .eval/lib/assert-council-v2.sh with synthetic run trees.
 #
 # Usage: .eval/check-scenarios.sh [scenario-regex]
 #        .eval/check-scenarios.sh --catalog
@@ -50,6 +51,7 @@ fail() {
 
 # The CI key extractor (ci_eval.yml), offline with fake keys.
 bash "$root/.eval/lib/key-from-opencode-config.test.sh" || failed=1
+bash "$root/.eval/lib/check-profiles.test.sh" || failed=1
 
 # The council-v2 field assertions (ci_eval_council.yml), offline with
 # synthetic run trees.
