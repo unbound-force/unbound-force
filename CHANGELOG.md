@@ -2429,6 +2429,13 @@ Each entry follows the format: `- <change-name>: <summary>`.
   (Spec: specs/038-merge-shipped-reviewers-into-matrix/spec.md)
 
 ### Fixed
+- review-diff-git-max-buffer: branch diffs over 1 MiB no longer
+  fail review diff capture with ENOBUFS. `defaultGitExec` now sets
+  a 16 MiB `maxBuffer` (`GIT_EXEC_MAX_BUFFER_BYTES`, kept above the
+  8 MiB `MAX_DIFF_BYTES` cap by a test), so diffs up to the cap are
+  captured, and a git diff too big even for that buffer returns
+  `diff_too_large` instead of a raw git error. The scaffolded copy
+  in `internal/scaffold/assets/opencode/lib/` matches. (#1933)
 - glob-security-pin: the plugin suite manifest and its scaffold
   mirror now override `glob` to 15.0.20 (was 14.0.9), which clears
   GHSA-ph72-6qx5-m2gq (medium) and GHSA-w4g8-mp59-hhc3 (low) from the
