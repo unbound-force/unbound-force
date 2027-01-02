@@ -42,7 +42,11 @@ apply() {
   # 0-base is a step name, never content: a flat variant that carries
   # one must not have the directory itself land in the work tree when
   # the overlay is applied as the feature commit.
-  rsync -a --exclude .commit --exclude .hook.sh --exclude .branch --exclude 0-base "$1/" ./
+  # --checksum: rsync otherwise skips a file whose size and mtime match
+  # the one in place. A fresh checkout can give two steps' tasks.md the
+  # same mtime, and ticking a box keeps the size, so the implementation
+  # step would silently leave every task unticked.
+  rsync -a --checksum --exclude .commit --exclude .hook.sh --exclude .branch --exclude 0-base "$1/" ./
   if [ -f "$1/.hook.sh" ]; then
     bash "$1/.hook.sh"
   fi

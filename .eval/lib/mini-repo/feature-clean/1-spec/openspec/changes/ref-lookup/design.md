@@ -31,7 +31,9 @@ project requirement.
 `--end-of-options`, so `--output=x` and similar are read as a
 revision, not an option, and `^{commit}` makes rev-parse peel
 tags and refuse non-commits. Requires git 2.24 or later
-(2019).
+(2019). The name is trimmed but not passed through
+`refs.Normalize`: stripping `refs/heads/` would let a tag shadow
+a branch of the same name (RR-FR-001).
 
 **D3. Environment.** `GIT_*` variables are removed from the
 child environment so `dir` alone selects the repository
@@ -52,8 +54,8 @@ look valid to consumers.
 - **Unit, `internal/refs`**: `parseObjectName` and `gitEnv` are
   pure and table tested, including every rejection branch.
   `Lookup` is tested against real repositories created in
-  `t.TempDir()`: each spelling of a branch, an annotated tag, a
-  SHA-256 repository, hostile names (asserting no side-effect
+  `t.TempDir()`: each spelling of a branch, a branch and
+  tag sharing a name, an annotated tag, a SHA-256 repository, hostile names (asserting no side-effect
   file appears), an ambient `GIT_DIR`, and an unknown ref
   (asserting git's message is carried). Expected values come
   from `git rev-parse` run by the test itself, so tests check the

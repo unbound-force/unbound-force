@@ -17,22 +17,26 @@ AP-FR-001: `provenance.Stamp(dir, ref)` MUST return a Record whose
 `Ref` is the normalized ref and whose `Commit` is the commit
 object name `refs.Lookup(dir, ref)` resolves.
 
-AP-FR-002: Stamp MUST return an error, and a zero Record, when the
-ref cannot be resolved. It MUST NOT return a Record with an empty
-`Commit`.
-
-AP-FR-003: Record MUST serialize to JSON as
-`{"ref": <string>, "commit": <string>}`.
-
 #### Scenario: Stamp pins the commit
 - **GIVEN** a repository whose `main` points at commit C
 - **WHEN** Stamp is called with ` refs/heads/main\n`
 - **THEN** the Record is `{Ref: "main", Commit: C}`
 
+### Requirement: Fail Closed
+
+AP-FR-002: Stamp MUST return an error, and a zero Record, when the
+ref cannot be resolved. It MUST NOT return a Record with an empty
+`Commit`.
+
 #### Scenario: Unresolvable ref
 - **GIVEN** no ref named `missing`
 - **WHEN** Stamp is called with it
 - **THEN** it returns a zero Record and an error naming the ref
+
+### Requirement: Record Serialization
+
+AP-FR-003: Record MUST serialize to JSON as
+`{"ref": <string>, "commit": <string>}`.
 
 #### Scenario: JSON shape
 - **GIVEN** `Record{Ref: "main", Commit: "abc"}`

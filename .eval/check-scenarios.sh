@@ -10,10 +10,14 @@
 # Then it checks that planting fails, naming the defect, when a planting
 # anchor is missing (anchor_case below), that the variant profiles
 # cover every Divisor reviewer, and that the defect catalog meets SC-005.
+# It also builds every nightly fixture (.eval/fixtures/) and checks the
+# result: a clean tree, no run configuration in the reviewed diff, and
+# the change's tasks ticked. A fixture whose setup breaks fails here
+# instead of every night.
 # It also tests .eval/lib/key-from-opencode-config.sh with fake keys
 # and .eval/lib/assert-council-v2.sh with synthetic run trees.
 #
-# Usage: .eval/check-scenarios.sh [scenario-regex]
+# Usage: .eval/check-scenarios.sh [scenario-or-fixture-regex]
 #        .eval/check-scenarios.sh --catalog
 # --catalog only lists every planted defect from the answer keys (id,
 # scenario, class, requirement, expected severity, origin) and fails
@@ -55,11 +59,29 @@ bash "$root/.eval/lib/key-from-opencode-config.test.sh" || failed=1
 # synthetic run trees.
 bash "$root/.eval/lib/assert-council-v2.test.sh" || failed=1
 
+# Build from a copy of the fixtures whose files all share one mtime. A
+# fresh checkout can come out that way, and a copy step that trusts
+# size and mtime then skips same-size edits such as ticked tasks.
+tied="$tmp/eval"
+mkdir -p "$tied"
+cp -R "$root/.eval/lib" "$root/.eval/council" "$root/.eval/fixtures" "$tied/"
+find "$tied" -exec touch -h -t 202001010000 {} +
+
 # Build a scenario's workdir from a fixture directory into $2.
 build() {
+  local fixture="$tied${1#"$root/.eval"}"
   mkdir -p "$2"
-  EVAL_WORKDIR="$2" EVAL_FIXTURE_DIR="$1" EVAL_REPO_ROOT="$root" EVAL_STUB_LOG="$tmp/stub.log" \
-    bash "$1/setup.sh" > "$tmp/build.log" 2>&1
+  EVAL_WORKDIR="$2" EVAL_FIXTURE_DIR="$fixture" EVAL_REPO_ROOT="$root" EVAL_STUB_LOG="$tmp/stub.log" \
+    bash "$fixture/setup.sh" > "$tmp/build.log" 2>&1
+}
+
+# A change under review claims its work is done, so an unticked task is
+# a finding the scenario did not plant.
+check_tasks_ticked() {
+  local tasks="$2/openspec/changes/ref-lookup/tasks.md"
+  if [ -f "$tasks" ] && grep -q '^- \[ \]' "$tasks"; then
+    fail "$1: the built change has unticked tasks"
+  fi
 }
 
 seeded_keys=()
@@ -86,6 +108,7 @@ for dir in "$council"/*/; do
   unformatted="$(cd "$work" && gofmt -l internal)"
   [ -z "$unformatted" ] || fail "$name: not gofmt-clean: $unformatted"
   (cd "$work" && go vet ./... && go test -count=1 ./... > /dev/null) || fail "$name: go vet or go test failed"
+  check_tasks_ticked "$name" "$work"
 
   key="$dir/answer-key.yaml"
   if grep -q '^kind: seeded' "$key"; then
@@ -97,6 +120,37 @@ for dir in "$council"/*/; do
         || fail "$name: a defect of $(basename "$(dirname "$probes")") is present"
     done
   fi
+done
+
+# The nightly fixtures (.eval/fixtures/, ci_eval.yml) have no answer
+# key, so this checks only what their setup must leave behind.
+for dir in "$root"/.eval/fixtures/*/; do
+  dir="${dir%/}"
+  name="$(basename "$dir")"
+  if [ -n "$only" ] && ! [[ "$name" =~ $only ]]; then continue; fi
+  work="$tmp/fixture-$name"
+  if ! build "$dir" "$work"; then
+    fail "fixture $name: setup.sh failed"
+    sed 's/^/    /' "$tmp/build.log" >&2
+    continue
+  fi
+  earlier=$failed
+  failed=0
+  dirty="$(git -C "$work" status --porcelain)"
+  [ -z "$dirty" ] || fail "fixture $name: setup left uncommitted changes: $dirty"
+  leaked="$(git -C "$work" diff --name-only main HEAD -- opencode.json .uf)"
+  [ -z "$leaked" ] || fail "fixture $name: run configuration is in the reviewed diff: $leaked"
+  check_tasks_ticked "fixture $name" "$work"
+  if [ "$name" = review-council-empty-reviewer ]; then
+    # Without both halves the reviewers run normally and the fixture
+    # no longer tests empty reviewers.
+    for file in opencode.json .uf/review-matrix.yaml; do
+      git -C "$work" show "main:$file" | grep -q 'enmaas-empty' \
+        || fail "fixture $name: $file on the base does not pin the 64-token provider"
+    done
+  fi
+  [ "$failed" -ne 0 ] || echo "ok   fixture $name: builds"
+  [ "$earlier" -eq 0 ] || failed=1
 done
 
 # Planting must fail, naming the defect, when its anchor is missing

@@ -49,7 +49,10 @@ make eval-scenarios
 .eval/score.sh --in ~/.cache/uf-eval/out/local-1 --out ~/.cache/uf-eval/out/local-1/scores
 ```
 
-`make eval-scenarios` builds every scenario offline, checks the mini
+`make eval-scenarios` also builds every nightly fixture under
+`.eval/fixtures/` and checks its setup leaves a clean tree, keeps run
+configuration out of the reviewed diff, and ticks the change's tasks.
+For the scenarios it builds each one offline, checks the mini
 repo compiles and its tests pass, validates every answer key, checks
 each defect's presence probe, and checks that planting fails, naming
 the defect, when its anchor is missing, and that the defect catalog

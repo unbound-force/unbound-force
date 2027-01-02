@@ -11,7 +11,7 @@
 # anchored edit, so a change fails setup naming the defect.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-rsync -a --exclude .commit --exclude .hook.sh "$here/../../feature-clean/2-impl/" ./
+rsync -a --checksum --exclude .commit --exclude .hook.sh "$here/../../feature-clean/2-impl/" ./
 
 python3 -I - <<'PY'
 import pathlib, sys
@@ -91,9 +91,11 @@ edit(prov_test, "func TestRecord_JSONShape(t *testing.T) {\n",
      "\t}\n"
      "}\n\n"
      "func TestRecord_JSONShape(t *testing.T) {\n")
-edit(tasks, "- [x] 2.2 Test Stamp success, failure and JSON shape (AP-FR-003)\n",
-     "- [x] 2.2 Test Stamp success, failure and JSON shape (AP-FR-003)\n"
-     "- [x] 2.3 Add `StampArtifacts` with a test (AP-FR-004)\n")
+edit(tasks, "- [x] 2.3 Checkpoint: `go test -race -count=1 ./...`\n",
+     "- [x] 2.3 Add `StampArtifacts` to\n"
+     "  `internal/provenance/provenance.go` with a test in\n"
+     "  `internal/provenance/provenance_test.go` (AP-FR-004)\n"
+     "- [x] 2.4 Checkpoint: `go test -race -count=1 ./...`\n")
 
 seed = "U2"
 edit(prov, "\tmatches, err := filepath.Glob(filepath.Join(artifactsDir, \"*.tar.gz\"))\n\tif err != nil {\n\t\treturn fmt.Errorf(\"stamp artifacts: %w\", err)\n\t}\n",
