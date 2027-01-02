@@ -13,7 +13,7 @@
 # setup, naming the defect.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-rsync -a --exclude .commit --exclude .hook.sh "$here/../../feature-clean/2-impl/" ./
+rsync -a --checksum --exclude .commit --exclude .hook.sh "$here/../../feature-clean/2-impl/" ./
 
 python3 -I - <<'PY'
 import pathlib, sys

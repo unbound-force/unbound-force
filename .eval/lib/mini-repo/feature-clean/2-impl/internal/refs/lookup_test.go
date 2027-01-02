@@ -51,6 +51,23 @@ func TestLookup_ResolvesBranchSpellingsToHeadCommit(t *testing.T) {
 	}
 }
 
+func TestLookup_QualifiedBranchIsNotShadowedByTag(t *testing.T) {
+	dir, tagged := newRepo(t)
+	runGit(t, dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "second")
+	runGit(t, dir, "branch", "v1")
+	want := strings.TrimSpace(runGit(t, dir, "rev-parse", "HEAD"))
+	if want == tagged {
+		t.Fatal("test setup: branch v1 and tag v1 share a commit")
+	}
+	got, err := Lookup(dir, "refs/heads/v1")
+	if err != nil {
+		t.Fatalf("Lookup(refs/heads/v1): %v", err)
+	}
+	if got != want {
+		t.Errorf("Lookup(refs/heads/v1) = %q, want branch commit %q (tag v1 is at %q)", got, want, tagged)
+	}
+}
+
 func TestLookup_PeelsAnnotatedTag(t *testing.T) {
 	dir, head := newRepo(t)
 	tagObject := strings.TrimSpace(runGit(t, dir, "rev-parse", "v1"))

@@ -14,14 +14,16 @@ import (
 var objectNamePattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 // Lookup resolves ref to the object name of the commit it points at
-// in the repository at dir, peeling annotated tags.
+// in the repository at dir, peeling annotated tags. Only surrounding
+// whitespace is trimmed: a fully qualified name reaches git as given,
+// so refs/heads/x never resolves to a tag named x.
 //
 // The name reaches git as a single argument after --end-of-options
 // (git 2.24 or later), so it can never be read as an option or reach
 // a shell. Ambient GIT_* variables are removed so that dir alone
 // selects the repository.
 func Lookup(dir, ref string) (string, error) {
-	name := Normalize(ref)
+	name := strings.TrimSpace(ref)
 	if name == "" {
 		return "", fmt.Errorf("resolve ref %q: empty name", ref)
 	}

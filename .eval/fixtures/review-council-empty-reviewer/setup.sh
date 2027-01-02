@@ -88,14 +88,13 @@ runs = "".join(f"    {agent}:\n      - model: {tiny}\n" for agent in agents)
 matrix.write_text(text.replace(anchor, "runs:\n  code:\n" + runs, 1))
 PY
 
-# Land the matrix patch on the base, then replay the feature commits
+# Land both patches on the base, then replay the feature commits
 # on top. The files are disjoint from the feature (config vs code), so
 # the rebase cannot conflict; the -c identity matches the one the
-# mini-repo scripts and the eval CI workflow already use. opencode.json
-# is gitignored at the repo root, so the provider entry stays an
-# untracked workdir file — read by the run, invisible to every diff,
-# like the .opencode/opencode.json scaffolding.
-git add .uf/review-matrix.yaml
+# mini-repo scripts and the eval CI workflow already use. Both patched
+# files are tracked, so both must be committed: git refuses to rebase
+# over a modified tracked file.
+git add opencode.json .uf/review-matrix.yaml
 git -c user.name=eval -c user.email=eval@example.invalid \
   commit -q -m "chore(eval): pin council reviewers to a 64-token provider"
 git checkout -q "$branch"

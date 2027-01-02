@@ -6,6 +6,18 @@ Each entry follows the format: `- <change-name>: <summary>`.
 ## Unreleased
 
 ### Added
+- nightly-eval-setup: fixed the nightly command evals, which had
+  failed every night. `review-council-empty-reviewer` changed
+  `opencode.json` without committing it, so its rebase failed once
+  that file stopped being gitignored. The mini repo build used
+  `rsync` without `--checksum`, which could skip the ticked
+  `tasks.md` when two files shared a size and mtime.
+  `feature-clean`, the change meant to have no defects, now follows
+  MP-013, MP-016 and MP-018, and its `Lookup` no longer resolves
+  `refs/heads/x` to a tag named `x`. `make eval-scenarios` now builds
+  every nightly fixture too, offline, so a broken setup fails on the
+  PR. Scored council scenarios share `feature-clean`, so their
+  results are not comparable with baselines from before this change.
 - phase-1-ci-full-review-council-run-under: CI now runs the full
   review council under OpenCode v2 weekly. The new `council-v2`
   job in `ci_eval_council.yml` installs the pinned

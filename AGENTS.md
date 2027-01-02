@@ -238,6 +238,7 @@ imported externally.
   patterns, presence probes; schema in eval-infra). They run with
   `.eval/run.sh --fixtures .eval/council --reps N` and are scored
   offline by `.eval/score.sh`; `make eval-scenarios` checks every
+  nightly fixture's setup builds a clean tree, and checks every
   scenario builds, its Go tests pass, its key is valid, its
   probes hold, and planting fails, naming the defect, when an
   anchor is missing, and that the defect catalog meets SC-005
