@@ -9,7 +9,9 @@ Each entry follows the format: `- <change-name>: <summary>`.
 - nightly-eval-setup: fixed the nightly command evals, which had
   failed every night. `review-council-empty-reviewer` changed
   `opencode.json` without committing it, so its rebase failed once
-  that file stopped being gitignored. The mini repo build used
+  that file stopped being gitignored. It now also pins every
+  reviewer the matrix enrolls and turns risk augmentation off, so
+  no reviewer escapes the 64-token limit. The mini repo build used
   `rsync` without `--checksum`, which could skip the ticked
   `tasks.md` when two files shared a size and mtime.
   `feature-clean`, the change meant to have no defects, now follows
