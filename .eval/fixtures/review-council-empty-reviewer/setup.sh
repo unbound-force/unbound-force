@@ -37,6 +37,7 @@ git checkout -q main
 python3 -I - <<'PY'
 import json
 import pathlib
+import re
 import sys
 
 # 1. Declare the tiny-output provider. The model id must be the real
@@ -63,27 +64,26 @@ data.setdefault("provider", {})["enmaas-empty"] = {
 }
 config.write_text(json.dumps(data, indent=2) + "\n")
 
-# 2. Pin every review-capable persona's code-mode run to that model.
-#    The reviewer-capabilities manifest is lock-validated against the
-#    canonical enrollment, so the panel cannot be reduced; pinning all
-#    review personas makes the empty votes decisive whichever subset
-#    the change's categories enroll.
+# 2. Pin every code-mode reviewer's run to that model. The names come
+#    from the matrix's own advisor.code list, so a reviewer enrolled
+#    later is pinned too: one reviewer left on the run model succeeds,
+#    and the council then rightly votes on it instead of reaching the
+#    zero-success path under test. Risk augmentation is off for the
+#    same reason: its extra runs use the advisor's model, not the pin.
 matrix = pathlib.Path(".uf/review-matrix.yaml")
 text = matrix.read_text()
 anchor = "runs: {}"
 if anchor not in text:
     sys.exit("review matrix no longer has the empty runs anchor")
 tiny = "enmaas-empty/rits/zai-org/glm-5-3"
-agents = [
-    "divisor-adversary",
-    "divisor-architect",
-    "divisor-curator",
-    "divisor-guard",
-    "divisor-sre",
-    "divisor-testing",
-    "divisor-linguist",
-    "divisor-determinism",
-]
+enrolled = re.search(r"^advisor:\n  code:\n((?:    - \S+\n)+)", text, re.M)
+if enrolled is None:
+    sys.exit("review matrix no longer has the advisor.code list")
+agents = re.findall(r"- (\S+)", enrolled.group(1))
+augmented = "risk_augmentation:\n  enabled: true\n"
+if augmented not in text:
+    sys.exit("review matrix no longer has the risk_augmentation anchor")
+text = text.replace(augmented, augmented.replace("true", "false"), 1)
 runs = "".join(f"    {agent}:\n      - model: {tiny}\n" for agent in agents)
 matrix.write_text(text.replace(anchor, "runs:\n  code:\n" + runs, 1))
 PY
